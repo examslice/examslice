@@ -13,7 +13,7 @@
       "format": "onnx",
       "precision": "fp16",
       "sizeBytes": 65477191,
-      "sha256": "5e79eccb828827e3f4b9b9dd474687409be04ba708d1e9079500b7612e9bd4a2",
+      "sha256": "bca04749d698a455d4e651440d4f078a39f1e6128861dbfea4b98bd594ee3783",
       "license": "Apache-2.0",
       "required": true
     },
@@ -24,7 +24,7 @@
       "format": "onnx",
       "precision": "fp16",
       "sizeBytes": 44179993,
-      "sha256": "e166b7daebb4d5ece649aaaa916bfe7f95c68ff48d25719ebc18a64bd172922c",
+      "sha256": "45ac34d0c39cdcd9f744e382605641fd02b948c9befec5fdbc625d35bd6baa58",
       "license": "Apache-2.0",
       "required": true
     },
@@ -35,7 +35,7 @@
       "format": "onnx",
       "precision": "fp16",
       "sizeBytes": 42348980,
-      "sha256": "8a101b5988ebe5122a8a277f6fb34c2e3370f580aad8a28f0f1abe3c626e5828",
+      "sha256": "d8f41845d2e445d194cde0395bbbf9e89cdabe63084e4adedf50291cfe65cc9f",
       "license": "Apache-2.0",
       "required": true
     },

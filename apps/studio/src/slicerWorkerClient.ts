@@ -26,20 +26,35 @@ export class StudioWorkerClient {
     const worker = this.ensureWorker();
     const id = `req_${++this.reqCounter}`;
     return new Promise((resolve, reject) => {
+      const cleanup = () => {
+        worker.removeEventListener("message", handler);
+        worker.removeEventListener("error", onErr);
+        worker.removeEventListener("messageerror", onMsgErr);
+      };
+      const onErr = (ev: ErrorEvent) => {
+        cleanup();
+        reject(new Error(ev.message || "ExamSlice worker crashed"));
+      };
+      const onMsgErr = () => {
+        cleanup();
+        reject(new Error("ExamSlice worker message deserialization error"));
+      };
       const handler = (ev: MessageEvent<WorkerResponse>) => {
         const msg = ev.data;
         if (msg.id !== id) return;
         if (msg.type === "progress") {
           onProgress?.(msg.event);
         } else if (msg.type === "ready") {
-          worker.removeEventListener("message", handler);
+          cleanup();
           resolve(msg.backend);
         } else if (msg.type === "error") {
-          worker.removeEventListener("message", handler);
+          cleanup();
           reject(new Error(msg.message));
         }
       };
       worker.addEventListener("message", handler);
+      worker.addEventListener("error", onErr);
+      worker.addEventListener("messageerror", onMsgErr);
       const req: WorkerRequest = { id, type: "init", config };
       worker.postMessage(req);
     });
@@ -57,20 +72,35 @@ export class StudioWorkerClient {
     const buffer = copy.buffer;
 
     return new Promise((resolve, reject) => {
+      const cleanup = () => {
+        worker.removeEventListener("message", handler);
+        worker.removeEventListener("error", onErr);
+        worker.removeEventListener("messageerror", onMsgErr);
+      };
+      const onErr = (ev: ErrorEvent) => {
+        cleanup();
+        reject(new Error(ev.message || "ExamSlice worker crashed"));
+      };
+      const onMsgErr = () => {
+        cleanup();
+        reject(new Error("ExamSlice worker message deserialization error"));
+      };
       const handler = (ev: MessageEvent<WorkerResponse>) => {
         const msg = ev.data;
         if (msg.id !== id) return;
         if (msg.type === "progress") {
           onProgress?.(msg.event);
         } else if (msg.type === "result") {
-          worker.removeEventListener("message", handler);
+          cleanup();
           resolve(msg.result);
         } else if (msg.type === "error") {
-          worker.removeEventListener("message", handler);
+          cleanup();
           reject(new Error(msg.message));
         }
       };
       worker.addEventListener("message", handler);
+      worker.addEventListener("error", onErr);
+      worker.addEventListener("messageerror", onMsgErr);
       const req: WorkerRequest = {
         id,
         type: "sliceImage",

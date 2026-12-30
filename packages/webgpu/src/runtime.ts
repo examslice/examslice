@@ -110,8 +110,14 @@ export interface ImageSliceRunOptions extends SliceOptions {
 interface LoadedSessions {
   backend: ExecutionBackend;
   layout: ort.InferenceSession;
+  layoutBytes: Uint8Array;
+  layoutBackend: ExecutionBackend;
   ocrDet: ort.InferenceSession;
+  ocrDetBytes: Uint8Array;
+  ocrDetBackend: ExecutionBackend;
   ocrRec: ort.InferenceSession;
+  ocrRecBytes: Uint8Array;
+  ocrRecBackend: ExecutionBackend;
   ocrDict: string[];
 }
 
@@ -261,11 +267,56 @@ export class ExamSliceRuntime {
     this.sessions = {
       backend: effectiveBackend,
       layout: layoutRes.session,
+      layoutBytes,
+      layoutBackend: layoutRes.backend,
       ocrDet: detRes.session,
+      ocrDetBytes: detBytes,
+      ocrDetBackend: detRes.backend,
       ocrRec: recRes.session,
+      ocrRecBytes: recBytes,
+      ocrRecBackend: recRes.backend,
       ocrDict: parseOcrCharacterDict(dictText),
     };
     return effectiveBackend;
+  }
+
+  private async runWithWebGpuFallback(
+    slot: "layout" | "ocrDet" | "ocrRec",
+    feeds: Record<string, ort.Tensor>,
+    warnings: string[],
+  ): Promise<ort.InferenceSession.OnnxValueMapType> {
+    const sessions = this.sessions;
+    if (!sessions) {
+      throw new Error("ExamSlice ONNX sessions are not initialized");
+    }
+    const session = sessions[slot];
+    const backendKey =
+      slot === "layout" ? "layoutBackend" : slot === "ocrDet" ? "ocrDetBackend" : "ocrRecBackend";
+    const bytesKey =
+      slot === "layout" ? "layoutBytes" : slot === "ocrDet" ? "ocrDetBytes" : "ocrRecBytes";
+
+    try {
+      return await session.run(feeds);
+    } catch (err) {
+      if (sessions[backendKey] !== "webgpu") {
+        throw err;
+      }
+      // Runtime WebGPU kernel error (e.g. driver/op limitation): transparently fall back to WASM.
+      const reason = err instanceof Error ? err.message : String(err);
+      warnings.push(`webgpu_runtime_fallback_${slot}:${reason.slice(0, 120)}`);
+      await session.release().catch(() => undefined);
+      const fallback = await this.createOrtSession(sessions[bytesKey], "wasm");
+      sessions[slot] = fallback.session;
+      sessions[backendKey] = "wasm";
+      if (
+        sessions.layoutBackend !== "webgpu" &&
+        sessions.ocrDetBackend !== "webgpu" &&
+        sessions.ocrRecBackend !== "webgpu"
+      ) {
+        sessions.backend = "wasm";
+      }
+      return await fallback.session.run(feeds);
+    }
   }
 
   /**
@@ -338,11 +389,15 @@ export class ExamSliceRuntime {
     options.onProgress?.({ stage: "layout", message: "Running PP-DocLayout..." });
     const tLayout0 = performance.now();
     const layoutPrep = prepareDocLayoutTensor(image, 800);
-    const layoutOut = await sessions.layout.run({
-      im_shape: new ort.Tensor("float32", layoutPrep.imShape, [1, 2]),
-      image: new ort.Tensor("float32", layoutPrep.imageData, layoutPrep.dims),
-      scale_factor: new ort.Tensor("float32", layoutPrep.scaleFactor, [1, 2]),
-    });
+    const layoutOut = await this.runWithWebGpuFallback(
+      "layout",
+      {
+        im_shape: new ort.Tensor("float32", layoutPrep.imShape, [1, 2]),
+        image: new ort.Tensor("float32", layoutPrep.imageData, layoutPrep.dims),
+        scale_factor: new ort.Tensor("float32", layoutPrep.scaleFactor, [1, 2]),
+      },
+      warnings,
+    );
     const layoutBoxesTensor = layoutOut["fetch_name_0"] ?? Object.values(layoutOut)[0];
     const layoutBlocks =
       layoutBoxesTensor && layoutBoxesTensor.data instanceof Float32Array
@@ -359,9 +414,13 @@ export class ExamSliceRuntime {
       options.onProgress?.({ stage: "ocr_det", message: "Detecting text lines (PP-OCRv5)..." });
       const tDet0 = performance.now();
       const detPrep = prepareOcrDetTensor(image, options.ocrDetMaxSide ?? 960);
-      const detOut = await sessions.ocrDet.run({
-        x: new ort.Tensor("float32", detPrep.tensorData, detPrep.dims),
-      });
+      const detOut = await this.runWithWebGpuFallback(
+        "ocrDet",
+        {
+          x: new ort.Tensor("float32", detPrep.tensorData, detPrep.dims),
+        },
+        warnings,
+      );
       const probTensor = detOut["fetch_name_0"] ?? Object.values(detOut)[0];
       const rawDetBoxes =
         probTensor && probTensor.data instanceof Float32Array
@@ -413,9 +472,13 @@ export class ExamSliceRuntime {
           progress: Math.min(1, (start + chunk.length) / Math.max(sortedEntries.length, 1)),
         });
 
-        const recOut = await sessions.ocrRec.run({
-          x: new ort.Tensor("float32", batchPrep.tensorData, batchPrep.dims),
-        });
+        const recOut = await this.runWithWebGpuFallback(
+          "ocrRec",
+          {
+            x: new ort.Tensor("float32", batchPrep.tensorData, batchPrep.dims),
+          },
+          warnings,
+        );
         const logitsTensor = recOut["fetch_name_0"] ?? Object.values(recOut)[0];
         if (logitsTensor && logitsTensor.data instanceof Float32Array) {
           const bCount = Number(logitsTensor.dims[0] ?? chunk.length);
