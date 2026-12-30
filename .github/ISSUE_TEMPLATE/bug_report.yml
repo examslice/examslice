@@ -1,0 +1,39 @@
+name: Bug Report
+description: Report a bug in ExamSlice SDK, Pure-2D grouping, WebGPU/WASM runtime, or Studio
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please do **not** attach exam photos containing real student names, IDs, or private school PII.
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and expected behavior.
+    validations:
+      required: true
+  - type: dropdown
+    id: package
+    attributes:
+      label: Affected package / app
+      options:
+        - examslice (SDK)
+        - "@examslice/core"
+        - "@examslice/webgpu"
+        - "@examslice/studio"
+        - Models / Manifest
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser & GPU / OS
+      placeholder: e.g., Chrome 132 on Linux (RTX 3090 WebGPU) or Safari 18 (WASM)
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction steps / minimal snippet
+      placeholder: Steps or anonymized sample layout to reproduce the issue.

@@ -1,6 +1,6 @@
 # @examslice/core
 
-Zero-dependency TypeScript geometry primitives, multi-column reading order, basic line-level anti-merge splitting, deterministic exam-question grouping, and interactive bounding-box editors for **ExamSlice**.
+Zero-dependency TypeScript geometry primitives, **Recursive XY-Cut** arbitrary multi-column ordering (1/2/3+ columns, `65/35` asymmetric workbooks, mixed regions), line-level anti-merge splitting, deterministic exam-question grouping, and immutable interactive bounding-box tree editors for **ExamSlice**.
 
 Works identically in browsers, Web Workers, and Node.js.
 

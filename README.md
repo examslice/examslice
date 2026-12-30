@@ -6,11 +6,18 @@
 </p>
 
 <p align="center">
+  <img alt="License: Apache-2.0" src="https://img.shields.io/badge/License-Apache--2.0-274fee.svg" />
+  <img alt="TypeScript Strict" src="https://img.shields.io/badge/TypeScript-Strict-3178c6.svg" />
+  <img alt="Runtime: WebGPU / WASM" src="https://img.shields.io/badge/Runtime-WebGPU%20%2B%20WASM-10b981.svg" />
+  <img alt="PRs Welcome" src="https://img.shields.io/badge/PRs-welcome-16a34a.svg" />
+</p>
+
+<p align="center">
   <a href="./README.zh-CN.md">简体中文</a> ·
   <a href="./docs/sdk-guide.md">SDK &amp; Architecture Guide</a> ·
-  <a href="./docs/editions-comparison.md">OSS vs Commercial Pro</a> ·
+  <a href="./docs/editions-comparison.md">Open Source vs Pro</a> ·
   <a href="./docs/m1-benchmark-report.md">Benchmark Report</a> ·
-  <a href="./LICENSE">Apache-2.0 License</a>
+  <a href="./CHANGELOG.md">Changelog</a>
 </p>
 
 ---
@@ -23,7 +30,7 @@ Most exam-paper splitting tools force you to upload student or school exams to r
 - **Pure-2D Layout-Graph Transformer (`3.35 MB` FP16)**: Permutation-invariant 2D spatial graph network + **Recursive XY-Cut** with zero hardcoded 1/2-column assumptions — natively handles 1/2/3+ columns, `65/35` asymmetric workbooks, and mixed-region layouts.
 - **Rich Multi-Level Nesting & Cropping**: Outputs structured `QuestionNode[]` trees with multi-segment cross-column `bboxes`, nested `(1)/(2)/(3)` sub-questions, and independent `figureBboxes` for one-click PNG export.
 - **OPFS Persistent Model Cache**: Downloads Apache-2.0 FP16 ONNX weights once (verified via SHA-256) from Hugging Face, ModelScope, or your own CDN and caches them locally.
-- **Interactive Studio Workbench**: Built with React + shadcn/ui + Tailwind CSS, featuring built-in demo sheets, multi-page PDF rendering (`pdfjs-dist`), drag/resize/merge/delete box editing, and structure-only JSON/PNG export.
+- **Multi-Page Interactive Studio (`apps/studio`)**: Built with React, React Router, Tailwind CSS v4, and shadcn/ui (`/`, `/playground`, `/docs`, `/compare`), featuring built-in zero-copyright demo sheets, multi-page PDF rendering, drag/resize/merge/delete box editing, and PNG / structure-only JSON export.
 
 ---
 
@@ -49,7 +56,7 @@ Nested QuestionNode[] Tree (Section → Question → Sub-Question → Figure + C
 
 ## Open Source (ExamSlice) vs. Commercial Pro (Spilt)
 
-See the full matrix in [docs/editions-comparison.md](./docs/editions-comparison.md).
+See the full matrix and methodology in [docs/editions-comparison.md](./docs/editions-comparison.md).
 
 ### 1. Ground-Truth Benchmark (Identical 12-Page Multi-Subject Set)
 
@@ -60,7 +67,7 @@ Measured on `ccace/chinese-exam-question-regions` (12 pages, 64 ground-truth que
 | **ExamSlice Open Source (`mode: "local"`, 0 VLM)** | **88.2%** | **77.9%** | 83.3% | 93.8% | 0.870 | 6.2% |
 | **Spilt Commercial Pro (`mode: "pro"`)** | **97.7%** | **96.2%** | **95.5%** | **100.0%** | **0.930** | **0.0%** |
 
-> Note: On clean printed STEM/English pages in this small subset, the local 2D model performs strongly at `IoU ≥ 0.50`, while Commercial Pro maintains a **+18.3 pp lead on strict `F1@70` boundary precision**, **0% miss rate**, and reliable handling of long Chinese reading passages and irregular layouts.
+> On clean printed STEM/English pages, the local 2D model works strongly out of the box, while Commercial Pro leads by **+18.3 pp on strict `F1@70` boundary precision**, achieves **0% miss rate**, and handles long Chinese reading passages, handwriting erasure, LaTeX/OMML Word export, and 200+ page batch PDF queues.
 
 ### 2. Capability Comparison
 
@@ -120,7 +127,7 @@ For Web Worker integration, interactive box editing helpers, self-hosting ONNX w
 | `packages/core` | `@examslice/core` | Zero-dependency TS geometry, Recursive XY-Cut ordering, anti-merge, grouping & box editors |
 | `packages/webgpu` | `@examslice/webgpu` | `onnxruntime-web` WebGPU/WASM runtime, OPFS cache, Web Worker bridge, BYOK/Pro hooks |
 | `packages/examslice` | `examslice` | Unified SDK entry (`examslice` + `examslice/worker`) |
-| `apps/studio` | `@examslice/studio` | Local-first React + shadcn/ui + Tailwind CSS splitting & nesting workbench |
+| `apps/studio` | `@examslice/studio` | Multi-page React + shadcn/ui + Tailwind CSS Studio (`/`, `/playground`, `/docs`, `/compare`) |
 | `models/manifest.json` | — | Verified FP16 ONNX manifest & SHA-256 checksums |
 
 ---
@@ -135,8 +142,10 @@ pnpm build
 pnpm dev
 ```
 
-Open `http://localhost:4173` to launch **ExamSlice Studio**. During local development, Vite automatically serves ONNX files in `./models/` under `/models/*` with `COOP/COEP` headers enabled.
+Open `http://localhost:4173` (or `/playground`) to launch **ExamSlice Studio**. During local development, Vite automatically serves ONNX files in `./models/` under `/models/*` with `COOP/COEP` headers enabled.
 
-## License & Attributions
+## Community, Security & License
 
-Licensed under the [Apache License 2.0](./LICENSE). See [NOTICE](./NOTICE) for upstream model and runtime attributions.
+- Contributions welcome! Read [CONTRIBUTING.md](./CONTRIBUTING.md) and our [Code of Conduct](./CODE_OF_CONDUCT.md).
+- Report security issues privately via [SECURITY.md](./SECURITY.md).
+- Licensed under [Apache License 2.0](./LICENSE). See [NOTICE](./NOTICE) for upstream model and runtime attributions.

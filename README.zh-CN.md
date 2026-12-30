@@ -6,11 +6,18 @@
 </p>
 
 <p align="center">
+  <img alt="License: Apache-2.0" src="https://img.shields.io/badge/License-Apache--2.0-274fee.svg" />
+  <img alt="TypeScript Strict" src="https://img.shields.io/badge/TypeScript-Strict-3178c6.svg" />
+  <img alt="Runtime: WebGPU / WASM" src="https://img.shields.io/badge/Runtime-WebGPU%20%2B%20WASM-10b981.svg" />
+  <img alt="PRs Welcome" src="https://img.shields.io/badge/PRs-welcome-16a34a.svg" />
+</p>
+
+<p align="center">
   <a href="./README.md">English</a> ·
   <a href="./docs/sdk-guide.md">SDK 与架构文档</a> ·
   <a href="./docs/editions-comparison.md">开源版 vs 商用版对比</a> ·
   <a href="./docs/m1-benchmark-report.md">精度评测报告</a> ·
-  <a href="./LICENSE">Apache-2.0 协议</a>
+  <a href="./CHANGELOG.md">更新日志</a>
 </p>
 
 ---
@@ -20,7 +27,7 @@
 - **聚焦纯视觉分割与多级嵌套**：直接输出 `大题分节（section）→ 材料/主试题（material / question）→ 嵌套小问（sub_question）→ 关联附图（figureBboxes）` 多级树结构，远离冗杂 OCR 文本干扰。
 - **纯 2D 版面图神经网络（`3.35 MB` FP16）**：内置置换不变的 2D Layout-Graph Transformer 与无参 **递归 XY-Cut**，零 1/2 栏硬编码假设，原生支持单栏、双栏、A3 三栏、65/35 非对称教辅与跨栏续接。
 - **100% 浏览器本地 WebGPU / WASM**：基于 `onnxruntime-web` 在 Web Worker 内离线执行，试卷图片与多页 PDF 全程不离开用户设备；权重经 SHA-256 校验后持久化缓存在浏览器 OPFS。
-- **现代化 Studio 演示工作台**：基于 React + shadcn/ui + Tailwind CSS 构建，内置 3 套一键演示卷，支持拖拽/缩放/合并/删框、双向联动高亮及单题 PNG / 附图 PNG / 嵌套树 JSON 一键导出。
+- **多页面 Studio 演示站（`apps/studio`）**：基于 React + React Router + Tailwind CSS v4 + shadcn/ui 构建（`/` 主页 · `/playground` 全屏切题工作台 · `/docs` 结构化文档 · `/compare` 版本对比），内置 3 套一键演示卷、拖拽/缩放/合并/删框及单题 PNG / JSON 导出。
 
 ---
 
@@ -120,8 +127,10 @@ pnpm build
 pnpm dev
 ```
 
-浏览器访问 `http://localhost:4173` 即可启动 **ExamSlice Studio**。本地开发模式下，Vite 会自动将 `./models/` 目录挂载到 `/models/*` 并配置 `COOP/COEP` 响应头。
+浏览器访问 `http://localhost:4173`（或直接进入 `/playground`）即可启动 **ExamSlice Studio**。本地开发模式下，Vite 会自动将 `./models/` 目录挂载到 `/models/*` 并配置 `COOP/COEP` 响应头。
 
-## 开源协议与致谢
+## 社区、安全与开源协议
 
-本项目采用 [Apache License 2.0](./LICENSE) 开源协议，第三方模型与运行时版权声明详见 [NOTICE](./NOTICE)。
+- 欢迎贡献代码与反馈！请参阅 [CONTRIBUTING.md](./CONTRIBUTING.md) 与 [行为准则](./CODE_OF_CONDUCT.md)。
+- 安全漏洞请按 [SECURITY.md](./SECURITY.md) 指引私密反馈。
+- 本项目采用 [Apache License 2.0](./LICENSE) 开源协议，第三方模型与运行时版权声明详见 [NOTICE](./NOTICE)。
