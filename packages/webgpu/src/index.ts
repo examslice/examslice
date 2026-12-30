@@ -5,6 +5,7 @@ export * from "./loader.js";
 export * from "./image.js";
 export * from "./doclayout.js";
 export * from "./ocr.js";
+export * from "./grouper.js";
 export * from "./vlm.js";
 export * from "./pro.js";
 export * from "./runtime.js";

@@ -137,6 +137,7 @@ export function App() {
   const [engineMode, setEngineMode] = useState<EngineMode>("local");
   const [showSettings, setShowSettings] = useState<boolean>(false);
   const [enableOcr, setEnableOcr] = useState<boolean>(true);
+  const [enableNeuralGrouper, setEnableNeuralGrouper] = useState<boolean>(true);
   const [showSubBoxes, setShowSubBoxes] = useState<boolean>(true);
 
   const [byokBaseUrl, setByokBaseUrl] = useState<string>("http://127.0.0.1:11434/v1");
@@ -267,6 +268,7 @@ export function App() {
           {
             enableOcr,
             enableAntiMergeSplit: true,
+            enableNeuralGrouper,
             imageDataUrl: slot.asset.jpegDataUrl,
             vlm: vlmCfg,
           },
@@ -498,6 +500,14 @@ export function App() {
               onChange={(e) => setEnableOcr(e.target.checked)}
             />
             PP-OCRv5
+          </label>
+          <label className="checkbox-label" title="Use lightweight neural ONNX Layout-Tree Grouper">
+            <input
+              type="checkbox"
+              checked={enableNeuralGrouper}
+              onChange={(e) => setEnableNeuralGrouper(e.target.checked)}
+            />
+            Neural Tree
           </label>
           <button
             className="btn btn-sm"

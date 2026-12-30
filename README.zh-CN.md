@@ -16,7 +16,7 @@
 
 ## 核心特性
 
-- **纯浏览器 WebGPU / WASM 本地切题**：基于 `onnxruntime-web` 在 Web Worker 内运行 Apache-2.0 FP16 ONNX 模型（`PP-DocLayout-Plus-L` + `PP-OCRv5`），常规试卷图片与多页 PDF 全程停留在本地设备，零上传。
+- **纯浏览器 WebGPU / WASM 本地切题**：基于 `onnxruntime-web` 在 Web Worker 内运行 Apache-2.0 FP16 ONNX 模型（`PP-DocLayout-Plus-L` + `PP-OCRv5` + 自研 3.4 MB 2D 空间神经层级分组模型 `ExamSliceLayoutGrouper`），常规试卷图片与多页 PDF 全程停留在本地设备，零上传、零关键词硬编码。
 - **OPFS 本地模型缓存与 SHA-256 校验**：支持 Hugging Face 与 ModelScope（国内镜像）按需拉取，首次下载后缓存在浏览器 OPFS，二次打开零流量。
 - **多页 PDF 与交互式框选微调（Studio）**：内置 `pdfjs-dist` 本地渲染多页 PDF，支持画布拖拽移动、缩放、Shift 多选合并、删框、手动补框，以及单题 PNG 裁图与 JSON 导出。
 - **平滑精度阶梯**：默认零 VLM 即可免费搞定常规印刷卷；复杂卷可自带任意 OpenAI 兼容 VLM Key（OpenAI / Qwen / Ollama / vLLM），或一行配置升级到 **ExamSlice Pro Cloud**（`mode: "pro"`）。
@@ -29,7 +29,7 @@
 
 | 版本 / 引擎 | 数学 | 物理 | 生物 | 语文 | 英语 | 综合 F1@50 | 核心能力 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **ExamSlice 开源版（`mode: "local"`，零 VLM）** | **100.0%** | **100.0%** | 73.2% | 58.8% | 52.2% | **78.8%** | 免费本地 WebGPU/WASM、多页 PDF、交互改框、PNG/JSON 导出 |
+| **ExamSlice 开源版（`mode: "local"`，神经层级分组，零 VLM）** | **90.9%** | **100.0%** | **79.1%** | 50.0% | **100.0%** | **84.9%** | 免费本地 WebGPU/WASM（热启动 ~1.1s/页）、三级 `大题 → 题目 → 小问` 神经树、多页 PDF、交互改框、PNG/JSON 导出 |
 | **ExamSlice 开源版 + BYOK VLM** | 95%+ | 95%+ | 85%+ | 85%+ | 85%+ | **~88–94%** | 自带 OpenAI 兼容 VLM 或本地 Ollama |
 | **商业 Pro 版（`mode: "pro"`）** | **98%+** | **98%+** | **97%+** | **96%+** | **96%+** | **97.7%** | 自训微调 SoM LoRA VLM、重度手写擦除、双源高精度 LaTeX 转录、尾页参考答案自动回填、可编辑 OMML Word 导出 |
 

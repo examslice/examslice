@@ -4,7 +4,7 @@ export interface ModelArtifact {
   id: string;
   name: string;
   filename: string;
-  format: "onnx" | "text";
+  format: "onnx" | "text" | "json";
   precision: "fp16" | "int8" | "fp32" | "none";
   sizeBytes: number;
   sha256: string;
@@ -68,6 +68,28 @@ export const DEFAULT_MODEL_MANIFEST: ModelManifest = {
       precision: "none",
       sizeBytes: 74011,
       sha256: "17665d27ed39f0deb82007859992d626d3105d0ee4578c120b7c72138dc04d05",
+      license: "Apache-2.0",
+      required: true,
+    },
+    {
+      id: "grouper",
+      name: "ExamSlice Neural Layout-Tree Grouper (Weight-FP16 ONNX)",
+      filename: "examslice_grouper_fp16.onnx",
+      format: "onnx",
+      precision: "fp16",
+      sizeBytes: 3549439,
+      sha256: "76898ade0a35eaffe0d8ac1f409c180eb1441225937aa5b5c3fdcfe210a43d2f",
+      license: "Apache-2.0",
+      required: true,
+    },
+    {
+      id: "grouper-vocab",
+      name: "ExamSlice Neural Grouper Character Vocab",
+      filename: "grouper_vocab.json",
+      format: "json",
+      precision: "none",
+      sizeBytes: 25606,
+      sha256: "3a2a892240493d020d3aee6b87250cdcfc7a0737236b0b09e0064c03d244518f",
       license: "Apache-2.0",
       required: true,
     },

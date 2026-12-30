@@ -51,6 +51,28 @@
       "required": true
     },
     {
+      "id": "grouper",
+      "name": "ExamSlice Neural Layout-Tree Grouper (Weight-FP16 ONNX)",
+      "filename": "examslice_grouper_fp16.onnx",
+      "format": "onnx",
+      "precision": "fp16",
+      "sizeBytes": 3549439,
+      "sha256": "76898ade0a35eaffe0d8ac1f409c180eb1441225937aa5b5c3fdcfe210a43d2f",
+      "license": "Apache-2.0",
+      "required": true
+    },
+    {
+      "id": "grouper-vocab",
+      "name": "ExamSlice Neural Grouper Character Vocab",
+      "filename": "grouper_vocab.json",
+      "format": "json",
+      "precision": "none",
+      "sizeBytes": 25606,
+      "sha256": "3a2a892240493d020d3aee6b87250cdcfc7a0737236b0b09e0064c03d244518f",
+      "license": "Apache-2.0",
+      "required": true
+    },
+    {
       "id": "dewarp",
       "name": "UVDoc Page Dewarping (Weight-FP16 ONNX, Optional)",
       "filename": "uvdoc_fp16.onnx",

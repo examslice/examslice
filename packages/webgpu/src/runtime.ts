@@ -15,6 +15,12 @@ import { MemoryModelCache, OpfsModelCache, type ModelCache } from "./cache.js";
 import { detectWebGpuCapability, type WebGpuCapability } from "./capability.js";
 import { decodeDocLayoutDetections } from "./doclayout.js";
 import {
+  decodeNeuralGroupTree,
+  featurizeBlocksForGrouper,
+  parseGrouperVocab,
+  type GrouperVocabConfig,
+} from "./grouper.js";
+import {
   cropRgba,
   prepareDocLayoutTensor,
   prepareOcrDetTensor,
@@ -94,6 +100,11 @@ export interface ImageSliceRunOptions extends SliceOptions {
    */
   ocrRecBatchSize?: number;
   /**
+   * Use the neural ONNX Layout-Tree Grouper (`examslice_grouper_fp16.onnx`) for
+   * model-driven hierarchy & grouping (default: true).
+   */
+  enableNeuralGrouper?: boolean;
+  /**
    * Optional encoded image data URL (`data:image/jpeg;base64,...`) used by BYOK VLM or Pro Cloud mode.
    */
   imageDataUrl?: string;
@@ -119,6 +130,10 @@ interface LoadedSessions {
   ocrRecBytes: Uint8Array;
   ocrRecBackend: ExecutionBackend;
   ocrDict: string[];
+  grouper: ort.InferenceSession | null;
+  grouperBytes: Uint8Array | null;
+  grouperBackend: ExecutionBackend;
+  grouperVocab: GrouperVocabConfig | null;
 }
 
 /**
@@ -248,19 +263,34 @@ export class ExamSliceRuntime {
       },
     });
 
-    const [layoutBytes, detBytes, recBytes, dictText] = await Promise.all([
-      loader.loadBytes("layout"),
-      loader.loadBytes("ocr-det"),
-      loader.loadBytes("ocr-rec"),
-      loader.loadText("ocr-dict"),
-    ]);
+    const hasGrouperArtifact =
+      this.manifest.artifacts.some((a) => a.id === "grouper") &&
+      this.manifest.artifacts.some((a) => a.id === "grouper-vocab");
+
+    const [layoutBytes, detBytes, recBytes, dictText, grouperBytes, grouperVocabText] =
+      await Promise.all([
+        loader.loadBytes("layout"),
+        loader.loadBytes("ocr-det"),
+        loader.loadBytes("ocr-rec"),
+        loader.loadText("ocr-dict"),
+        hasGrouperArtifact ? loader.loadBytes("grouper").catch(() => null) : Promise.resolve(null),
+        hasGrouperArtifact
+          ? loader.loadText("grouper-vocab").catch(() => null)
+          : Promise.resolve(null),
+      ]);
 
     const layoutRes = await this.createOrtSession(layoutBytes, targetBackend);
     const detRes = await this.createOrtSession(detBytes, targetBackend);
     const recRes = await this.createOrtSession(recBytes, targetBackend);
+    const grouperRes = grouperBytes
+      ? await this.createOrtSession(grouperBytes, targetBackend)
+      : null;
 
     const effectiveBackend: ExecutionBackend =
-      layoutRes.backend === "webgpu" || detRes.backend === "webgpu" || recRes.backend === "webgpu"
+      layoutRes.backend === "webgpu" ||
+      detRes.backend === "webgpu" ||
+      recRes.backend === "webgpu" ||
+      grouperRes?.backend === "webgpu"
         ? "webgpu"
         : "wasm";
 
@@ -276,12 +306,16 @@ export class ExamSliceRuntime {
       ocrRecBytes: recBytes,
       ocrRecBackend: recRes.backend,
       ocrDict: parseOcrCharacterDict(dictText),
+      grouper: grouperRes?.session ?? null,
+      grouperBytes,
+      grouperBackend: grouperRes?.backend ?? "wasm",
+      grouperVocab: grouperVocabText ? parseGrouperVocab(grouperVocabText) : null,
     };
     return effectiveBackend;
   }
 
   private async runWithWebGpuFallback(
-    slot: "layout" | "ocrDet" | "ocrRec",
+    slot: "layout" | "ocrDet" | "ocrRec" | "grouper",
     feeds: Record<string, ort.Tensor>,
     warnings: string[],
   ): Promise<ort.InferenceSession.OnnxValueMapType> {
@@ -290,10 +324,25 @@ export class ExamSliceRuntime {
       throw new Error("ExamSlice ONNX sessions are not initialized");
     }
     const session = sessions[slot];
+    if (!session) {
+      throw new Error(`ExamSlice ONNX session '${slot}' is unavailable`);
+    }
     const backendKey =
-      slot === "layout" ? "layoutBackend" : slot === "ocrDet" ? "ocrDetBackend" : "ocrRecBackend";
+      slot === "layout"
+        ? "layoutBackend"
+        : slot === "ocrDet"
+          ? "ocrDetBackend"
+          : slot === "ocrRec"
+            ? "ocrRecBackend"
+            : "grouperBackend";
     const bytesKey =
-      slot === "layout" ? "layoutBytes" : slot === "ocrDet" ? "ocrDetBytes" : "ocrRecBytes";
+      slot === "layout"
+        ? "layoutBytes"
+        : slot === "ocrDet"
+          ? "ocrDetBytes"
+          : slot === "ocrRec"
+            ? "ocrRecBytes"
+            : "grouperBytes";
 
     try {
       return await session.run(feeds);
@@ -301,17 +350,22 @@ export class ExamSliceRuntime {
       if (sessions[backendKey] !== "webgpu") {
         throw err;
       }
+      const rawBytes = sessions[bytesKey];
+      if (!rawBytes) {
+        throw err;
+      }
       // Runtime WebGPU kernel error (e.g. driver/op limitation): transparently fall back to WASM.
       const reason = err instanceof Error ? err.message : String(err);
       warnings.push(`webgpu_runtime_fallback_${slot}:${reason.slice(0, 120)}`);
       await session.release().catch(() => undefined);
-      const fallback = await this.createOrtSession(sessions[bytesKey], "wasm");
+      const fallback = await this.createOrtSession(rawBytes, "wasm");
       sessions[slot] = fallback.session;
       sessions[backendKey] = "wasm";
       if (
         sessions.layoutBackend !== "webgpu" &&
         sessions.ocrDetBackend !== "webgpu" &&
-        sessions.ocrRecBackend !== "webgpu"
+        sessions.ocrRecBackend !== "webgpu" &&
+        sessions.grouperBackend !== "webgpu"
       ) {
         sessions.backend = "wasm";
       }
@@ -330,6 +384,7 @@ export class ExamSliceRuntime {
       prev.layout.release(),
       prev.ocrDet.release(),
       prev.ocrRec.release(),
+      prev.grouper?.release() ?? Promise.resolve(),
     ]);
   }
 
@@ -538,11 +593,69 @@ export class ExamSliceRuntime {
     });
 
     const tGroup0 = performance.now();
-    let { nodes, ignoredBlockIds } = groupBlocksDeterministic(ordered);
-    stageTimings.push({
-      stage: "deterministic_group",
-      durationMs: Math.round((performance.now() - tGroup0) * 100) / 100,
-    });
+    let nodes: PageSliceResult["nodes"] = [];
+    let ignoredBlockIds: string[] = [];
+
+    const useNeural =
+      options.enableNeuralGrouper !== false &&
+      sessions.grouper !== null &&
+      sessions.grouperVocab !== null &&
+      ordered.length > 0 &&
+      ordered.length <= 256;
+
+    if (useNeural && sessions.grouperVocab) {
+      try {
+        const feats = featurizeBlocksForGrouper(
+          ordered,
+          image.width,
+          image.height,
+          sessions.grouperVocab,
+        );
+        const gOut = await this.runWithWebGpuFallback(
+          "grouper",
+          {
+            block_types: new ort.Tensor("int64", feats.blockTypes, [1, feats.numBlocks]),
+            geom: new ort.Tensor("float32", feats.geom, [1, feats.numBlocks, feats.geomDim]),
+            char_ids: new ort.Tensor("int64", feats.charIds, [
+              1,
+              feats.numBlocks,
+              feats.maxCharLen,
+            ]),
+          },
+          warnings,
+        );
+        const roleT = gOut["role_logits"];
+        const attT = gOut["attach_logits"];
+        const matT = gOut["mat_ref_logits"];
+        if (
+          roleT?.data instanceof Float32Array &&
+          attT?.data instanceof Float32Array &&
+          matT?.data instanceof Float32Array
+        ) {
+          const decodedTree = decodeNeuralGroupTree(ordered, roleT.data, attT.data, matT.data);
+          nodes = decodedTree.nodes;
+          ignoredBlockIds = decodedTree.ignoredBlockIds;
+          stageTimings.push({
+            stage: "neural_grouper",
+            durationMs: Math.round((performance.now() - tGroup0) * 100) / 100,
+          });
+        }
+      } catch (err) {
+        warnings.push(
+          `neural_grouper_fallback:${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+
+    if (nodes.length === 0 && ignoredBlockIds.length === 0) {
+      const detRes = groupBlocksDeterministic(ordered);
+      nodes = detRes.nodes;
+      ignoredBlockIds = detRes.ignoredBlockIds;
+      stageTimings.push({
+        stage: "deterministic_group",
+        durationMs: Math.round((performance.now() - tGroup0) * 100) / 100,
+      });
+    }
 
     // Stage 5 (Optional): BYOK OpenAI-compatible VLM refinement
     const vlmCfg = options.vlm ?? this.vlm;

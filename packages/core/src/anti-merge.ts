@@ -16,7 +16,7 @@ const TOP_LEVEL_ARABIC_Q_RE =
 const CHOICE_OPTION_RE = /^\s*[A-H]\s*[.、．)）](?!\s*\d{1,2}\s*[.、．])/;
 const SUBQUESTION_RE = /^\s*(?:[（(]\s*\d{1,3}\s*[)）]|[①②③④⑤⑥⑦⑧⑨⑩])/;
 const SECTION_START_RE =
-  /^\s*(?:[一二三四五六七八九十]+[、.．]|第\s*[一二三四五六七八九十\d]+\s*[部分节大题]|知识点\s*[一二三四五六七八九十\d]+|.{0,3}(?:基础|能力|素养|综合|拓展|真题|高频|重难)(?:培优|提升|巩固|过关|演练|训练|探究|突破)题?)/;
+  /^\s*(?:[一二三四五六七八九十]+[、.．]|第\s*[一二三四五六七八九十\d]+\s*[部分节大题]|Part\s+[IVX\d]+)/i;
 
 function medianLineHeight(lines: readonly OcrLine[]): number {
   const heights = lines

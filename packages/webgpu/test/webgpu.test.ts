@@ -6,11 +6,19 @@ import {
   ModelLoader,
   OpenAiCompatibleVlmRefiner,
   ProCloudClient,
+  ROLE_B_MATERIAL,
+  ROLE_B_QUESTION,
+  ROLE_B_SECTION,
+  ROLE_B_SUBQ,
+  ROLE_IGNORE,
+  ROLE_I_QUESTION,
   decodeCtcGreedy,
   decodeCtcGreedyBatch,
   decodeDocLayoutDetections,
+  decodeNeuralGroupTree,
   decodeOcrDetHeatmap,
   detectWebGpuCapability,
+  featurizeBlocksForGrouper,
   isByokVlmConfigured,
   isProCloudConfigured,
   parseOcrCharacterDict,
@@ -218,5 +226,81 @@ describe("@examslice/webgpu", () => {
     });
     expect(proRes.nodes).toHaveLength(1);
     expect(proRes.stageTimings[0]?.stage).toBe("pro_vlm");
+  });
+
+  it("featurizes blocks and decodes neural section -> material/question -> sub_question trees", () => {
+    const blocks = [
+      { id: "B1", blockType: "header" as const, bbox: [40, 10, 960, 40] as const, text: "Header", confidence: 0.95, columnIndex: 0 },
+      { id: "B2", blockType: "title" as const, bbox: [40, 60, 440, 95] as const, text: "Part I", confidence: 0.98, columnIndex: 0 },
+      { id: "B3", blockType: "text" as const, bbox: [40, 110, 440, 260] as const, text: "Passage text...", confidence: 0.98, columnIndex: 0 },
+      { id: "B4", blockType: "text" as const, bbox: [40, 280, 440, 340] as const, text: "1. Question stem", confidence: 0.99, columnIndex: 0 },
+      { id: "B5", blockType: "figure" as const, bbox: [40, 350, 300, 460] as const, text: "", confidence: 0.96, columnIndex: 0 },
+      { id: "B6", blockType: "text" as const, bbox: [40, 470, 440, 520] as const, text: "(1) Sub-question", confidence: 0.97, columnIndex: 0 },
+    ];
+    const vocabCfg = {
+      schemaVersion: "0.1.0",
+      maxCharLen: 32,
+      geomDim: 18,
+      blockTypes: ["text", "title", "figure", "table", "formula", "caption", "header", "footer", "other"],
+      roles: ["IGNORE", "B_SECTION", "I_SECTION", "B_MATERIAL", "I_MATERIAL", "B_QUESTION", "I_QUESTION", "B_SUBQ", "I_SUBQ"],
+      vocab: { "<PAD>": 0, "<UNK>": 1, "1": 2 },
+    };
+    const feats = featurizeBlocksForGrouper(blocks, 1000, 1400, vocabCfg);
+    expect(feats.numBlocks).toBe(6);
+    expect(feats.geom.length).toBe(6 * 18);
+    expect(feats.charIds.length).toBe(6 * 32);
+
+    const n = blocks.length;
+    const roleLogits = new Float32Array(n * 9).fill(-5);
+    const roles = [ROLE_IGNORE, ROLE_B_SECTION, ROLE_B_MATERIAL, ROLE_B_QUESTION, ROLE_I_QUESTION, ROLE_B_SUBQ];
+    roles.forEach((r, idx) => {
+      roleLogits[idx * 9 + r] = 5;
+    });
+
+    const attachLogits = new Float32Array(n * n).fill(-5);
+    attachLogits[4 * n + 3] = 5; // B5 figure -> B4 question
+    attachLogits[5 * n + 3] = 5; // B6 sub_question -> B4 parent question
+
+    const matRefLogits = new Float32Array(n * n).fill(-5);
+    matRefLogits[3 * n + 2] = 3; // B4 question references B3 material
+
+    const decoded = decodeNeuralGroupTree(blocks, roleLogits, attachLogits, matRefLogits);
+    expect(decoded.ignoredBlockIds).toEqual(["B1"]);
+    expect(decoded.nodes).toHaveLength(1);
+    expect(decoded.nodes[0]?.nodeType).toBe("section");
+    expect(decoded.nodes[0]?.children).toHaveLength(2);
+    const q1 = decoded.nodes[0]?.children[1];
+    expect(q1?.nodeType).toBe("question");
+    expect(q1?.sharedRefIds).toEqual(["M1"]);
+    expect(q1?.blockIds).toEqual(["B4", "B5", "B6"]);
+    expect(q1?.children).toHaveLength(1);
+    expect(q1?.children[0]?.nodeType).toBe("sub_question");
+  });
+
+  it("enforces causal reading-order attachment for non-figure continuations and sub-questions", () => {
+    const blocks = [
+      { id: "B1", blockType: "text" as const, bbox: [40, 100, 440, 150] as const, text: "1. First question", confidence: 0.99, columnIndex: 0 },
+      { id: "B2", blockType: "text" as const, bbox: [40, 160, 440, 200] as const, text: "A.1  B.2  C.3  D.4", confidence: 0.98, columnIndex: 0 },
+      { id: "B3", blockType: "text" as const, bbox: [40, 210, 440, 250] as const, text: "(1) Sub-question of Q1", confidence: 0.98, columnIndex: 0 },
+      { id: "B4", blockType: "text" as const, bbox: [40, 280, 440, 330] as const, text: "2. Second question", confidence: 0.99, columnIndex: 0 },
+    ];
+    const n = blocks.length;
+    const roleLogits = new Float32Array(n * 9).fill(-5);
+    [ROLE_B_QUESTION, ROLE_I_QUESTION, ROLE_B_SUBQ, ROLE_B_QUESTION].forEach((r, idx) => {
+      roleLogits[idx * 9 + r] = 5;
+    });
+
+    // Even if noisy logits point B2/B3 forward toward B4, causal tree decoding keeps them under B1
+    const attachLogits = new Float32Array(n * n).fill(-5);
+    attachLogits[1 * n + 3] = 8; // noisy forward pointer for text options
+    attachLogits[1 * n + 0] = 2;
+    attachLogits[2 * n + 3] = 8; // noisy forward pointer for sub-question
+    attachLogits[2 * n + 0] = 2;
+
+    const decoded = decodeNeuralGroupTree(blocks, roleLogits, attachLogits, new Float32Array(n * n).fill(-5));
+    expect(decoded.nodes).toHaveLength(2);
+    expect(decoded.nodes[0]?.blockIds).toEqual(["B1", "B2", "B3"]);
+    expect(decoded.nodes[0]?.children).toHaveLength(1);
+    expect(decoded.nodes[1]?.blockIds).toEqual(["B4"]);
   });
 });
