@@ -65,15 +65,18 @@ Evaluated the initial 100-line TypeScript `@examslice/core` (`assignColumnsAndOr
 
 ---
 
-## 4. Neural Layout-Tree Grouper (`examslice_grouper_fp16.onnx`, 3.39 MB)
+## 4. Pure 2D Layout-Graph Transformer (`examslice_grouper_fp16.onnx`, 3.35 MB)
 
-To solve hierarchical grouping (`section` → `material` / `question` → `sub_question`, cross-column continuations, and shared-material references) via **general model capability** rather than hardcoded publisher keyword rules, ExamSlice includes a compact **1.75M-parameter 2D-Spatial Layout-Tree Transformer** (`scripts/train-grouper.py`) exported as weight-only FP16 ONNX (`3.39 MB`, `maxAbsDiffVsTorch = 0.00811`, zero unsupported WebGPU ops).
+To eliminate fixed 1-column/2-column heuristics and solve hierarchical grouping (`section` → `material` / `question` → `sub_question`, arbitrary `K`-column / asymmetric / mixed-region layouts, and shared-material references) via **general 2D model capability**, ExamSlice uses a **1.73M-parameter Permutation-Invariant 2D Layout-Graph Transformer** (`scripts/train-grouper.py`, schema `v0.2.0`) with **zero `pos_emb` / `columnIndex` input dependency**, 14-dim pairwise 2D spatial edge biases, and a dedicated **antisymmetric 2D pairwise reading-order head** (`order_logits`) trained with random node shuffling + synthetic 3-column, asymmetric (`65/35`, `35/65`), and mixed (`1+2`, `1+3`) augmentations. Exported as weight-only FP16 ONNX (`3.35 MB`, `permutationMaxDiff = 1e-6`, zero unsupported WebGPU ops).
 
 | Pipeline / Mode | Model Size | Inference Speed | P@50 | R@50 | F1@50 | F1@70 | mIoU | Math | Physics | Biology | Chinese | English |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| Deterministic fallback (`0 VLM`, no neural grouper) | 0 MB | `<1 ms` | 73.6% | 84.4% | 78.8% | 72.0% | 0.879 | 100.0% | 100.0% | 73.2% | 58.8% | 52.2% |
-| **Neural Layout-Tree Grouper (`examslice_grouper_fp16.onnx`)** | **3.39 MB** | **9.9 ms WASM / ~39–85 ms WebGPU** | **77.9%** | **93.8%** | **85.1%** | **76.6%** | **0.861** | **94.4%** | **100.0%** | **85.1%** | 44.4% | **88.9%** |
+| Deterministic fallback (`0 VLM`, Recursive XY-Cut) | 0 MB | `<1 ms` | 73.6% | 84.4% | 78.8% | 72.0% | 0.879 | 100.0% | 100.0% | 73.2% | 58.8% | 52.2% |
+| **2D Layout-Graph Transformer (`examslice_grouper_fp16.onnx`)** | **3.35 MB** | **8.4 ms WASM / ~40–180 ms WebGPU** | **83.3%** | **93.8%** | **88.2%** | **77.9%** | **0.870** | **100.0%** | **100.0%** | **90.5%** | 40.0% | **100.0%** |
 | *Reference: Commercial Pro Engine (LoRA VLM + Guardrails)* | *Cloud* | *~1–3 s* | *95.5%* | *100.0%* | *97.7%* | *96.2%* | *0.930* | *98%+* | *98%+* | *97%+* | *96%+* | *96%+* |
+
+### Multi-Column & Permutation-Invariance Verification
+- **Shuffled 2D Validation**: **`99.33%`** pairwise 2D reading-order accuracy on real pages and **`98.88%`** on unseen synthetic 3-column / asymmetric (`65/35`, `35/65`) / mixed (`1+2`, `1+3`) pages with `permutationMaxDiff = 1e-6`.
 
 ### Live Browser WebGPU Verification (NVIDIA Ampere, 106-Page 2-Column Math Workbook PDF)
 - **End-to-end warm page latency**: **~1.13 s/page** (`layout_detect: 342 ms`, `ocr_det: 89 ms`, `ocr_rec: 661 ms`, `neural_grouper: 39 ms`, all running on native `webgpu` backend).

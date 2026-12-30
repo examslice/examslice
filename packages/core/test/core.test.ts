@@ -195,4 +195,33 @@ describe("@examslice/core ordering, anti-merge & hierarchical grouping", () => {
     expect(ordered.slice(0, 3).every((b) => b.columnIndex === 0)).toBe(true);
     expect(ordered.slice(3).every((b) => b.columnIndex === 1)).toBe(true);
   });
+
+  it("handles 3-column layouts and mixed 1-col-top + 2-col-bottom pages via recursive XY-Cut", () => {
+    // 3-column A3 booklet
+    const threeCol: AtomicBlock[] = [
+      { id: "C1A", blockType: "text", bbox: [40, 100, 340, 260], text: "1. Col1 A", confidence: 0.99 },
+      { id: "C2A", blockType: "text", bbox: [420, 100, 740, 260], text: "3. Col2 A", confidence: 0.99 },
+      { id: "C3A", blockType: "text", bbox: [820, 100, 1140, 260], text: "5. Col3 A", confidence: 0.99 },
+      { id: "C1B", blockType: "text", bbox: [40, 300, 340, 480], text: "2. Col1 B", confidence: 0.99 },
+      { id: "C2B", blockType: "text", bbox: [420, 300, 740, 480], text: "4. Col2 B", confidence: 0.99 },
+      { id: "C3B", blockType: "text", bbox: [820, 300, 1140, 480], text: "6. Col3 B", confidence: 0.99 },
+    ];
+    const ord3 = assignColumnsAndOrder(threeCol, 1200);
+    expect(ord3.map((b) => b.id)).toEqual(["C1A", "C1B", "C2A", "C2B", "C3A", "C3B"]);
+    expect(ord3.map((b) => b.columnIndex)).toEqual([0, 0, 1, 1, 2, 2]);
+
+    // Mixed: full-width top reading passage + 2-column questions below
+    const mixed: AtomicBlock[] = [
+      { id: "TOP", blockType: "text", bbox: [60, 80, 1140, 340], text: "Reading passage across full width...", confidence: 0.99 },
+      { id: "L1", blockType: "text", bbox: [60, 400, 560, 520], text: "1. Bottom left 1", confidence: 0.99 },
+      { id: "R1", blockType: "text", bbox: [640, 400, 1140, 520], text: "3. Bottom right 1", confidence: 0.99 },
+      { id: "L2", blockType: "text", bbox: [60, 560, 560, 680], text: "2. Bottom left 2", confidence: 0.99 },
+      { id: "R2", blockType: "text", bbox: [640, 560, 1140, 680], text: "4. Bottom right 2", confidence: 0.99 },
+    ];
+    const ordMix = assignColumnsAndOrder(mixed, 1200);
+    expect(ordMix.map((b) => b.id)).toEqual(["TOP", "L1", "L2", "R1", "R2"]);
+    expect(ordMix[0]?.columnIndex).toBe(-1);
+    expect(ordMix.slice(1, 3).every((b) => b.columnIndex === 0)).toBe(true);
+    expect(ordMix.slice(3).every((b) => b.columnIndex === 1)).toBe(true);
+  });
 });
