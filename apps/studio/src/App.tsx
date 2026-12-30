@@ -8,7 +8,6 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import {
-  DEFAULT_MODEL_MANIFEST,
   addManualQuestionNode,
   countQuestions,
   createExamSlicer,
@@ -24,16 +23,58 @@ import {
   type SliceProgressEvent,
   type WebGpuCapability,
 } from "examslice";
+import { downloadBlob, exportQuestionCropPng } from "./cropUtils.js";
+import { buildDemoSamplePage, type DemoSampleId } from "./demoSamples.js";
+import { HierarchyTree } from "./HierarchyTree.js";
+import { COPY, detectDefaultLocale, type Locale } from "./i18n.js";
 import { renderPdfFileToPages, type RenderedPageAsset } from "./pdfRenderer.js";
 import { StudioWorkerClient } from "./slicerWorkerClient.js";
 
 type ModelSource = "local" | ModelMirror;
 type EngineMode = "local" | "byok" | "pro";
+type SandboxTab = "live" | "json" | "code";
 
 interface PageSlot {
   asset: RenderedPageAsset;
   result: PageSliceResult | null;
   nodes: QuestionNode[];
+}
+
+interface HierarchyJsonNode {
+  id: string;
+  nodeType: QuestionNode["nodeType"];
+  label: string;
+  bboxes: BBox[];
+  bboxesNorm: BBox[];
+  figureBboxes: BBox[];
+  children: HierarchyJsonNode[];
+}
+
+function normalizeBox(box: BBox, width: number, height: number): BBox {
+  const w = Math.max(width, 1);
+  const h = Math.max(height, 1);
+  return [
+    Number((box[0] / w).toFixed(4)),
+    Number((box[1] / h).toFixed(4)),
+    Number((box[2] / w).toFixed(4)),
+    Number((box[3] / h).toFixed(4)),
+  ];
+}
+
+function toStructureOnlyJson(
+  nodes: QuestionNode[],
+  width: number,
+  height: number,
+): HierarchyJsonNode[] {
+  return nodes.map((n) => ({
+    id: n.id,
+    nodeType: n.nodeType,
+    label: n.label,
+    bboxes: n.bboxes,
+    bboxesNorm: n.bboxes.map((b) => normalizeBox(b, width, height)),
+    figureBboxes: n.figureBboxes,
+    children: toStructureOnlyJson(n.children, width, height),
+  }));
 }
 
 async function decodeImageFile(file: File): Promise<RenderedPageAsset> {
@@ -71,90 +112,119 @@ async function decodeImageFile(file: File): Promise<RenderedPageAsset> {
   };
 }
 
-function downloadBlob(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
+const SDK_SNIPPET = `import { createExamSlicer } from "examslice";
 
-/**
- * Exports a single-box or cross-column multi-box question as one vertically stitched PNG crop.
- */
-async function exportQuestionCropPng(
-  imageData: ImageData,
-  bboxes: readonly BBox[],
-  filename: string,
-): Promise<void> {
-  if (bboxes.length === 0) return;
+// 1. Initialize client-side WebGPU / WASM engine (zero server upload)
+const slicer = createExamSlicer({
+  mirror: "modelscope", // or "huggingface"
+  preferredBackend: "auto",
+});
 
-  const srcCanvas = document.createElement("canvas");
-  srcCanvas.width = imageData.width;
-  srcCanvas.height = imageData.height;
-  srcCanvas.getContext("2d")?.putImageData(imageData, 0, 0);
+// 2. Slice any exam image or PDF page canvas into a nested hierarchy tree
+const result = await slicer.slice(imageFileOrCanvas);
 
-  const rects = bboxes.map((bbox) => {
-    const x1 = Math.max(0, Math.floor(bbox[0]));
-    const y1 = Math.max(0, Math.floor(bbox[1]));
-    const x2 = Math.min(imageData.width, Math.ceil(bbox[2]));
-    const y2 = Math.min(imageData.height, Math.ceil(bbox[3]));
-    return { x1, y1, w: Math.max(1, x2 - x1), h: Math.max(1, y2 - y1) };
+// 3. Traverse Section -> Question -> Sub-Question -> Figure nesting
+for (const node of result.nodes) {
+  console.log(node.nodeType, node.label, {
+    segments: node.bboxes,        // multi-segment bboxes for cross-column questions
+    figures: node.figureBboxes,   // linked geometry / chart figure crops
+    children: node.children,      // nested sub-questions (1), (2), (3)...
   });
+}`;
 
-  const gap = 8;
-  const outW = Math.max(...rects.map((r) => r.w));
-  const outH = rects.reduce((acc, r) => acc + r.h, 0) + gap * Math.max(0, rects.length - 1);
-
-  const outCanvas = document.createElement("canvas");
-  outCanvas.width = outW;
-  outCanvas.height = outH;
-  const ctx = outCanvas.getContext("2d");
-  if (!ctx) return;
-
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, outW, outH);
-  let yCursor = 0;
-  for (const r of rects) {
-    ctx.drawImage(srcCanvas, r.x1, r.y1, r.w, r.h, 0, yCursor, r.w, r.h);
-    yCursor += r.h + gap;
-  }
-
-  const blob = await new Promise<Blob | null>((resolve) => outCanvas.toBlob(resolve, "image/png"));
-  if (blob) {
-    downloadBlob(blob, filename);
-  }
-}
+const COMPARE_ROWS: ReadonlyArray<{
+  featureZh: string;
+  featureEn: string;
+  ossZh: string;
+  ossEn: string;
+  proZh: string;
+  proEn: string;
+}> = [
+  {
+    featureZh: "运行架构与数据隐私",
+    featureEn: "Runtime & Privacy",
+    ossZh: "100% 浏览器 WebGPU / WASM，原卷零上传",
+    ossEn: "100% In-Browser WebGPU / WASM, zero upload",
+    proZh: "云端 API / 私有化 GPU 集群部署",
+    proEn: "Cloud API / Air-gapped On-Prem GPU cluster",
+  },
+  {
+    featureZh: "切题与多级嵌套结构",
+    featureEn: "Splitting & Nesting Hierarchy",
+    ossZh: "大题 → 主题 → 小问 → 附图（Pure-2D 图网络）",
+    ossEn: "Section → Question → Sub-Q → Figure (Pure-2D NN)",
+    proZh: "多级嵌套 + 复杂跨页续接 + 材料共享引用",
+    proEn: "Deep nesting + Cross-page stitch + Shared materials",
+  },
+  {
+    featureZh: "多栏与异形版面适应",
+    featureEn: "Multi-Column & Irregular Layouts",
+    ossZh: "双栏、三栏、65/35 非对称教辅（Recursive XY-Cut）",
+    ossEn: "2/3-column & 65/35 workbooks (Recursive XY-Cut)",
+    proZh: "并行 K 栏 VLM + 异形整页强模型复核兜底",
+    proEn: "Parallel K-col VLM + Full-page Refiner fallback",
+  },
+  {
+    featureZh: "复杂真卷切题精度（F1@50）",
+    featureEn: "Complex Exam F1@50",
+    ossZh: "~88%（含浏览器内拖拽/合并人工精修）",
+    ossEn: "~88% (+ interactive browser box editing)",
+    proZh: "97%+（商业级 VLM 归属 + 规则护栏）",
+    proEn: "97%+ (Commercial VLM attribution + guardrails)",
+  },
+  {
+    featureZh: "进阶能力（去手写 / 公式 / 题库）",
+    featureEn: "Advanced (Handwriting / LaTeX / Bank)",
+    ossZh: "聚焦纯视觉切题与嵌套裁剪（Apache-2.0）",
+    ossEn: "Focused on visual splitting & cropping (Apache-2.0)",
+    proZh: "手写去痕、LaTeX 结构化、自动配答案、批阅闭环",
+    proEn: "Handwriting erase, LaTeX, answer matching, grading",
+  },
+];
 
 export function App() {
   const probeSlicer = useMemo(() => createExamSlicer(), []);
   const workerRef = useRef<StudioWorkerClient | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [locale, setLocale] = useState<Locale>(() => detectDefaultLocale());
+  const copy = COPY[locale];
 
   const [capability, setCapability] = useState<WebGpuCapability | null>(null);
+  const [sandboxTab, setSandboxTab] = useState<SandboxTab>("live");
+  const [showEngineDrawer, setShowEngineDrawer] = useState<boolean>(false);
+
   const [modelSource, setModelSource] = useState<ModelSource>("local");
   const [engineMode, setEngineMode] = useState<EngineMode>("local");
-  const [showSettings, setShowSettings] = useState<boolean>(false);
-  const [enableOcr, setEnableOcr] = useState<boolean>(true);
-  const [enableNeuralGrouper, setEnableNeuralGrouper] = useState<boolean>(true);
-  const [showSubBoxes, setShowSubBoxes] = useState<boolean>(true);
-  const [showFigures, setShowFigures] = useState<boolean>(true);
-
   const [byokBaseUrl, setByokBaseUrl] = useState<string>("http://127.0.0.1:11434/v1");
   const [byokModel, setByokModel] = useState<string>("qwen2.5vl");
   const [byokApiKey, setByokApiKey] = useState<string>("");
   const [proEndpoint, setProEndpoint] = useState<string>("https://api.examslice.dev");
   const [proApiKey, setProApiKey] = useState<string>("");
 
-  const [docName, setDocName] = useState<string>("exam.png");
+  // Splitting & Nesting visibility layers
+  const [showSections, setShowSections] = useState<boolean>(true);
+  const [showQuestions, setShowQuestions] = useState<boolean>(true);
+  const [showSubBoxes, setShowSubBoxes] = useState<boolean>(true);
+  const [showFigures, setShowFigures] = useState<boolean>(true);
+  const [showCrops, setShowCrops] = useState<boolean>(true);
+
+  const [activeSample, setActiveSample] = useState<DemoSampleId | null>(null);
+  const [docName, setDocName] = useState<string>("");
   const [pages, setPages] = useState<PageSlot[]>([]);
   const [activePageIdx, setActivePageIdx] = useState<number>(0);
 
   const [running, setRunning] = useState<boolean>(false);
   const [progress, setProgress] = useState<SliceProgressEvent | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
+  const [copiedCode, setCopiedCode] = useState<boolean>(false);
+  const [isDraggingFile, setIsDraggingFile] = useState<boolean>(false);
+
   const [dragState, setDragState] = useState<{
     nodeId: string;
     boxIndex: number;
@@ -185,46 +255,11 @@ export function App() {
     );
   };
 
-  const loadSelectedFile = async (file: File) => {
-    try {
-      setErrorMsg(null);
-      setSelectedIds([]);
-      setDocName(file.name);
-      const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
-      if (isPdf) {
-        setRunning(true);
-        setProgress({ stage: "load_models", message: `Rendering PDF pages (${file.name})...` });
-        const rendered = await renderPdfFileToPages(file);
-        setPages(rendered.map((asset) => ({ asset, result: null, nodes: [] })));
-        setActivePageIdx(0);
-        setRunning(false);
-        setProgress(null);
-      } else {
-        const asset = await decodeImageFile(file);
-        setPages([{ asset, result: null, nodes: [] }]);
-        setActivePageIdx(0);
-      }
-    } catch (err) {
-      setRunning(false);
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (file) void loadSelectedFile(file);
-  };
-
-  const handleDrop = (event: DragEvent<HTMLLabelElement>) => {
-    event.preventDefault();
-    const file = event.dataTransfer.files?.[0];
-    if (file) void loadSelectedFile(file);
-  };
-
-  const slicePageIndices = async (indices: number[]) => {
-    if (indices.length === 0 || running) return;
+  const runSliceOnSlots = async (targetSlots: PageSlot[], indices: number[]) => {
+    if (indices.length === 0) return;
     setRunning(true);
     setErrorMsg(null);
+    setSandboxTab("live");
 
     try {
       if (!workerRef.current) {
@@ -260,16 +295,17 @@ export function App() {
       for (let i = 0; i < indices.length; i += 1) {
         const pageIdx = indices[i];
         if (pageIdx === undefined) continue;
-        const slot = pages[pageIdx];
+        const slot = targetSlots[pageIdx];
         if (!slot) continue;
 
-        const prefix = indices.length > 1 ? `[Page ${pageIdx + 1}/${pages.length}] ` : "";
+        const prefix = indices.length > 1 ? `[${pageIdx + 1}/${targetSlots.length}] ` : "";
         const res = await client.sliceImageData(
           slot.asset.imageData,
           {
-            enableOcr,
+            // Structural numbering cues stay internal; UI stays purely focused on splitting & nesting
+            enableOcr: true,
             enableAntiMergeSplit: true,
-            enableNeuralGrouper,
+            enableNeuralGrouper: true,
             imageDataUrl: slot.asset.jpegDataUrl,
             vlm: vlmCfg,
           },
@@ -284,11 +320,81 @@ export function App() {
         setActivePageIdx(pageIdx);
       }
       setSelectedIds([]);
+      setCollapsedIds(new Set());
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
       setRunning(false);
     }
+  };
+
+  const loadSample = (sampleId: DemoSampleId, autoSlice = true) => {
+    if (running) return;
+    setErrorMsg(null);
+    setSelectedIds([]);
+    setCollapsedIds(new Set());
+    setActiveSample(sampleId);
+    const { docName: name, asset } = buildDemoSamplePage(sampleId);
+    const nextSlots: PageSlot[] = [{ asset, result: null, nodes: [] }];
+    setDocName(name);
+    setPages(nextSlots);
+    setActivePageIdx(0);
+    if (autoSlice) {
+      void runSliceOnSlots(nextSlots, [0]);
+    }
+  };
+
+  // Preload first built-in sample canvas on initial mount (zero blank screen, oxpage feel)
+  useEffect(() => {
+    const { docName: name, asset } = buildDemoSamplePage("math-2col");
+    setActiveSample("math-2col");
+    setDocName(name);
+    setPages([{ asset, result: null, nodes: [] }]);
+    setActivePageIdx(0);
+  }, []);
+
+  const loadSelectedFile = async (file: File) => {
+    if (running) return;
+    try {
+      setErrorMsg(null);
+      setSelectedIds([]);
+      setCollapsedIds(new Set());
+      setActiveSample(null);
+      setDocName(file.name);
+      const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+      if (isPdf) {
+        setRunning(true);
+        setProgress({ stage: "load_models", message: `Rendering PDF pages (${file.name})...` });
+        const rendered = await renderPdfFileToPages(file);
+        const nextSlots = rendered.map((asset) => ({ asset, result: null, nodes: [] }));
+        setPages(nextSlots);
+        setActivePageIdx(0);
+        setRunning(false);
+        setProgress(null);
+      } else {
+        const asset = await decodeImageFile(file);
+        const nextSlots: PageSlot[] = [{ asset, result: null, nodes: [] }];
+        setPages(nextSlots);
+        setActivePageIdx(0);
+        void runSliceOnSlots(nextSlots, [0]);
+      }
+    } catch (err) {
+      setRunning(false);
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (file) void loadSelectedFile(file);
+    event.target.value = "";
+  };
+
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setIsDraggingFile(false);
+    const file = event.dataTransfer.files?.[0];
+    if (file) void loadSelectedFile(file);
   };
 
   const handleBoxMouseDown = (
@@ -380,9 +486,19 @@ export function App() {
 
   const handleExportJson = () => {
     if (pages.length === 0) return;
-    const baseName = docName.replace(/\.[^.]+$/, "");
-    if (pages.length === 1 && activeSlot?.result) {
-      const payload: PageSliceResult = { ...activeSlot.result, nodes: activeSlot.nodes };
+    const baseName = (docName || "exam").replace(/\.[^.]+$/, "");
+    if (pages.length === 1 && activeSlot) {
+      const payload = {
+        schemaVersion: "0.2.0",
+        width: activeSlot.asset.width,
+        height: activeSlot.asset.height,
+        backendUsed: activeSlot.result?.backendUsed ?? "webgpu",
+        nodes: toStructureOnlyJson(
+          activeSlot.nodes,
+          activeSlot.asset.width,
+          activeSlot.asset.height,
+        ),
+      };
       downloadBlob(
         new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }),
         `${baseName}.examslice.json`,
@@ -390,14 +506,14 @@ export function App() {
       return;
     }
     const multiPayload = {
-      schemaVersion: "0.1.0",
+      schemaVersion: "0.2.0",
       documentName: docName,
       pageCount: pages.length,
       pages: pages.map((slot) => ({
         pageIndex: slot.asset.pageIndex,
         width: slot.asset.width,
         height: slot.asset.height,
-        result: slot.result ? { ...slot.result, nodes: slot.nodes } : null,
+        nodes: toStructureOnlyJson(slot.nodes, slot.asset.width, slot.asset.height),
       })),
     };
     downloadBlob(
@@ -406,466 +522,846 @@ export function App() {
     );
   };
 
+  const handleCopyCode = async () => {
+    try {
+      await navigator.clipboard.writeText(SDK_SNIPPET);
+      setCopiedCode(true);
+      setTimeout(() => setCopiedCode(false), 1800);
+    } catch {
+      // Clipboard unavailable in insecure context
+    }
+  };
+
   const activeNodes = activeSlot?.nodes ?? [];
   const activeResult = activeSlot?.result ?? null;
   const flatActiveNodes = useMemo(() => flattenNodes(activeNodes), [activeNodes]);
-  const totalQuestions = useMemo(() => countQuestions(activeNodes), [activeNodes]);
-  const isComplexPage =
-    (activeResult?.warnings.length ?? 0) > 0 ||
-    flatActiveNodes.reduce((sum, n) => sum + n.figureBboxes.length, 0) >= 4;
 
-  const renderTreeNode = (node: QuestionNode, depth = 0) => {
-    const isSelected = selectedIds.includes(node.id);
-    const hasCrossCol = node.bboxes.length > 1;
-    return (
-      <li key={node.id} className={`tree-branch depth-${Math.min(depth, 2)}`}>
-        <div
-          className={`node-item node-type-${node.nodeType} ${isSelected ? "node-item-selected" : ""}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            if (e.shiftKey || e.metaKey || e.ctrlKey) {
-              setSelectedIds((prev) =>
-                prev.includes(node.id) ? prev.filter((id) => id !== node.id) : [...prev, node.id],
-              );
-            } else {
-              setSelectedIds([node.id]);
-            }
-          }}
-        >
-          <div className="node-head">
-            <div className="node-title-row">
-              <strong>{node.label}</strong>
-              {hasCrossCol ? <span className="pill pill-stitch">跨栏 {node.bboxes.length}段</span> : null}
-              {node.figureBboxes.length > 0 ? (
-                <span className="pill pill-figure">附图 {node.figureBboxes.length}</span>
-              ) : null}
-            </div>
-            <div className="node-actions">
-              <span className={`pill pill-${node.nodeType}`}>{node.nodeType}</span>
-              {activeSlot && node.bboxes.length > 0 ? (
-                <button
-                  className="btn btn-xs"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void exportQuestionCropPng(
-                      activeSlot.asset.imageData,
-                      node.bboxes,
-                      `p${activeSlot.asset.pageIndex + 1}_${node.id}.png`,
-                    );
-                  }}
-                >
-                  PNG
-                </button>
-              ) : null}
-            </div>
-          </div>
-          {activeSlot && node.figureBboxes.length > 0 ? (
-            <div className="figure-actions">
-              {node.figureBboxes.map((figBox, fIdx) => (
-                <button
-                  key={`${node.id}_fig_${fIdx}`}
-                  className="btn btn-xs btn-figure"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void exportQuestionCropPng(
-                      activeSlot.asset.imageData,
-                      [figBox],
-                      `p${activeSlot.asset.pageIndex + 1}_${node.id}_fig${fIdx + 1}.png`,
-                    );
-                  }}
-                >
-                  图{fIdx + 1} PNG
-                </button>
-              ))}
-            </div>
-          ) : null}
-          {node.text ? <p className="node-text">{node.text}</p> : null}
-        </div>
-        {node.children.length > 0 ? (
-          <ul className="tree-children">
-            {node.children.map((child) => renderTreeNode(child, depth + 1))}
-          </ul>
-        ) : null}
-      </li>
-    );
-  };
+  const stats = useMemo(() => {
+    let sections = 0;
+    let questions = 0;
+    let subQuestions = 0;
+    let figures = 0;
+    for (const node of flatActiveNodes) {
+      if (node.nodeType === "section") sections += 1;
+      else if (node.nodeType === "sub_question") subQuestions += 1;
+      else questions += 1;
+      if (node.nodeType !== "sub_question") {
+        figures += node.figureBboxes.length;
+      }
+    }
+    return { sections, questions, subQuestions, figures };
+  }, [flatActiveNodes]);
+
+  const totalLatencyMs = useMemo(() => {
+    if (!activeResult) return null;
+    const sum = activeResult.stageTimings.reduce((acc, item) => acc + item.durationMs, 0);
+    return Math.round(sum);
+  }, [activeResult]);
+
+  const structureJsonString = useMemo(
+    () =>
+      JSON.stringify(
+        {
+          schemaVersion: "0.2.0",
+          document: docName,
+          page: activePageIdx + 1,
+          width: activeSlot?.asset.width ?? 0,
+          height: activeSlot?.asset.height ?? 0,
+          nodes: toStructureOnlyJson(
+            activeNodes,
+            activeSlot?.asset.width ?? 1,
+            activeSlot?.asset.height ?? 1,
+          ),
+        },
+        null,
+        2,
+      ),
+    [activeNodes, activePageIdx, activeSlot, docName],
+  );
+
+  const collapsibleNodeIds = useMemo(
+    () => flatActiveNodes.filter((n) => n.children.length > 0).map((n) => n.id),
+    [flatActiveNodes],
+  );
 
   return (
-    <div className="shell">
-      <header className="topbar">
-        <div>
-          <h1 className="brand">ExamSlice Studio</h1>
-          <p className="subtitle">
-            Local-first WebGPU exam-paper &amp; PDF question splitting in your browser · Apache-2.0
-          </p>
-        </div>
-        <div className="badge-row">
-          <span className={`badge ${capability?.webgpuSupported ? "badge-ok" : "badge-warn"}`}>
-            {capability
-              ? capability.webgpuSupported
-                ? `WebGPU Ready · ${capability.adapterName}`
-                : "WASM Fallback Ready"
-              : "Probing WebGPU..."}
-          </span>
-          <select
-            className="select"
-            value={modelSource}
-            onChange={(e) => setModelSource(e.target.value as ModelSource)}
-            title="ONNX Model Source"
-          >
-            <option value="local">Local Dev (/models)</option>
-            <option value="huggingface">Hugging Face Mirror</option>
-            <option value="modelscope">ModelScope Mirror (CN)</option>
-          </select>
-          <label className="checkbox-label">
-            <input
-              type="checkbox"
-              checked={enableOcr}
-              onChange={(e) => setEnableOcr(e.target.checked)}
-            />
-            PP-OCRv5
-          </label>
-          <label className="checkbox-label" title="Use lightweight neural ONNX Layout-Tree Grouper">
-            <input
-              type="checkbox"
-              checked={enableNeuralGrouper}
-              onChange={(e) => setEnableNeuralGrouper(e.target.checked)}
-            />
-            Neural Tree
-          </label>
-          <button
-            className="btn btn-sm"
-            onClick={() => setShowSettings((prev) => !prev)}
-          >
-            Engine: {engineMode === "local" ? "Local Free" : engineMode === "byok" ? "BYOK VLM" : "Pro Cloud"}
-          </button>
-          <button
-            className="btn btn-primary"
-            disabled={!activeSlot || running}
-            onClick={() => void slicePageIndices([activePageIdx])}
-          >
-            {running ? "Slicing..." : "Slice Page"}
-          </button>
-          {pages.length > 1 ? (
-            <button
-              className="btn"
-              disabled={running}
-              onClick={() => void slicePageIndices(pages.map((_, idx) => idx))}
+    <div className="ox-app">
+      {/* Sticky Minimal Navbar (oxpage style) */}
+      <header className="ox-nav">
+        <div className="ox-container ox-nav-inner">
+          <div className="ox-brand-group">
+            <a className="ox-brand" href="#demo">
+              <span className="ox-logo" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+                  <rect x="2.5" y="2.5" width="19" height="19" rx="5" fill="#274fee" />
+                  <path
+                    d="M7 7.5H17M7 12H12.5M7 16.5H14.5M15 11.5L17.5 14L15 16.5"
+                    stroke="#ffffff"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </span>
+              <span className="ox-brand-name">ExamSlice</span>
+              <span className="ox-brand-tag">{copy.brandTag}</span>
+            </a>
+            <nav className="ox-nav-links" aria-label="Primary">
+              <a href="#demo">{copy.navDemo}</a>
+              <a href="#sdk">{copy.navSdk}</a>
+              <a href="#enterprise">{copy.navEnterprise}</a>
+            </nav>
+          </div>
+
+          <div className="ox-nav-actions">
+            <span
+              className={`ox-status-pill ${
+                capability?.webgpuSupported ? "ox-status-ok" : "ox-status-warn"
+              }`}
+              title={capability?.adapterName ?? ""}
             >
-              Slice All ({pages.length})
+              <span className="ox-status-dot" />
+              {capability
+                ? capability.webgpuSupported
+                  ? copy.webgpuReady
+                  : copy.wasmReady
+                : copy.probingGpu}
+            </span>
+            <button
+              type="button"
+              className="ox-btn-ghost ox-btn-sm"
+              onClick={() => setLocale((prev) => (prev === "zh" ? "en" : "zh"))}
+            >
+              {locale === "zh" ? "EN" : "中文"}
             </button>
-          ) : null}
+            <a
+              className="ox-btn-ghost ox-btn-sm"
+              href="https://github.com/examslice/examslice"
+              target="_blank"
+              rel="noreferrer"
+            >
+              GitHub
+            </a>
+          </div>
         </div>
       </header>
 
-      {showSettings ? (
-        <section className="settings-panel">
-          <div className="mode-tabs">
+      {/* Compact Hero */}
+      <section className="ox-hero">
+        <div className="ox-container ox-hero-inner">
+          <span className="ox-eyebrow">{copy.heroBadge}</span>
+          <h1 className="ox-hero-title">{copy.heroTitle}</h1>
+          <p className="ox-hero-sub">{copy.heroSubtitle}</p>
+          <div className="ox-hero-pills">
+            <span>{copy.pillArch}</span>
+            <span>{copy.pillLayouts}</span>
+            <span>{copy.pillWeight}</span>
+          </div>
+        </div>
+      </section>
+
+      {/* Main Interactive Splitting & Nesting Sandbox */}
+      <main id="demo" className="ox-container ox-main">
+        {/* Sample Strip + Local File Trigger (oxpage-style instant template switcher) */}
+        <div className="ox-sample-bar">
+          <div className="ox-sample-group">
+            <span className="ox-sample-label">{copy.samplesLabel}</span>
+            {(
+              [
+                ["math-2col", copy.sampleMath2Col],
+                ["asymmetric-65-35", copy.sampleAsymmetric],
+                ["comprehensive-nested", copy.sampleComprehensive],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                disabled={running}
+                className={`ox-sample-chip ${activeSample === id ? "ox-sample-chip-active" : ""}`}
+                onClick={() => loadSample(id, true)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="ox-sample-actions">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*,application/pdf,.pdf"
+              hidden
+              onChange={handleFileChange}
+            />
             <button
-              className={`btn btn-sm ${engineMode === "local" ? "btn-primary" : ""}`}
-              onClick={() => setEngineMode("local")}
+              type="button"
+              className="ox-btn-secondary ox-btn-sm"
+              disabled={running}
+              onClick={() => fileInputRef.current?.click()}
             >
-              100% Local WebGPU/WASM (Free)
-            </button>
-            <button
-              className={`btn btn-sm ${engineMode === "byok" ? "btn-primary" : ""}`}
-              onClick={() => setEngineMode("byok")}
-            >
-              Local + BYOK VLM (OpenAI / Ollama)
-            </button>
-            <button
-              className={`btn btn-sm ${engineMode === "pro" ? "btn-primary" : ""}`}
-              onClick={() => setEngineMode("pro")}
-            >
-              ExamSlice Pro Cloud (97%+ F1)
+              {copy.openLocalFile}
             </button>
           </div>
-          {engineMode === "byok" ? (
-            <div className="field-row">
-              <label>
-                <span>OpenAI-Compatible Base URL</span>
-                <input
-                  className="input"
-                  value={byokBaseUrl}
-                  onChange={(e) => setByokBaseUrl(e.target.value)}
-                  placeholder="http://127.0.0.1:11434/v1"
-                />
-              </label>
-              <label>
-                <span>Model</span>
-                <input
-                  className="input"
-                  value={byokModel}
-                  onChange={(e) => setByokModel(e.target.value)}
-                  placeholder="qwen2.5vl / gpt-4o"
-                />
-              </label>
-              <label>
-                <span>API Key (optional for local Ollama)</span>
-                <input
-                  className="input"
-                  type="password"
-                  value={byokApiKey}
-                  onChange={(e) => setByokApiKey(e.target.value)}
-                  placeholder="sk-..."
-                />
-              </label>
-            </div>
-          ) : null}
-          {engineMode === "pro" ? (
-            <div className="field-row">
-              <label>
-                <span>Pro Cloud Endpoint</span>
-                <input
-                  className="input"
-                  value={proEndpoint}
-                  onChange={(e) => setProEndpoint(e.target.value)}
-                  placeholder="https://api.examslice.dev"
-                />
-              </label>
-              <label>
-                <span>Pro API Key</span>
-                <input
-                  className="input"
-                  type="password"
-                  value={proApiKey}
-                  onChange={(e) => setProApiKey(e.target.value)}
-                  placeholder="pk_live_..."
-                />
-              </label>
-            </div>
-          ) : null}
-        </section>
-      ) : null}
-
-      {progress && running ? (
-        <div className="progress-banner">
-          <span>{progress.message}</span>
-          {typeof progress.progress === "number" ? (
-            <div className="progress-track">
-              <div
-                className="progress-fill"
-                style={{ width: `${Math.round(progress.progress * 100)}%` }}
-              />
-            </div>
-          ) : null}
         </div>
-      ) : null}
 
-      {errorMsg ? <div className="error-banner">{errorMsg}</div> : null}
-
-      {pages.length > 1 ? (
-        <div className="page-strip">
-          {pages.map((slot, idx) => (
-            <button
-              key={slot.asset.pageIndex}
-              className={`page-chip ${idx === activePageIdx ? "page-chip-active" : ""}`}
-              onClick={() => {
-                setActivePageIdx(idx);
-                setSelectedIds([]);
-              }}
-            >
-              <span>{slot.asset.label}</span>
-              <span className="pill">
-                {slot.result ? `${countQuestions(slot.nodes)} Q` : "pending"}
-              </span>
-            </button>
-          ))}
-        </div>
-      ) : null}
-
-      <main className="grid">
-        <section className="card">
-          <div className="card-head">
-            <h2>1. Exam Page &amp; Interactive Boxes</h2>
-            <div className="toolbar">
-              <label className="checkbox-label">
-                <input
-                  type="checkbox"
-                  checked={showSubBoxes}
-                  onChange={(e) => setShowSubBoxes(e.target.checked)}
-                />
-                Sub-Q
-              </label>
-              <label className="checkbox-label">
-                <input
-                  type="checkbox"
-                  checked={showFigures}
-                  onChange={(e) => setShowFigures(e.target.checked)}
-                />
-                Figures
-              </label>
-              <button className="btn btn-sm" disabled={!activeSlot} onClick={handleAddManualBox}>
-                + Box
+        {/* Bordered Sandbox Window */}
+        <section
+          className={`ox-sandbox ${isDraggingFile ? "ox-sandbox-dragging" : ""}`}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setIsDraggingFile(true);
+          }}
+          onDragLeave={() => setIsDraggingFile(false)}
+          onDrop={handleDrop}
+        >
+          {/* Sandbox Top Header Bar */}
+          <div className="ox-sandbox-bar">
+            <div className="ox-segmented">
+              <button
+                type="button"
+                className={sandboxTab === "live" ? "active" : ""}
+                onClick={() => setSandboxTab("live")}
+              >
+                {copy.tabLive}
               </button>
               <button
-                className="btn btn-sm"
-                disabled={selectedIds.length < 2}
-                onClick={handleMergeSelected}
+                type="button"
+                className={sandboxTab === "json" ? "active" : ""}
+                onClick={() => setSandboxTab("json")}
               >
-                Merge ({selectedIds.length})
+                {copy.tabJson}
               </button>
               <button
-                className="btn btn-sm btn-danger"
-                disabled={selectedIds.length === 0}
-                onClick={handleDeleteSelected}
+                type="button"
+                className={sandboxTab === "code" ? "active" : ""}
+                onClick={() => setSandboxTab("code")}
               >
-                Delete
+                {copy.tabCode}
               </button>
             </div>
-          </div>
 
-          <label
-            className="upload-box"
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={handleDrop}
-          >
-            <input type="file" accept="image/*,application/pdf,.pdf" onChange={handleFileChange} />
-            <span>
-              {activeSlot
-                ? `${docName} · ${activeSlot.asset.label} (${activeSlot.asset.width}×${activeSlot.asset.height}) — click or drop image/PDF to replace`
-                : "Drop or select an exam image (PNG/JPG/WebP) or multi-page PDF — 100% local"}
-            </span>
-          </label>
-
-          {activeSlot ? (
-            <div
-              ref={overlayRef}
-              className="canvas-stage"
-              onMouseMove={handleOverlayMouseMove}
-              onMouseUp={handleOverlayMouseUp}
-              onMouseLeave={handleOverlayMouseUp}
-              onClick={() => setSelectedIds([])}
-            >
-              <img
-                className="preview-img"
-                src={activeSlot.asset.previewUrl}
-                alt="Exam page"
-                draggable={false}
-              />
-              {flatActiveNodes.map((node) => {
-                if (node.nodeType === "sub_question" && !showSubBoxes) {
-                  return null;
-                }
-                const selected = selectedIds.includes(node.id);
-                return node.bboxes.map((box, bIdx) => {
-                  const left = `${(box[0] / activeSlot.asset.width) * 100}%`;
-                  const top = `${(box[1] / activeSlot.asset.height) * 100}%`;
-                  const width = `${((box[2] - box[0]) / activeSlot.asset.width) * 100}%`;
-                  const height = `${((box[3] - box[1]) / activeSlot.asset.height) * 100}%`;
-                  const tag =
-                    node.bboxes.length > 1 ? `${node.label} (${bIdx + 1}/${node.bboxes.length})` : node.label;
-                  return (
-                    <div
-                      key={`${node.id}_${bIdx}`}
-                      className={`bbox-overlay bbox-${node.nodeType} ${selected ? "bbox-selected" : ""}`}
-                      style={{ left, top, width, height }}
-                      onMouseDown={(e) => handleBoxMouseDown(e, node, bIdx, "move")}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <span className="bbox-tag">{tag}</span>
-                      <span
-                        className="bbox-handle"
-                        onMouseDown={(e) => handleBoxMouseDown(e, node, bIdx, "se")}
-                      />
-                    </div>
-                  );
-                });
-              })}
-              {showFigures
-                ? flatActiveNodes
-                    .filter((node) => node.nodeType !== "sub_question")
-                    .flatMap((node) =>
-                      node.figureBboxes.map((figBox, fIdx) => {
-                        const left = `${(figBox[0] / activeSlot.asset.width) * 100}%`;
-                        const top = `${(figBox[1] / activeSlot.asset.height) * 100}%`;
-                        const width = `${((figBox[2] - figBox[0]) / activeSlot.asset.width) * 100}%`;
-                        const height = `${((figBox[3] - figBox[1]) / activeSlot.asset.height) * 100}%`;
-                        return (
-                          <div
-                            key={`${node.id}_fig_overlay_${fIdx}`}
-                            className="bbox-figure"
-                            style={{ left, top, width, height }}
-                            title={`${node.label} 附图 ${fIdx + 1}（点击导出 PNG）`}
-                          >
-                            <button
-                              type="button"
-                              className="bbox-figure-tag"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void exportQuestionCropPng(
-                                  activeSlot.asset.imageData,
-                                  [figBox],
-                                  `p${activeSlot.asset.pageIndex + 1}_${node.id}_fig${fIdx + 1}.png`,
-                                );
-                              }}
-                            >
-                              {node.label}·图{fIdx + 1}
-                            </button>
-                          </div>
-                        );
-                      }),
-                    )
-                : null}
-            </div>
-          ) : (
-            <div className="placeholder">
-              Upload any exam page image or multi-page PDF above, then click{" "}
-              <strong>Slice Page</strong> to run PP-DocLayout + batched PP-OCRv5 directly on your
-              browser GPU/WASM. Shift-click boxes to merge, drag to move or resize.
-            </div>
-          )}
-        </section>
-
-        <section className="card">
-          <div className="card-head">
-            <h2>2. Extracted Hierarchy ({totalQuestions} Q)</h2>
-            <button
-              className="btn btn-sm"
-              disabled={!pages.some((p) => p.result !== null)}
-              onClick={handleExportJson}
-            >
-              Export JSON
-            </button>
-          </div>
-
-          {activeResult ? (
-            <div className="result-meta">
-              <span>Backend: {activeResult.backendUsed}</span>
-              <span>Blocks: {activeResult.atomicBlocks.length}</span>
-              {activeResult.stageTimings.map((t) => (
-                <span key={t.stage}>
-                  {t.stage}: {t.durationMs}ms
+            <div className="ox-sandbox-center">
+              {activeSlot ? (
+                <span className="ox-file-meta">
+                  {docName} · {activeSlot.asset.width}×{activeSlot.asset.height}
                 </span>
-              ))}
+              ) : null}
+              {pages.length > 1 ? (
+                <div className="ox-pager">
+                  <button
+                    type="button"
+                    className="ox-btn-ghost ox-btn-xs"
+                    disabled={activePageIdx <= 0}
+                    onClick={() => {
+                      setActivePageIdx((p) => Math.max(0, p - 1));
+                      setSelectedIds([]);
+                    }}
+                  >
+                    ‹
+                  </button>
+                  <select
+                    className="ox-select-inline"
+                    value={activePageIdx}
+                    onChange={(e) => {
+                      setActivePageIdx(Number(e.target.value));
+                      setSelectedIds([]);
+                    }}
+                  >
+                    {pages.map((slot, idx) => (
+                      <option key={slot.asset.pageIndex} value={idx}>
+                        {slot.asset.label}
+                        {slot.result ? ` (${countQuestions(slot.nodes)} Q)` : ""}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="ox-btn-ghost ox-btn-xs"
+                    disabled={activePageIdx >= pages.length - 1}
+                    onClick={() => {
+                      setActivePageIdx((p) => Math.min(pages.length - 1, p + 1));
+                      setSelectedIds([]);
+                    }}
+                  >
+                    ›
+                  </button>
+                </div>
+              ) : null}
             </div>
-          ) : (
-            <div className="manifest-box">
-              <strong>Verified FP16 ONNX Artifacts (Apache-2.0)</strong>
-              <ul>
-                {DEFAULT_MODEL_MANIFEST.artifacts
-                  .filter((a) => a.required)
-                  .map((a) => (
-                    <li key={a.id}>
-                      <code>{a.filename}</code> ({(a.sizeBytes / (1024 * 1024)).toFixed(1)} MB)
-                    </li>
-                  ))}
-              </ul>
-            </div>
-          )}
 
-          {isComplexPage ? (
-            <div className="pro-banner">
-              <strong>Complex multi-figure layout detected</strong> — Local WebGPU mode gives fast
-              free cuts with manual box editing. For 97%+ zero-edit accuracy, handwriting erasure,
-              LaTeX transcription &amp; Word export, switch Engine to <strong>Pro Cloud</strong> or
-              call <code>createExamSlicer(&#123; mode: &quot;pro&quot; &#125;)</code>.
+            <div className="ox-sandbox-cta">
+              <button
+                type="button"
+                className={`ox-btn-ghost ox-btn-sm ${showEngineDrawer ? "ox-btn-active" : ""}`}
+                onClick={() => setShowEngineDrawer((prev) => !prev)}
+              >
+                {copy.engineSettings}
+              </button>
+              {pages.length > 1 ? (
+                <button
+                  type="button"
+                  className="ox-btn-secondary ox-btn-sm"
+                  disabled={running}
+                  onClick={() =>
+                    void runSliceOnSlots(
+                      pages,
+                      pages.map((_, idx) => idx),
+                    )
+                  }
+                >
+                  {copy.sliceAll} ({pages.length})
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="ox-btn-primary ox-btn-sm"
+                disabled={!activeSlot || running}
+                onClick={() => void runSliceOnSlots(pages, [activePageIdx])}
+              >
+                {running ? copy.slicing : copy.sliceCurrent}
+              </button>
+            </div>
+          </div>
+
+          {/* Optional Advanced Engine Drawer (cleanly hidden by default) */}
+          {showEngineDrawer ? (
+            <div className="ox-engine-drawer">
+              <div className="ox-drawer-row">
+                <div className="ox-drawer-group">
+                  <span className="ox-drawer-label">Model Mirror</span>
+                  <select
+                    className="ox-select"
+                    value={modelSource}
+                    onChange={(e) => setModelSource(e.target.value as ModelSource)}
+                  >
+                    <option value="local">Local Dev (/models)</option>
+                    <option value="huggingface">Hugging Face</option>
+                    <option value="modelscope">ModelScope (CN)</option>
+                  </select>
+                </div>
+                <div className="ox-drawer-group">
+                  <span className="ox-drawer-label">Mode</span>
+                  <div className="ox-segmented ox-segmented-sm">
+                    <button
+                      type="button"
+                      className={engineMode === "local" ? "active" : ""}
+                      onClick={() => setEngineMode("local")}
+                    >
+                      Local WebGPU
+                    </button>
+                    <button
+                      type="button"
+                      className={engineMode === "byok" ? "active" : ""}
+                      onClick={() => setEngineMode("byok")}
+                    >
+                      BYOK VLM
+                    </button>
+                    <button
+                      type="button"
+                      className={engineMode === "pro" ? "active" : ""}
+                      onClick={() => setEngineMode("pro")}
+                    >
+                      Pro Cloud
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {engineMode === "byok" ? (
+                <div className="ox-drawer-fields">
+                  <label>
+                    <span>OpenAI-Compatible Base URL</span>
+                    <input
+                      className="ox-input"
+                      value={byokBaseUrl}
+                      onChange={(e) => setByokBaseUrl(e.target.value)}
+                      placeholder="http://127.0.0.1:11434/v1"
+                    />
+                  </label>
+                  <label>
+                    <span>Model</span>
+                    <input
+                      className="ox-input"
+                      value={byokModel}
+                      onChange={(e) => setByokModel(e.target.value)}
+                      placeholder="qwen2.5vl"
+                    />
+                  </label>
+                  <label>
+                    <span>API Key</span>
+                    <input
+                      className="ox-input"
+                      type="password"
+                      value={byokApiKey}
+                      onChange={(e) => setByokApiKey(e.target.value)}
+                      placeholder="sk-..."
+                    />
+                  </label>
+                </div>
+              ) : null}
+
+              {engineMode === "pro" ? (
+                <div className="ox-drawer-fields">
+                  <label>
+                    <span>Pro Cloud Endpoint</span>
+                    <input
+                      className="ox-input"
+                      value={proEndpoint}
+                      onChange={(e) => setProEndpoint(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    <span>Pro API Key</span>
+                    <input
+                      className="ox-input"
+                      type="password"
+                      value={proApiKey}
+                      onChange={(e) => setProApiKey(e.target.value)}
+                      placeholder="pk_live_..."
+                    />
+                  </label>
+                </div>
+              ) : null}
             </div>
           ) : null}
 
-          <ul className="node-list">{activeNodes.map((node) => renderTreeNode(node, 0))}</ul>
+          {/* Progress & Error Banners */}
+          {progress && running ? (
+            <div className="ox-progress-bar">
+              <div className="ox-progress-text">
+                <span className="ox-spinner" />
+                <span>{progress.message}</span>
+              </div>
+              {typeof progress.progress === "number" ? (
+                <div className="ox-progress-track">
+                  <div
+                    className="ox-progress-fill"
+                    style={{ width: `${Math.round(progress.progress * 100)}%` }}
+                  />
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {errorMsg ? <div className="ox-error-bar">{errorMsg}</div> : null}
+
+          {/* TAB 1: LIVE SPLITTING & NESTING WORKSPACE */}
+          {sandboxTab === "live" ? (
+            <>
+              {/* Splitting & Nesting Layer Sub-Toolbar */}
+              <div className="ox-subbar">
+                <div className="ox-layer-toggles">
+                  <label className="ox-toggle ox-toggle-violet">
+                    <input
+                      type="checkbox"
+                      checked={showSections}
+                      onChange={(e) => setShowSections(e.target.checked)}
+                    />
+                    <span className="ox-swatch" />
+                    {copy.layerSections}
+                  </label>
+                  <label className="ox-toggle ox-toggle-blue">
+                    <input
+                      type="checkbox"
+                      checked={showQuestions}
+                      onChange={(e) => setShowQuestions(e.target.checked)}
+                    />
+                    <span className="ox-swatch" />
+                    {copy.layerQuestions}
+                  </label>
+                  <label className="ox-toggle ox-toggle-teal">
+                    <input
+                      type="checkbox"
+                      checked={showSubBoxes}
+                      onChange={(e) => setShowSubBoxes(e.target.checked)}
+                    />
+                    <span className="ox-swatch" />
+                    {copy.layerSubQuestions}
+                  </label>
+                  <label className="ox-toggle ox-toggle-rose">
+                    <input
+                      type="checkbox"
+                      checked={showFigures}
+                      onChange={(e) => setShowFigures(e.target.checked)}
+                    />
+                    <span className="ox-swatch" />
+                    {copy.layerFigures}
+                  </label>
+                </div>
+
+                <div className="ox-edit-tools">
+                  <button
+                    type="button"
+                    className="ox-btn-ghost ox-btn-xs"
+                    disabled={!activeSlot}
+                    onClick={handleAddManualBox}
+                  >
+                    {copy.addBox}
+                  </button>
+                  <button
+                    type="button"
+                    className="ox-btn-ghost ox-btn-xs"
+                    disabled={selectedIds.length < 2}
+                    onClick={handleMergeSelected}
+                  >
+                    {copy.mergeSelected} ({selectedIds.length})
+                  </button>
+                  <button
+                    type="button"
+                    className="ox-btn-ghost ox-btn-xs ox-btn-danger-text"
+                    disabled={selectedIds.length === 0}
+                    onClick={handleDeleteSelected}
+                  >
+                    {copy.deleteSelected}
+                  </button>
+                  <button
+                    type="button"
+                    className="ox-btn-ghost ox-btn-xs"
+                    disabled={activeNodes.length === 0}
+                    onClick={handleExportJson}
+                  >
+                    {copy.exportJson}
+                  </button>
+                </div>
+              </div>
+
+              <div className="ox-workspace-grid">
+                {/* Left: Interactive Splitting Canvas */}
+                <div className="ox-canvas-pane">
+                  {activeSlot ? (
+                    <div
+                      ref={overlayRef}
+                      className="ox-paper-stage"
+                      onMouseMove={handleOverlayMouseMove}
+                      onMouseUp={handleOverlayMouseUp}
+                      onMouseLeave={handleOverlayMouseUp}
+                      onClick={() => setSelectedIds([])}
+                    >
+                      <img
+                        className="ox-paper-img"
+                        src={activeSlot.asset.previewUrl}
+                        alt={docName}
+                        draggable={false}
+                      />
+
+                      {flatActiveNodes.map((node) => {
+                        if (node.nodeType === "section" && !showSections) return null;
+                        if (node.nodeType === "question" && !showQuestions) return null;
+                        if (node.nodeType === "sub_question" && !showSubBoxes) return null;
+
+                        const selected = selectedIds.includes(node.id);
+                        const hovered = hoveredId === node.id;
+                        return node.bboxes.map((box, bIdx) => {
+                          const left = `${(box[0] / activeSlot.asset.width) * 100}%`;
+                          const top = `${(box[1] / activeSlot.asset.height) * 100}%`;
+                          const width = `${((box[2] - box[0]) / activeSlot.asset.width) * 100}%`;
+                          const height = `${((box[3] - box[1]) / activeSlot.asset.height) * 100}%`;
+                          const tag =
+                            node.bboxes.length > 1
+                              ? `${node.label} (${bIdx + 1}/${node.bboxes.length})`
+                              : node.label;
+                          return (
+                            <div
+                              key={`${node.id}_${bIdx}`}
+                              className={[
+                                "ox-box",
+                                `ox-box-${node.nodeType}`,
+                                selected ? "ox-box-selected" : "",
+                                hovered ? "ox-box-hovered" : "",
+                              ]
+                                .filter(Boolean)
+                                .join(" ")}
+                              style={{ left, top, width, height }}
+                              onMouseEnter={() => setHoveredId(node.id)}
+                              onMouseLeave={() => setHoveredId(null)}
+                              onMouseDown={(e) => handleBoxMouseDown(e, node, bIdx, "move")}
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <span className="ox-box-tag">{tag}</span>
+                              <span
+                                className="ox-box-handle"
+                                onMouseDown={(e) => handleBoxMouseDown(e, node, bIdx, "se")}
+                              />
+                            </div>
+                          );
+                        });
+                      })}
+
+                      {showFigures
+                        ? flatActiveNodes
+                            .filter((node) => node.nodeType !== "sub_question")
+                            .flatMap((node) =>
+                              node.figureBboxes.map((figBox, fIdx) => {
+                                const left = `${(figBox[0] / activeSlot.asset.width) * 100}%`;
+                                const top = `${(figBox[1] / activeSlot.asset.height) * 100}%`;
+                                const width = `${((figBox[2] - figBox[0]) / activeSlot.asset.width) * 100}%`;
+                                const height = `${((figBox[3] - figBox[1]) / activeSlot.asset.height) * 100}%`;
+                                return (
+                                  <div
+                                    key={`${node.id}_fig_${fIdx}`}
+                                    className={`ox-box-figure ${
+                                      hoveredId === node.id ? "ox-box-figure-hi" : ""
+                                    }`}
+                                    style={{ left, top, width, height }}
+                                  >
+                                    <button
+                                      type="button"
+                                      className="ox-box-figure-tag"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        void exportQuestionCropPng(
+                                          activeSlot.asset.imageData,
+                                          [figBox],
+                                          `p${activeSlot.asset.pageIndex + 1}_${node.id}_fig${fIdx + 1}.png`,
+                                        );
+                                      }}
+                                    >
+                                      {node.label}·{copy.badgeFigure}
+                                      {fIdx + 1}
+                                    </button>
+                                  </div>
+                                );
+                              }),
+                            )
+                        : null}
+                    </div>
+                  ) : (
+                    <div
+                      className="ox-drop-empty"
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      <strong>{copy.dropPrompt}</strong>
+                      <span>{copy.dropHint}</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Right: Visual Splitting & Nesting Hierarchy Inspector (No OCR dump) */}
+                <aside className="ox-tree-pane">
+                  <div className="ox-tree-header">
+                    <div>
+                      <h2>{copy.hierarchyTitle}</h2>
+                      {activeResult ? (
+                        <span className="ox-tree-meta">
+                          {activeResult.backendUsed.toUpperCase()}
+                          {totalLatencyMs !== null ? ` · ${totalLatencyMs} ms` : ""}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="ox-tree-controls">
+                      <label className="ox-mini-check">
+                        <input
+                          type="checkbox"
+                          checked={showCrops}
+                          onChange={(e) => setShowCrops(e.target.checked)}
+                        />
+                        {copy.showCrops}
+                      </label>
+                      {collapsibleNodeIds.length > 0 ? (
+                        <button
+                          type="button"
+                          className="ox-btn-ghost ox-btn-xs"
+                          onClick={() =>
+                            setCollapsedIds((prev) =>
+                              prev.size > 0 ? new Set() : new Set(collapsibleNodeIds),
+                            )
+                          }
+                        >
+                          {collapsedIds.size > 0 ? copy.expandAll : copy.collapseAll}
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {/* Nesting Summary Strip */}
+                  <div className="ox-stat-grid">
+                    <div className="ox-stat-cell">
+                      <strong>{stats.sections}</strong>
+                      <span>{copy.statSections}</span>
+                    </div>
+                    <div className="ox-stat-cell">
+                      <strong>{stats.questions}</strong>
+                      <span>{copy.statQuestions}</span>
+                    </div>
+                    <div className="ox-stat-cell">
+                      <strong>{stats.subQuestions}</strong>
+                      <span>{copy.statSubQuestions}</span>
+                    </div>
+                    <div className="ox-stat-cell">
+                      <strong>{stats.figures}</strong>
+                      <span>{copy.statFigures}</span>
+                    </div>
+                  </div>
+
+                  <div className="ox-tree-scroll">
+                    {activeNodes.length > 0 ? (
+                      <HierarchyTree
+                        nodes={activeNodes}
+                        imageData={activeSlot?.asset.imageData ?? null}
+                        pageIndex={activeSlot?.asset.pageIndex ?? 0}
+                        selectedIds={selectedIds}
+                        hoveredId={hoveredId}
+                        collapsedIds={collapsedIds}
+                        showCrops={showCrops}
+                        copy={copy}
+                        onSelect={(id, multi) => {
+                          if (multi) {
+                            setSelectedIds((prev) =>
+                              prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+                            );
+                          } else {
+                            setSelectedIds([id]);
+                          }
+                        }}
+                        onHover={setHoveredId}
+                        onToggleCollapse={(id) => {
+                          setCollapsedIds((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(id)) next.delete(id);
+                            else next.add(id);
+                            return next;
+                          });
+                        }}
+                      />
+                    ) : (
+                      <div className="ox-tree-empty">
+                        <div className="ox-tree-empty-icon" aria-hidden="true">
+                          ⊞
+                        </div>
+                        <strong>{copy.emptyTreeTitle}</strong>
+                        <p>{copy.emptyTreeHint}</p>
+                        {activeSlot ? (
+                          <button
+                            type="button"
+                            className="ox-btn-primary ox-btn-sm"
+                            disabled={running}
+                            onClick={() => void runSliceOnSlots(pages, [activePageIdx])}
+                          >
+                            {running ? copy.slicing : copy.sliceCurrent}
+                          </button>
+                        ) : null}
+                      </div>
+                    )}
+                  </div>
+                </aside>
+              </div>
+            </>
+          ) : null}
+
+          {/* TAB 2: NESTED HIERARCHY JSON */}
+          {sandboxTab === "json" ? (
+            <div className="ox-code-pane">
+              <div className="ox-code-head">
+                <span>
+                  {docName} · {stats.questions} Questions / {stats.subQuestions} Sub-Q /{" "}
+                  {stats.figures} Figures
+                </span>
+                <button
+                  type="button"
+                  className="ox-btn-secondary ox-btn-xs"
+                  disabled={activeNodes.length === 0}
+                  onClick={handleExportJson}
+                >
+                  {copy.exportJson}
+                </button>
+              </div>
+              <pre className="ox-pre">
+                <code>{structureJsonString}</code>
+              </pre>
+            </div>
+          ) : null}
+
+          {/* TAB 3: SDK CODE */}
+          {sandboxTab === "code" ? (
+            <div className="ox-code-pane">
+              <div className="ox-code-head">
+                <code>npm install examslice</code>
+                <button
+                  type="button"
+                  className="ox-btn-secondary ox-btn-xs"
+                  onClick={() => void handleCopyCode()}
+                >
+                  {copiedCode ? copy.copied : copy.copyCode}
+                </button>
+              </div>
+              <pre className="ox-pre">
+                <code>{SDK_SNIPPET}</code>
+              </pre>
+            </div>
+          ) : null}
+        </section>
+
+        {/* SDK Quick Integration Section */}
+        <section id="sdk" className="ox-section">
+          <div className="ox-section-head">
+            <h2>{copy.sdkSectionTitle}</h2>
+            <p>{copy.sdkSectionDesc}</p>
+          </div>
+          <div className="ox-sdk-card">
+            <div className="ox-sdk-install">
+              <code>pnpm add examslice</code>
+              <button
+                type="button"
+                className="ox-btn-ghost ox-btn-xs"
+                onClick={() => void handleCopyCode()}
+              >
+                {copiedCode ? copy.copied : copy.copyCode}
+              </button>
+            </div>
+            <pre className="ox-pre ox-pre-compact">
+              <code>{SDK_SNIPPET}</code>
+            </pre>
+          </div>
+        </section>
+
+        {/* Open-Source vs Commercial Enterprise Comparison (oxpage-style conversion table) */}
+        <section id="enterprise" className="ox-section">
+          <div className="ox-section-head">
+            <h2>{copy.compareTitle}</h2>
+            <p>{copy.compareDesc}</p>
+          </div>
+
+          <div className="ox-compare-table-wrap">
+            <table className="ox-compare-table">
+              <thead>
+                <tr>
+                  <th>{locale === "zh" ? "核心维度" : "Capability"}</th>
+                  <th>
+                    <div className="ox-col-title">{copy.ossColTitle}</div>
+                    <span className="ox-col-tag">{copy.ossColTag}</span>
+                  </th>
+                  <th className="ox-col-pro">
+                    <div className="ox-col-title">{copy.proColTitle}</div>
+                    <span className="ox-col-tag ox-col-tag-pro">{copy.proColTag}</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {COMPARE_ROWS.map((row) => (
+                  <tr key={row.featureEn}>
+                    <td className="ox-col-feat">
+                      {locale === "zh" ? row.featureZh : row.featureEn}
+                    </td>
+                    <td>{locale === "zh" ? row.ossZh : row.ossEn}</td>
+                    <td className="ox-col-pro-cell">
+                      {locale === "zh" ? row.proZh : row.proEn}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </section>
       </main>
+
+      <footer className="ox-footer">
+        <div className="ox-container ox-footer-inner">
+          <span>{copy.footerNote}</span>
+          <a href="https://github.com/examslice/examslice" target="_blank" rel="noreferrer">
+            github.com/examslice/examslice
+          </a>
+        </div>
+      </footer>
     </div>
   );
 }
