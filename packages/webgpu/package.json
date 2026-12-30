@@ -11,6 +11,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./worker": {
+      "types": "./dist/worker.d.ts",
+      "import": "./dist/worker.js"
     }
   },
   "files": [
@@ -30,15 +34,8 @@
     "clean": "rm -rf dist coverage"
   },
   "dependencies": {
-    "@examslice/core": "workspace:*"
-  },
-  "peerDependencies": {
-    "onnxruntime-web": ">=1.20.0"
-  },
-  "peerDependenciesMeta": {
-    "onnxruntime-web": {
-      "optional": true
-    }
+    "@examslice/core": "workspace:*",
+    "onnxruntime-web": "^1.31.1"
   },
   "devDependencies": {
     "typescript": "^5.8.3",

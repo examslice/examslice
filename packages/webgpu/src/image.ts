@@ -1,0 +1,190 @@
+import type { BBox } from "@examslice/core";
+
+/**
+ * Environment-agnostic RGBA image buffer (compatible with browser ImageData, OffscreenCanvas, and Node decoders).
+ */
+export interface RgbaImage {
+  width: number;
+  height: number;
+  data: Uint8ClampedArray;
+}
+
+/**
+ * Bilinear resize of an RGBA image to target `(dstW, dstH)` in pure TypeScript.
+ */
+export function resizeRgbaBilinear(image: RgbaImage, dstW: number, dstH: number): RgbaImage {
+  const { width: srcW, height: srcH, data: src } = image;
+  const out = new Uint8ClampedArray(dstW * dstH * 4);
+  if (srcW <= 0 || srcH <= 0 || dstW <= 0 || dstH <= 0) {
+    return { width: dstW, height: dstH, data: out };
+  }
+
+  const scaleX = srcW / dstW;
+  const scaleY = srcH / dstH;
+
+  for (let y = 0; y < dstH; y += 1) {
+    const fy = (y + 0.5) * scaleY - 0.5;
+    const y0 = Math.max(0, Math.min(srcH - 1, Math.floor(fy)));
+    const y1 = Math.min(srcH - 1, y0 + 1);
+    const wy = Math.max(0, fy - y0);
+    const wy0 = 1 - wy;
+
+    for (let x = 0; x < dstW; x += 1) {
+      const fx = (x + 0.5) * scaleX - 0.5;
+      const x0 = Math.max(0, Math.min(srcW - 1, Math.floor(fx)));
+      const x1 = Math.min(srcW - 1, x0 + 1);
+      const wx = Math.max(0, fx - x0);
+      const wx0 = 1 - wx;
+
+      const i00 = (y0 * srcW + x0) * 4;
+      const i10 = (y0 * srcW + x1) * 4;
+      const i01 = (y1 * srcW + x0) * 4;
+      const i11 = (y1 * srcW + x1) * 4;
+      const dstIdx = (y * dstW + x) * 4;
+
+      for (let c = 0; c < 3; c += 1) {
+        const top = (src[i00 + c] ?? 0) * wx0 + (src[i10 + c] ?? 0) * wx;
+        const bot = (src[i01 + c] ?? 0) * wx0 + (src[i11 + c] ?? 0) * wx;
+        out[dstIdx + c] = Math.round(top * wy0 + bot * wy);
+      }
+      out[dstIdx + 3] = 255;
+    }
+  }
+
+  return { width: dstW, height: dstH, data: out };
+}
+
+/**
+ * Crops a rectangular region from an RGBA image (clamped to image bounds).
+ */
+export function cropRgba(image: RgbaImage, bbox: BBox): RgbaImage {
+  const x1 = Math.max(0, Math.min(image.width - 1, Math.floor(bbox[0])));
+  const y1 = Math.max(0, Math.min(image.height - 1, Math.floor(bbox[1])));
+  const x2 = Math.max(x1 + 1, Math.min(image.width, Math.ceil(bbox[2])));
+  const y2 = Math.max(y1 + 1, Math.min(image.height, Math.ceil(bbox[3])));
+  const w = x2 - x1;
+  const h = y2 - y1;
+  const out = new Uint8ClampedArray(w * h * 4);
+
+  for (let row = 0; row < h; row += 1) {
+    const srcStart = ((y1 + row) * image.width + x1) * 4;
+    const dstStart = row * w * 4;
+    out.set(image.data.subarray(srcStart, srcStart + w * 4), dstStart);
+  }
+
+  return { width: w, height: h, data: out };
+}
+
+/**
+ * Packs an RGBA image into `PP-DocLayout-Plus-L` inputs (`[1, 3, 800, 800]` RGB [0, 1]).
+ */
+export function prepareDocLayoutTensor(image: RgbaImage, targetSize = 800): {
+  imageData: Float32Array;
+  imShape: Float32Array;
+  scaleFactor: Float32Array;
+  dims: [1, 3, number, number];
+} {
+  const resized = resizeRgbaBilinear(image, targetSize, targetSize);
+  const hw = targetSize * targetSize;
+  const chw = new Float32Array(3 * hw);
+  const src = resized.data;
+
+  for (let i = 0; i < hw; i += 1) {
+    const p = i * 4;
+    chw[i] = (src[p] ?? 0) / 255.0;
+    chw[hw + i] = (src[p + 1] ?? 0) / 255.0;
+    chw[2 * hw + i] = (src[p + 2] ?? 0) / 255.0;
+  }
+
+  return {
+    imageData: chw,
+    imShape: new Float32Array([targetSize, targetSize]),
+    scaleFactor: new Float32Array([targetSize / image.height, targetSize / image.width]),
+    dims: [1, 3, targetSize, targetSize],
+  };
+}
+
+/**
+ * Packs an RGBA image into `PP-OCRv5_server_det` CHW tensor (BGR, ImageNet mean/std,
+ * long side resized to <= `maxSide` and dimensions rounded to multiples of 32).
+ */
+export function prepareOcrDetTensor(image: RgbaImage, maxSide = 960): {
+  tensorData: Float32Array;
+  dims: [1, 3, number, number];
+  scaleX: number;
+  scaleY: number;
+} {
+  const longSide = Math.max(image.width, image.height);
+  const ratio = longSide > maxSide ? maxSide / longSide : 1.0;
+  const resizeW = Math.max(32, Math.round((image.width * ratio) / 32) * 32);
+  const resizeH = Math.max(32, Math.round((image.height * ratio) / 32) * 32);
+
+  const resized = resizeRgbaBilinear(image, resizeW, resizeH);
+  const hw = resizeW * resizeH;
+  const chw = new Float32Array(3 * hw);
+  const src = resized.data;
+
+  // PaddleOCR Det uses BGR order with standard mean/std applied to [B, G, R]
+  const mean0 = 0.485;
+  const mean1 = 0.456;
+  const mean2 = 0.406;
+  const std0 = 0.229;
+  const std1 = 0.224;
+  const std2 = 0.225;
+
+  for (let i = 0; i < hw; i += 1) {
+    const p = i * 4;
+    const r = (src[p] ?? 0) / 255.0;
+    const g = (src[p + 1] ?? 0) / 255.0;
+    const b = (src[p + 2] ?? 0) / 255.0;
+    chw[i] = (b - mean0) / std0;
+    chw[hw + i] = (g - mean1) / std1;
+    chw[2 * hw + i] = (r - mean2) / std2;
+  }
+
+  return {
+    tensorData: chw,
+    dims: [1, 3, resizeH, resizeW],
+    scaleX: image.width / resizeW,
+    scaleY: image.height / resizeH,
+  };
+}
+
+/**
+ * Packs a cropped text-line strip into `PP-OCRv5_server_rec` CHW tensor (`[1, 3, 48, W]`, BGR [-1, 1]).
+ */
+export function prepareOcrRecTensor(
+  crop: RgbaImage,
+  targetHeight = 48,
+  maxWidth = 1600,
+): {
+  tensorData: Float32Array;
+  dims: [1, 3, number, number];
+} {
+  const aspect = crop.width / Math.max(crop.height, 1);
+  const rawW = Math.max(32, Math.min(maxWidth, Math.ceil(targetHeight * aspect)));
+  const targetW = Math.ceil(rawW / 8) * 8;
+  const resized = resizeRgbaBilinear(crop, rawW, targetHeight);
+
+  const hw = targetHeight * targetW;
+  const chw = new Float32Array(3 * hw);
+  const src = resized.data;
+
+  for (let y = 0; y < targetHeight; y += 1) {
+    for (let x = 0; x < rawW; x += 1) {
+      const p = (y * rawW + x) * 4;
+      const dst = y * targetW + x;
+      const r = (src[p] ?? 0) / 255.0;
+      const g = (src[p + 1] ?? 0) / 255.0;
+      const b = (src[p + 2] ?? 0) / 255.0;
+      chw[dst] = (b - 0.5) / 0.5;
+      chw[hw + dst] = (g - 0.5) / 0.5;
+      chw[2 * hw + dst] = (r - 0.5) / 0.5;
+    }
+  }
+
+  return {
+    tensorData: chw,
+    dims: [1, 3, targetHeight, targetW],
+  };
+}

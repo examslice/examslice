@@ -3,9 +3,18 @@ import {
   DEFAULT_MODEL_MANIFEST,
   ExamSliceRuntime,
   MemoryModelCache,
+  ModelLoader,
+  decodeCtcGreedy,
+  decodeDocLayoutDetections,
+  decodeOcrDetHeatmap,
   detectWebGpuCapability,
   isByokVlmConfigured,
+  parseOcrCharacterDict,
+  prepareDocLayoutTensor,
+  prepareOcrDetTensor,
+  prepareOcrRecTensor,
   resolveArtifactUrl,
+  type RgbaImage,
 } from "../src/index.js";
 
 describe("@examslice/webgpu", () => {
@@ -27,13 +36,77 @@ describe("@examslice/webgpu", () => {
     );
   });
 
-  it("stores and reads model blobs in MemoryModelCache", async () => {
+  it("stores and reads model blobs in MemoryModelCache and loads via custom baseUrl", async () => {
     const cache = new MemoryModelCache();
-    const bytes = new Uint8Array([1, 2, 3, 4]);
-    await cache.set("layout", bytes);
-    expect(await cache.get("layout")).toEqual(bytes);
-    await cache.delete("layout");
-    expect(await cache.get("layout")).toBeNull();
+    const payload = new TextEncoder().encode("一\n二\n三\n");
+    let fetchCount = 0;
+    const loader = new ModelLoader({
+      cache,
+      baseUrl: "/models",
+      verifySha256: false,
+      fetchFn: async () => {
+        fetchCount += 1;
+        return new Response(payload, { status: 200 });
+      },
+    });
+
+    const first = await loader.loadText("ocr-dict");
+    const second = await loader.loadText("ocr-dict");
+    expect(first).toBe("一\n二\n三\n");
+    expect(second).toBe(first);
+    expect(fetchCount).toBe(1);
+  });
+
+  it("prepares DocLayout and OCR tensors and decodes outputs cleanly", () => {
+    const img: RgbaImage = {
+      width: 120,
+      height: 80,
+      data: new Uint8ClampedArray(120 * 80 * 4).fill(200),
+    };
+    const dl = prepareDocLayoutTensor(img, 800);
+    expect(dl.dims).toEqual([1, 3, 800, 800]);
+    expect(dl.imageData.length).toBe(3 * 800 * 800);
+
+    const det = prepareOcrDetTensor(img, 960);
+    expect(det.dims[2] % 32).toBe(0);
+    expect(det.dims[3] % 32).toBe(0);
+
+    const rec = prepareOcrRecTensor(img);
+    expect(rec.dims[2]).toBe(48);
+    expect(rec.dims[3] % 8).toBe(0);
+
+    const rawLayout = new Float32Array([
+      2, 0.96, 5, 5, 115, 78,   // giant container enclosing both blocks -> suppressed
+      2, 0.95, 10, 10, 100, 40, // text
+      2, 0.85, 11, 11, 99, 39,  // duplicate overlapping text -> NMS drops
+      1, 0.92, 10, 45, 90, 75,  // image -> figure
+    ]);
+    const blocks = decodeDocLayoutDetections(rawLayout, 120, 80);
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0]?.blockType).toBe("text");
+    expect(blocks[1]?.blockType).toBe("figure");
+
+    const mapW = 32;
+    const mapH = 32;
+    const prob = new Float32Array(mapW * mapH);
+    for (let y = 10; y <= 14; y += 1) {
+      for (let x = 4; x <= 20; x += 1) {
+        prob[y * mapW + x] = 0.9;
+      }
+    }
+    const detBoxes = decodeOcrDetHeatmap(prob, mapW, mapH, 4, 4, 128, 128);
+    expect(detBoxes).toHaveLength(1);
+
+    const dict = parseOcrCharacterDict("一\n二\n三\n");
+    const vocab = dict.length;
+    const logits = new Float32Array(4 * vocab);
+    logits[0 * vocab + 1] = 0.95; // 一
+    logits[1 * vocab + 1] = 0.92; // duplicate 一 -> collapsed
+    logits[2 * vocab + 0] = 0.99; // blank
+    logits[3 * vocab + 2] = 0.91; // 二
+    const decoded = decodeCtcGreedy(logits, 4, vocab, dict);
+    expect(decoded.text).toBe("一二");
+    expect(decoded.confidence).toBeGreaterThan(0.9);
   });
 
   it("slices blocks through ExamSliceRuntime with timings", async () => {
