@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { BookOpen, ExternalLink, Home, Layers, Scale } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -5,12 +6,17 @@ import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useStudio } from "../context/StudioContext.js";
+import { applyDocumentSeo } from "../seo.js";
 import { BrandLogo } from "./BrandLogo.js";
 
 export function Layout() {
   const { locale, toggleLocale, copy, capability } = useStudio();
   const location = useLocation();
   const isPlayground = location.pathname === "/playground";
+
+  useEffect(() => {
+    applyDocumentSeo(location.pathname, locale);
+  }, [location.pathname, locale]);
 
   const navItems = [
     { to: "/", label: copy.navHome, icon: Home, end: true },
