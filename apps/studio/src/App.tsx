@@ -139,6 +139,7 @@ export function App() {
   const [enableOcr, setEnableOcr] = useState<boolean>(true);
   const [enableNeuralGrouper, setEnableNeuralGrouper] = useState<boolean>(true);
   const [showSubBoxes, setShowSubBoxes] = useState<boolean>(true);
+  const [showFigures, setShowFigures] = useState<boolean>(true);
 
   const [byokBaseUrl, setByokBaseUrl] = useState<string>("http://127.0.0.1:11434/v1");
   const [byokModel, setByokModel] = useState<string>("qwen2.5vl");
@@ -435,6 +436,9 @@ export function App() {
             <div className="node-title-row">
               <strong>{node.label}</strong>
               {hasCrossCol ? <span className="pill pill-stitch">跨栏 {node.bboxes.length}段</span> : null}
+              {node.figureBboxes.length > 0 ? (
+                <span className="pill pill-figure">附图 {node.figureBboxes.length}</span>
+              ) : null}
             </div>
             <div className="node-actions">
               <span className={`pill pill-${node.nodeType}`}>{node.nodeType}</span>
@@ -455,6 +459,26 @@ export function App() {
               ) : null}
             </div>
           </div>
+          {activeSlot && node.figureBboxes.length > 0 ? (
+            <div className="figure-actions">
+              {node.figureBboxes.map((figBox, fIdx) => (
+                <button
+                  key={`${node.id}_fig_${fIdx}`}
+                  className="btn btn-xs btn-figure"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void exportQuestionCropPng(
+                      activeSlot.asset.imageData,
+                      [figBox],
+                      `p${activeSlot.asset.pageIndex + 1}_${node.id}_fig${fIdx + 1}.png`,
+                    );
+                  }}
+                >
+                  图{fIdx + 1} PNG
+                </button>
+              ))}
+            </div>
+          ) : null}
           {node.text ? <p className="node-text">{node.text}</p> : null}
         </div>
         {node.children.length > 0 ? (
@@ -663,6 +687,14 @@ export function App() {
                 />
                 Sub-Q
               </label>
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={showFigures}
+                  onChange={(e) => setShowFigures(e.target.checked)}
+                />
+                Figures
+              </label>
               <button className="btn btn-sm" disabled={!activeSlot} onClick={handleAddManualBox}>
                 + Box
               </button>
@@ -740,6 +772,41 @@ export function App() {
                   );
                 });
               })}
+              {showFigures
+                ? flatActiveNodes
+                    .filter((node) => node.nodeType !== "sub_question")
+                    .flatMap((node) =>
+                      node.figureBboxes.map((figBox, fIdx) => {
+                        const left = `${(figBox[0] / activeSlot.asset.width) * 100}%`;
+                        const top = `${(figBox[1] / activeSlot.asset.height) * 100}%`;
+                        const width = `${((figBox[2] - figBox[0]) / activeSlot.asset.width) * 100}%`;
+                        const height = `${((figBox[3] - figBox[1]) / activeSlot.asset.height) * 100}%`;
+                        return (
+                          <div
+                            key={`${node.id}_fig_overlay_${fIdx}`}
+                            className="bbox-figure"
+                            style={{ left, top, width, height }}
+                            title={`${node.label} 附图 ${fIdx + 1}（点击导出 PNG）`}
+                          >
+                            <button
+                              type="button"
+                              className="bbox-figure-tag"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void exportQuestionCropPng(
+                                  activeSlot.asset.imageData,
+                                  [figBox],
+                                  `p${activeSlot.asset.pageIndex + 1}_${node.id}_fig${fIdx + 1}.png`,
+                                );
+                              }}
+                            >
+                              {node.label}·图{fIdx + 1}
+                            </button>
+                          </div>
+                        );
+                      }),
+                    )
+                : null}
             </div>
           ) : (
             <div className="placeholder">
