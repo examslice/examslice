@@ -1,0 +1,189 @@
+import { clampBbox, type BBox } from "@examslice/core";
+
+export interface DbBoxCandidate {
+  bbox: BBox;
+  score: number;
+}
+
+export interface DbPostProcessOptions {
+  binarizeThreshold?: number;
+  boxThreshold?: number;
+  minBoxPixels?: number;
+  unclipRatio?: number;
+  maxCandidates?: number;
+}
+
+/**
+ * Pure-TypeScript DBNet post-processor (`PP-OCRv5_server_det` probability map `[1, 1, H, W]` -> text boxes).
+ * Uses 4-connected BFS component labeling + mean-score filtering + DB-style unclip expansion.
+ */
+export function decodeOcrDetHeatmap(
+  probMap: Float32Array,
+  mapWidth: number,
+  mapHeight: number,
+  scaleX: number,
+  scaleY: number,
+  origWidth: number,
+  origHeight: number,
+  options: DbPostProcessOptions = {},
+): DbBoxCandidate[] {
+  const thresh = options.binarizeThreshold ?? 0.3;
+  const boxThresh = options.boxThreshold ?? 0.52;
+  const minPx = options.minBoxPixels ?? 10;
+  const unclipRatio = options.unclipRatio ?? 1.45;
+  const maxCandidates = options.maxCandidates ?? 600;
+
+  const total = mapWidth * mapHeight;
+  const visited = new Uint8Array(total);
+  const queue = new Int32Array(total);
+  const candidates: DbBoxCandidate[] = [];
+
+  for (let idx = 0; idx < total; idx += 1) {
+    if (visited[idx] || (probMap[idx] ?? 0) <= thresh) {
+      continue;
+    }
+
+    let head = 0;
+    let tail = 0;
+    queue[tail++] = idx;
+    visited[idx] = 1;
+
+    let minX = mapWidth;
+    let minY = mapHeight;
+    let maxX = 0;
+    let maxY = 0;
+    let count = 0;
+    let scoreSum = 0;
+
+    while (head < tail) {
+      const cur = queue[head++] ?? 0;
+      const cy = Math.floor(cur / mapWidth);
+      const cx = cur - cy * mapWidth;
+      if (cx < minX) minX = cx;
+      if (cx > maxX) maxX = cx;
+      if (cy < minY) minY = cy;
+      if (cy > maxY) maxY = cy;
+      count += 1;
+      scoreSum += probMap[cur] ?? 0;
+
+      if (cx > 0) {
+        const left = cur - 1;
+        if (!visited[left] && (probMap[left] ?? 0) > thresh) {
+          visited[left] = 1;
+          queue[tail++] = left;
+        }
+      }
+      if (cx + 1 < mapWidth) {
+        const right = cur + 1;
+        if (!visited[right] && (probMap[right] ?? 0) > thresh) {
+          visited[right] = 1;
+          queue[tail++] = right;
+        }
+      }
+      if (cy > 0) {
+        const up = cur - mapWidth;
+        if (!visited[up] && (probMap[up] ?? 0) > thresh) {
+          visited[up] = 1;
+          queue[tail++] = up;
+        }
+      }
+      if (cy + 1 < mapHeight) {
+        const down = cur + mapWidth;
+        if (!visited[down] && (probMap[down] ?? 0) > thresh) {
+          visited[down] = 1;
+          queue[tail++] = down;
+        }
+      }
+    }
+
+    if (count < minPx) continue;
+    const bw = maxX - minX + 1;
+    const bh = maxY - minY + 1;
+    if (bw < 3 || bh < 3) continue;
+
+    const meanScore = scoreSum / count;
+    if (meanScore < boxThresh) continue;
+
+    // Approximate DBNet polygon unclip distance: d = area * unclipRatio / perimeter
+    const area = bw * bh;
+    const perimeter = 2 * (bw + bh);
+    const pad = Math.min(Math.max(1, (area * (unclipRatio - 1.0)) / Math.max(perimeter, 1)), bh * 0.65);
+
+    const x1 = (minX - pad) * scaleX;
+    const y1 = (minY - pad) * scaleY;
+    const x2 = (maxX + 1 + pad) * scaleX;
+    const y2 = (maxY + 1 + pad) * scaleY;
+
+    const clamped = clampBbox([x1, y1, x2, y2], origWidth, origHeight);
+    if (clamped[2] - clamped[0] >= 6 && clamped[3] - clamped[1] >= 6) {
+      candidates.push({
+        bbox: clamped,
+        score: Math.round(meanScore * 10000) / 10000,
+      });
+    }
+  }
+
+  candidates.sort((a, b) => {
+    const yDiff = a.bbox[1] - b.bbox[1];
+    if (Math.abs(yDiff) > 8) return yDiff;
+    return a.bbox[0] - b.bbox[0];
+  });
+
+  return candidates.slice(0, maxCandidates);
+}
+
+/**
+ * Parses `pp_ocr_v5_dict.txt` into the exact CTC vocabulary table:
+ * index 0 = CTC blank, indices 1..N = file lines, index N+1 = space `" "`.
+ */
+export function parseOcrCharacterDict(dictText: string): string[] {
+  const lines = dictText.replace(/\r\n/g, "\n").split("\n");
+  // Drop only a single trailing empty line if file ended with newline
+  if (lines.length > 0 && lines[lines.length - 1] === "") {
+    lines.pop();
+  }
+  return ["", ...lines, " "];
+}
+
+/**
+ * Greedy CTC decoder for `PP-OCRv5_server_rec` output (`[1, T, C]`).
+ */
+export function decodeCtcGreedy(
+  logits: Float32Array,
+  timeSteps: number,
+  vocabSize: number,
+  dict: readonly string[],
+): { text: string; confidence: number } {
+  let prevIdx = 0;
+  let text = "";
+  let scoreSum = 0;
+  let charCount = 0;
+
+  for (let t = 0; t < timeSteps; t += 1) {
+    const offset = t * vocabSize;
+    let bestIdx = 0;
+    let bestVal = logits[offset] ?? -Infinity;
+    for (let c = 1; c < vocabSize; c += 1) {
+      const v = logits[offset + c] ?? -Infinity;
+      if (v > bestVal) {
+        bestVal = v;
+        bestIdx = c;
+      }
+    }
+
+    if (bestIdx !== 0 && bestIdx !== prevIdx) {
+      const ch = dict[bestIdx];
+      if (ch !== undefined) {
+        text += ch;
+        scoreSum += Math.max(0, Math.min(1, bestVal));
+        charCount += 1;
+      }
+    }
+    prevIdx = bestIdx;
+  }
+
+  return {
+    text: text.trim(),
+    confidence: charCount > 0 ? Math.round((scoreSum / charCount) * 10000) / 10000 : 0,
+  };
+}

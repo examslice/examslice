@@ -8,6 +8,13 @@ const SECTION_HEADER_RE =
 const CHOICE_OPTION_RE = /^\s*[A-H]\s*[.、．)）](?!\s*\d{1,2}\s*[.、．])/;
 const SUBQUESTION_RE = /^\s*(?:[（(]\s*\d{1,3}\s*[)）]|[①②③④⑤⑥⑦⑧⑨⑩])/;
 
+/**
+ * Common exam cover/header/notice cues that appear BEFORE the first section or question
+ * and should not be misclassified as questions.
+ */
+const EXAM_PREAMBLE_CUE_RE =
+  /(?:注意事项|考试时间|满分\s*\d+|本试卷共|答题卡|准考证号|试卷类型|机密★|启用前|统一模拟考试|招生全国统一考试|期末考试|期中考试|联考|姓名[：:]|班级[：:]|考号[：:]|座位号|绝密★|请将答案|不得在草稿纸|考试结束后)/;
+
 export interface DeterministicGroupResult {
   nodes: QuestionNode[];
   ignoredBlockIds: string[];
@@ -42,7 +49,8 @@ function buildQuestionNode(
 
 /**
  * Baseline zero-VLM deterministic question grouper.
- * Groups ordered atomic blocks into sections and top-level questions using numbering cues.
+ * Filters exam cover/notice preambles before the first section/question,
+ * and groups ordered atomic blocks into sections and top-level questions.
  */
 export function groupBlocksDeterministic(
   orderedBlocks: readonly AtomicBlock[],
@@ -54,6 +62,8 @@ export function groupBlocksDeterministic(
   let currentBlocks: AtomicBlock[] = [];
   let qCounter = 0;
   let secCounter = 0;
+  let seenSectionOrQuestion = false;
+  let inNoticePreamble = false;
 
   const flushQuestion = () => {
     if (currentBlocks.length === 0) return;
@@ -73,9 +83,32 @@ export function groupBlocksDeterministic(
     const text = blk.text.trim();
     const isChoice = CHOICE_OPTION_RE.test(text);
     const isSubq = SUBQUESTION_RE.test(text);
+    const isSection =
+      !isChoice && !isSubq && SECTION_HEADER_RE.test(text) && blk.blockType !== "figure";
 
-    if (!isChoice && !isSubq && SECTION_HEADER_RE.test(text) && blk.blockType !== "figure") {
+    // Filter exam cover titles and "注意事项：1. ... 2. ..." numbered rules before the first section.
+    if (!seenSectionOrQuestion) {
+      if (isSection) {
+        seenSectionOrQuestion = true;
+        inNoticePreamble = false;
+      } else if (
+        blk.blockType !== "figure" &&
+        (EXAM_PREAMBLE_CUE_RE.test(text) ||
+          (blk.blockType === "title" && !TOP_LEVEL_ARABIC_Q_RE.test(text)) ||
+          (inNoticePreamble && text.length < 180))
+      ) {
+        if (/注意事项/.test(text)) {
+          inNoticePreamble = true;
+        }
+        ignoredBlockIds.push(blk.id);
+        continue;
+      }
+    }
+
+    if (isSection) {
       flushQuestion();
+      seenSectionOrQuestion = true;
+      inNoticePreamble = false;
       secCounter += 1;
       nodes.push(buildQuestionNode(`S${secCounter}`, "section", text.slice(0, 32), [blk]));
       continue;
@@ -84,12 +117,15 @@ export function groupBlocksDeterministic(
     const arabicMatch = !isChoice && !isSubq ? TOP_LEVEL_ARABIC_Q_RE.exec(text) : null;
     if (arabicMatch && blk.blockType !== "figure") {
       flushQuestion();
+      seenSectionOrQuestion = true;
+      inNoticePreamble = false;
       currentLabel = `第${arabicMatch[1]}题`;
       currentBlocks = [blk];
       continue;
     }
 
     if (currentBlocks.length === 0) {
+      seenSectionOrQuestion = true;
       currentLabel = `Q${qCounter + 1}`;
     }
     currentBlocks.push(blk);
