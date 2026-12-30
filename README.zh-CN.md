@@ -176,8 +176,9 @@ pnpm dev
 
 浏览器打开 `http://localhost:4173` 即可启动 **ExamSlice Studio**。本地开发时 Vite 自动挂载 `./models/*` 并开启 `COOP/COEP` 响应头。
 
-## 🤝 社区与协议
+## 🤝 联系方式、社区与协议
 
+- **商用高精度版 / 私有化部署与技术交流**：[`ooxpage@gmail.com`](mailto:ooxpage@gmail.com) · [开源版 vs 商用版](https://examslice.cc/zh-CN/compare)
 - 欢迎提交 Issue 与 PR！请参阅 [CONTRIBUTING.md](./CONTRIBUTING.md) 与 [行为准则](./CODE_OF_CONDUCT.md)。
 - 安全问题请通过 [SECURITY.md](./SECURITY.md) 私密上报。
 - 采用 [Apache-2.0](./LICENSE) 开源协议，第三方致谢详见 [NOTICE](./NOTICE)。

@@ -176,8 +176,9 @@ pnpm dev
 
 Open `http://localhost:4173` to launch **ExamSlice Studio**. Vite automatically serves local weights under `./models/*` with `COOP/COEP` headers enabled.
 
-## 🤝 Community & License
+## 🤝 Contact, Community & License
 
+- **Commercial Pro / Enterprise & Engineering Contact**: [`ooxpage@gmail.com`](mailto:ooxpage@gmail.com) · [Open Source vs Pro](https://examslice.cc/compare)
 - Contributions are welcome! See [CONTRIBUTING.md](./CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md).
 - Security vulnerabilities: see [SECURITY.md](./SECURITY.md).
 - Licensed under [Apache-2.0](./LICENSE). Third-party attributions in [NOTICE](./NOTICE).

@@ -192,6 +192,9 @@ export function Layout() {
                 >
                   GitHub
                 </a>
+                <a href="mailto:ooxpage@gmail.com" className="hover:text-foreground">
+                  ooxpage@gmail.com
+                </a>
               </div>
             </div>
           </footer>

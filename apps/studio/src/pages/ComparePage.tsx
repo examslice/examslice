@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { ArrowRight, Check, Sparkles, X } from "lucide-react";
+import { ArrowRight, Check, Mail, Sparkles, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -244,8 +244,9 @@ export function ComparePage() {
               </ul>
             </div>
             <Button size="sm" asChild className="w-full">
-              <a href="https://github.com/examslice/examslice" target="_blank" rel="noreferrer">
-                {locale === "zh" ? "获取商用 API / 私有化" : "Get Pro / On-Prem"}
+              <a href="mailto:ooxpage@gmail.com?subject=ExamSlice%20Pro%20Inquiry">
+                <Mail className="size-3.5" />
+                {locale === "zh" ? "联系获取商用版 / 私有化" : "Contact for Pro / On-Prem"}
                 <ArrowRight className="size-3.5" />
               </a>
             </Button>
@@ -310,6 +311,46 @@ export function ComparePage() {
             ))}
           </TableBody>
         </Table>
+      </Card>
+
+      {/* Contact & Commercial Deployment Card (oxpage-aligned) */}
+      <Card className="border-primary/25 bg-gradient-to-r from-blue-50/50 via-background to-background">
+        <div className="flex flex-col items-start justify-between gap-4 p-5 sm:flex-row sm:items-center">
+          <div className="space-y-1">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-primary">
+              <Mail className="size-3.5" />
+              {locale === "zh" ? "联系与企业私有化对接" : "Contact & Commercial Deployment"}
+            </div>
+            <p className="text-xs text-muted-foreground sm:text-sm">
+              {locale === "zh"
+                ? "商用 API 评估、内网 GPU 私有化或定制学科题型，请邮件联系："
+                : "For Pro API evaluation, on-prem GPU clusters, or custom layouts:"}{" "}
+              <a
+                href="mailto:ooxpage@gmail.com"
+                className="font-mono font-semibold text-foreground underline decoration-primary/40 underline-offset-4 hover:text-primary"
+              >
+                ooxpage@gmail.com
+              </a>
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button variant="outline" size="sm" asChild>
+              <a
+                href="https://github.com/examslice/examslice/issues"
+                target="_blank"
+                rel="noreferrer"
+              >
+                GitHub Issues
+              </a>
+            </Button>
+            <Button size="sm" asChild>
+              <a href="mailto:ooxpage@gmail.com?subject=ExamSlice%20Pro%20Inquiry">
+                <Mail className="size-3.5" />
+                {locale === "zh" ? "发送邮件" : "Email Us"}
+              </a>
+            </Button>
+          </div>
+        </div>
       </Card>
     </div>
   );
