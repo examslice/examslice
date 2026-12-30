@@ -37,10 +37,10 @@ export function HomePage() {
     },
     {
       icon: Lock,
-      titleZh: "浏览器本地零上传",
-      titleEn: "100% Local & Private",
-      descZh: "WebGPU 硬件加速 + WASM 降级，OPFS 本地缓存权重，原卷不出设备。",
-      descEn: "WebGPU + WASM fallback with OPFS caching and zero server upload.",
+      titleZh: "支持 WebGPU 与纯 CPU (WASM)",
+      titleEn: "WebGPU & Pure CPU (WASM)",
+      descZh: "有独显走 WebGPU 加速，无 GPU 自动降级多线程 CPU (WASM)，全程零上传。",
+      descEn: "Uses WebGPU when available or multi-threaded CPU (WASM) on any device, zero upload.",
     },
   ] as const;
 

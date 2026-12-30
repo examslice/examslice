@@ -33,7 +33,9 @@ export interface Copy {
   backendAuto: string;
   samplesLabel: string;
   sampleMath2Col: string;
+  sampleThreeCol: string;
   sampleAsymmetric: string;
+  sampleMixed: string;
   sampleComprehensive: string;
   layerSections: string;
   layerQuestions: string;
@@ -85,12 +87,12 @@ export const COPY: Record<Locale, Copy> = {
     navDocs: "开发文档",
     navCompare: "开源 vs 商用",
     webgpuReady: "WebGPU 就绪",
-    wasmReady: "WASM 沙箱就绪",
+    wasmReady: "CPU (WASM) 就绪",
     probingGpu: "检测算力...",
-    heroBadge: "WebGPU / WASM · 零后端 · 本地离线",
+    heroBadge: "WebGPU 加速 · 纯 CPU (WASM) 可用 · 零上传",
     heroTitle: "浏览器本地试卷切题与嵌套引擎",
     heroSubtitle:
-      "纯前端实现大题 → 主题 → 小问 → 附图多级分割，零上传。",
+      "支持 WebGPU 与纯 CPU (WASM) 离线推理，实现大题 → 主题 → 小问 → 附图多级分割。",
     heroCtaPrimary: "打开在线工作台",
     heroCtaDocs: "阅读开发文档",
     pillArch: "Pure-2D 版面图神经网络",
@@ -107,11 +109,13 @@ export const COPY: Record<Locale, Copy> = {
     runtimeDesc: "权重经 SHA-256 校验并缓存至本地 OPFS。",
     mirrorLabel: "权重下载源",
     backendLabel: "计算后端",
-    backendAuto: "自动（优先 WebGPU）",
+    backendAuto: "自动（WebGPU → CPU WASM）",
     samplesLabel: "样例：",
     sampleMath2Col: "双栏数学卷",
+    sampleThreeCol: "A3 三栏卷",
     sampleAsymmetric: "65/35 教辅",
-    sampleComprehensive: "综合大题多问",
+    sampleMixed: "上单下双卷",
+    sampleComprehensive: "多问综合卷",
     layerSections: "大题分节",
     layerQuestions: "主试题",
     layerSubQuestions: "嵌套小问",
@@ -159,12 +163,12 @@ export const COPY: Record<Locale, Copy> = {
     navDocs: "Docs",
     navCompare: "Open Source vs Pro",
     webgpuReady: "WebGPU Ready",
-    wasmReady: "WASM Ready",
+    wasmReady: "CPU (WASM) Ready",
     probingGpu: "Probing GPU...",
-    heroBadge: "WebGPU / WASM · Zero Backend · Local-First",
+    heroBadge: "WebGPU Accelerated · Pure CPU (WASM) Ready · Zero Upload",
     heroTitle: "In-Browser Exam Splitting & Nesting Engine",
     heroSubtitle:
-      "Client-side Section → Question → Sub-Question → Figure splitting with zero upload.",
+      "Runs on WebGPU or standard CPU (WASM) for Section → Question → Sub-Question → Figure splitting.",
     heroCtaPrimary: "Launch Playground",
     heroCtaDocs: "Read Docs",
     pillArch: "Pure-2D Layout-Graph NN",
@@ -181,10 +185,12 @@ export const COPY: Record<Locale, Copy> = {
     runtimeDesc: "SHA-256 verified weights cached in local OPFS.",
     mirrorLabel: "Model Mirror",
     backendLabel: "Compute Backend",
-    backendAuto: "Auto (WebGPU → WASM)",
+    backendAuto: "Auto (WebGPU → CPU WASM)",
     samplesLabel: "Samples:",
     sampleMath2Col: "2-Col Math",
+    sampleThreeCol: "A3 3-Column",
     sampleAsymmetric: "65/35 Workbook",
+    sampleMixed: "1+2 Mixed",
     sampleComprehensive: "Multi-Part + Fig",
     layerSections: "Sections",
     layerQuestions: "Questions",

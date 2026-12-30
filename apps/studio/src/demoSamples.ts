@@ -1,6 +1,11 @@
 import type { RenderedPageAsset } from "./pdfRenderer.js";
 
-export type DemoSampleId = "math-2col" | "asymmetric-65-35" | "comprehensive-nested";
+export type DemoSampleId =
+  | "math-2col"
+  | "a3-three-col"
+  | "asymmetric-65-35"
+  | "mixed-1plus2"
+  | "comprehensive-nested";
 
 const FONT_SANS = '"Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif';
 const FONT_SERIF = '"Noto Serif SC", "Songti SC", "SimSun", Georgia, serif';
@@ -175,8 +180,9 @@ export function buildDemoSamplePage(sampleId: DemoSampleId): {
   docName: string;
   asset: RenderedPageAsset;
 } {
-  const width = 1240;
-  const height = 1660;
+  const isLandscape = sampleId === "a3-three-col";
+  const width = isLandscape ? 1680 : 1240;
+  const height = isLandscape ? 1188 : 1660;
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
@@ -185,6 +191,288 @@ export function buildDemoSamplePage(sampleId: DemoSampleId): {
 
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, width, height);
+
+  if (sampleId === "a3-three-col") {
+    ctx.fillStyle = "#0f172a";
+    ctx.font = `bold 28px ${FONT_SANS}`;
+    ctx.textAlign = "center";
+    ctx.fillText("2026学年高一物理 A3 三栏模拟试卷", width / 2, 74);
+    ctx.textAlign = "left";
+
+    const g1 = 560;
+    const g2 = 1120;
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.setLineDash([6, 6]);
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(g1, 114);
+    ctx.lineTo(g1, height - 56);
+    ctx.moveTo(g2, 114);
+    ctx.lineTo(g2, height - 56);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Column 1
+    const c1 = 58;
+    let y1 = 148;
+    y1 = drawLines(ctx, ["一、选择题（每题 4 分）"], c1, y1, 34, `bold 21px ${FONT_SANS}`, "#0f172a");
+    y1 += 10;
+    y1 = drawLines(
+      ctx,
+      [
+        "1. 一物体做匀加速直线运动，初速度为",
+        "2 m/s，加速度为 3 m/s²，则第 4 s 末",
+        "的速度大小为（    ）",
+        "A. 10 m/s    B. 12 m/s",
+        "C. 14 m/s    D. 16 m/s",
+      ],
+      c1,
+      y1,
+      36,
+      `19px ${FONT_SERIF}`,
+    );
+    y1 += 24;
+    y1 = drawLines(
+      ctx,
+      [
+        "2. 关于牛顿运动定律，下列说法中",
+        "正确的是（    ）",
+        "A. 力是维持物体运动的原因",
+        "B. 惯性大小仅与物体质量有关",
+        "C. 作用力与反作用力可以相互抵消",
+        "D. 加速度方向与速度方向一定相同",
+      ],
+      c1,
+      y1,
+      36,
+      `19px ${FONT_SERIF}`,
+    );
+    y1 += 24;
+    drawLines(
+      ctx,
+      [
+        "3. 质量为 2 kg 的木块静止在水平",
+        "桌面上，受 10 N 水平拉力恰好匀速",
+        "运动，则动摩擦因数为（g=10）（   ）",
+        "A. 0.2   B. 0.3   C. 0.4   D. 0.5",
+      ],
+      c1,
+      y1,
+      36,
+      `19px ${FONT_SERIF}`,
+    );
+
+    // Column 2
+    const c2 = g1 + 32;
+    let y2 = 148;
+    y2 = drawLines(ctx, ["二、实验与计算题"], c2, y2, 34, `bold 21px ${FONT_SANS}`, "#0f172a");
+    y2 += 10;
+    y2 = drawLines(
+      ctx,
+      [
+        "4. 如图所示，斜面倾角为 30°，物块",
+        "从顶端由静止下滑，已知斜面长 4 m，",
+        "忽略一切摩擦（g = 10 m/s²）：",
+      ],
+      c2,
+      y2,
+      36,
+      `19px ${FONT_SERIF}`,
+    );
+    drawTriangleFigure(ctx, c2 + 24, y2 + 8, 400, 200);
+    y2 += 234;
+    y2 = drawLines(
+      ctx,
+      [
+        "(1) 求物块沿斜面下滑的加速度大小；",
+        "(2) 求物块滑至斜面底端时的速度。",
+      ],
+      c2,
+      y2,
+      36,
+      `19px ${FONT_SERIF}`,
+    );
+    y2 += 26;
+    drawLines(
+      ctx,
+      [
+        "5. 一小球从高 H = 45 m 处水平抛出，",
+        "初速度 v0 = 20 m/s，不计空气阻力：",
+        "(1) 求小球在空中飞行的时间 t；",
+      ],
+      c2,
+      y2,
+      36,
+      `19px ${FONT_SERIF}`,
+    );
+
+    // Column 3
+    const c3 = g2 + 32;
+    let y3 = 148;
+    y3 = drawLines(
+      ctx,
+      [
+        "(2) 求小球落地时的水平位移 x；",
+        "(3) 求小球落地瞬间速度与水平方向",
+        "夹角的正切值。",
+      ],
+      c3,
+      y3,
+      36,
+      `19px ${FONT_SERIF}`,
+    );
+    y3 += 28;
+    y3 = drawLines(
+      ctx,
+      [
+        "6. 如图，在坐标系中画出质点运动的",
+        "v-t 图像，已知 0~4 s 内做匀加速直线",
+        "运动，4~8 s 内保持匀速直线运动。",
+      ],
+      c3,
+      y3,
+      36,
+      `19px ${FONT_SERIF}`,
+    );
+    drawCoordFigure(ctx, c3 + 20, y3 + 10, 410, 210);
+    y3 += 242;
+    drawLines(
+      ctx,
+      [
+        "(1) 求 0~4 s 内的加速度大小；",
+        "(2) 求质点在 0~8 s 内的总位移。",
+      ],
+      c3,
+      y3,
+      36,
+      `19px ${FONT_SERIF}`,
+    );
+
+    return {
+      docName: "sample-a3-three-col.png",
+      asset: finalizeCanvas(canvas, "sample-a3-three-col.png"),
+    };
+  }
+
+  if (sampleId === "mixed-1plus2") {
+    ctx.fillStyle = "#0f172a";
+    ctx.font = `bold 30px ${FONT_SANS}`;
+    ctx.textAlign = "center";
+    ctx.fillText("综合材料阅读测试卷（上单栏材料 + 下双栏试题）", width / 2, 86);
+    ctx.textAlign = "left";
+
+    const mx = 74;
+    let my = 152;
+    my = drawLines(
+      ctx,
+      ["一、材料分析题（阅读下列材料，回答第 1~3 题）"],
+      mx,
+      my,
+      36,
+      `bold 23px ${FONT_SANS}`,
+      "#0f172a",
+    );
+    my += 12;
+    ctx.fillStyle = "#f8fafc";
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(mx - 12, my - 26, width - 124, 232);
+    ctx.strokeRect(mx - 12, my - 26, width - 124, 232);
+    drawLines(
+      ctx,
+      [
+        "【阅读材料】植物的光合作用速率受光照强度、二氧化碳浓度及温度等多种环境因素共同影响。",
+        "某生物兴趣小组选取长势一致的菠菜叶片，在密闭透明玻璃容器内测定不同光照强度下的氧气",
+        "释放速率，并记录 25℃ 与 35℃ 两组对照实验曲线。实验发现：当光照强度低于光补偿点时，",
+        "呼吸作用速率大于光合作用速率；超过光饱和点后，限制光合速率的主要因素转为 CO2 浓度。",
+      ],
+      mx + 6,
+      my + 10,
+      44,
+      `20px ${FONT_SERIF}`,
+    );
+
+    const bandY = 442;
+    const midX = Math.round(width * 0.5);
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.setLineDash([6, 6]);
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(62, bandY);
+    ctx.lineTo(width - 62, bandY);
+    ctx.moveTo(midX, bandY + 24);
+    ctx.lineTo(midX, height - 64);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const lx = 72;
+    let ly = bandY + 62;
+    ly = drawLines(
+      ctx,
+      [
+        "1. 根据上述材料，当光照强度处于",
+        "光补偿点时，菠菜叶肉细胞中（    ）",
+        "A. 光合速率等于呼吸速率",
+        "B. 不进行细胞呼吸作用",
+        "C. 停止吸收二氧化碳",
+        "D. 氧气释放速率达到最大值",
+      ],
+      lx,
+      ly,
+      40,
+      `20px ${FONT_SERIF}`,
+    );
+    ly += 34;
+    drawLines(
+      ctx,
+      [
+        "2. 结合 25℃ 与 35℃ 两组对照数据，",
+        "回答下列问题：",
+        "(1) 超过光饱和点后，适当提高哪种",
+        "气体浓度可继续增大光合速率？",
+        "(2) 简要说明温度主要通过影响细胞内",
+        "什么物质的活性来改变光合速率。",
+      ],
+      lx,
+      ly,
+      40,
+      `20px ${FONT_SERIF}`,
+    );
+
+    const rx = midX + 38;
+    let ry = bandY + 62;
+    ry = drawLines(
+      ctx,
+      [
+        "3. 下图为该小组绘制的光照强度与",
+        "氧气释放速率关系曲线示意图：",
+      ],
+      rx,
+      ry,
+      40,
+      `20px ${FONT_SERIF}`,
+    );
+    drawCoordFigure(ctx, rx + 10, ry + 14, 480, 260);
+    ry += 300;
+    drawLines(
+      ctx,
+      [
+        "(1) 图中纵轴截距代表的生理含义",
+        "是什么？",
+        "(2) 若将实验环境改为缺镁培养液，",
+        "光补偿点将向哪一侧移动？请说明理由。",
+      ],
+      rx,
+      ry,
+      40,
+      `20px ${FONT_SERIF}`,
+    );
+
+    return {
+      docName: "sample-mixed-1plus2.png",
+      asset: finalizeCanvas(canvas, "sample-mixed-1plus2.png"),
+    };
+  }
 
   if (sampleId === "math-2col") {
     // Header & title

@@ -8,7 +8,7 @@
 <p align="center">
   <img alt="License: Apache-2.0" src="https://img.shields.io/badge/License-Apache--2.0-274fee.svg" />
   <img alt="TypeScript Strict" src="https://img.shields.io/badge/TypeScript-Strict-3178c6.svg" />
-  <img alt="Runtime: WebGPU / WASM" src="https://img.shields.io/badge/Runtime-WebGPU%20%2B%20WASM-10b981.svg" />
+  <img alt="Runtime: WebGPU / CPU (WASM)" src="https://img.shields.io/badge/Runtime-WebGPU%20%2B%20CPU%20(WASM)-10b981.svg" />
   <img alt="PRs Welcome" src="https://img.shields.io/badge/PRs-welcome-16a34a.svg" />
 </p>
 
