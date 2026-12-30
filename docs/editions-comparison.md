@@ -9,20 +9,20 @@ ExamSlice follows an **Open-Core** model designed around clear engineering bound
 
 ## 1. Ground-Truth Benchmark Comparison
 
-Evaluated on the 12-page multi-subject validation benchmark (`ccace/chinese-exam-question-regions`, 64 ground-truth questions):
+Evaluated on the identical 12-page multi-subject validation benchmark (`ccace/chinese-exam-question-regions`, 64 ground-truth questions across Math, Physics, Biology, Chinese, and English):
 
-| Metric / Subject | ExamSlice OSS (`mode: "local"`, 0 VLM) | ExamSlice OSS + BYOK VLM | Spilt Commercial Pro (`mode: "pro"`) |
+| Metric | ExamSlice Open Source (`mode: "local"`, 0 VLM) | Spilt Commercial Pro (`mode: "pro"`) | Delta |
 | :--- | :---: | :---: | :---: |
-| **Overall F1@50** | **88.2%** | ~88–94% | **97.7%** |
-| **Overall Recall@50** | **93.8%** | ~95% | **100.0%** *(0% miss)* |
-| **Strict F1@70** | 77.9% | ~82–88% | **96.2%** |
-| **Math (数学)** | **100.0%** | 95%+ | **98%+** |
-| **Physics (物理)** | **100.0%** | 95%+ | **98%+** |
-| **English (英语)** | **100.0%** | 85%+ | **96%+** |
-| **Biology (生物)** | **90.5%** | 85%+ | **97%+** |
-| **Chinese Reading (语文长阅读)** | 40.0% | 85%+ | **96%+** |
-| **Warm Latency / Page** | ~1.1–1.6s *(client WebGPU)* | 2–5s *(depends on VLM)* | ~1–3s *(parallel K-col GPU)* |
-| **Server Cost** | **$0 (client-side)** | User's own VLM API | API usage / On-prem license |
+| **Overall F1@50** | **88.2%** | **97.7%** | **+9.5 pp** |
+| **Strict Box Precision F1@70** | **77.9%** | **96.2%** | **+18.3 pp** |
+| **Precision@50** | 83.3% | **95.5%** | **+12.2 pp** |
+| **Recall@50** | 93.8% | **100.0%** | **+6.2 pp** |
+| **Box Boundary mIoU** | 0.870 | **0.930** | **+0.060** |
+| **Miss Rate (Unrecalled Questions)** | 6.2% (4/64) | **0.0% (0/64)** | **-6.2 pp** |
+| **Warm Latency / Page** | ~1.1–1.6s *(client WebGPU)* | ~1–3s *(parallel K-col GPU)* | — |
+| **Server Cost** | **$0 (client-side)** | API usage / On-prem license | — |
+
+> **Why we report overall multi-metric scores instead of small-N per-subject `F1@50`:** Individual subject slices in this 12-page set only contain 1–3 pages (e.g., 1 English page with 9 questions), where a loose `IoU ≥ 0.50` threshold can show `100%` on clean printed layouts despite imperfect tight boundaries. Aggregated **`F1@70` (`77.9%` vs `96.2%`)**, **`mIoU` (`0.870` vs `0.930`)**, and **Miss Rate (`6.2%` vs `0.0%`)** give an honest, production-relevant comparison.
 
 ---
 

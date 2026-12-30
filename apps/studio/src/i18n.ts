@@ -170,7 +170,7 @@ export const COPY: Record<Locale, Copy> = {
     brandTag: "v0.1 · Apache-2.0",
     navDemo: "Live Demo",
     navDocs: "Docs",
-    navEnterprise: "OSS vs Pro",
+    navEnterprise: "Open Source vs Pro",
     webgpuReady: "WebGPU Ready",
     wasmReady: "WASM Ready",
     probingGpu: "Probing GPU...",
@@ -244,7 +244,7 @@ export const COPY: Record<Locale, Copy> = {
     compareEyebrow: "Open-Core Editions",
     compareTitle: "ExamSlice Open Source vs. Spilt Commercial Pro",
     compareDesc:
-      "ExamSlice OSS gives developers a zero-cost, privacy-first browser splitting engine. Spilt Commercial powers question banks and schools with 97.7% F1 VLM accuracy, LaTeX/OMML Word transcription, and batch PDF production.",
+      "ExamSlice Open Source gives developers a zero-cost, privacy-first browser splitting engine. Spilt Commercial powers question banks and schools with 97.7% F1 VLM accuracy, LaTeX/OMML Word transcription, and batch PDF production.",
     ossColTitle: "ExamSlice Open Source",
     proColTitle: "Spilt Commercial Pro",
     ossColTag: "Apache-2.0 · In-Browser",
