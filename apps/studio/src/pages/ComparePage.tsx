@@ -11,7 +11,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { CodeBlock } from "../components/CodeBlock.js";
 import { useStudio } from "../context/StudioContext.js";
 
 type CellValue = boolean | { zh: string; en: string };
@@ -106,13 +105,6 @@ const MATRIX_ROWS: readonly MatrixRow[] = [
     pro: { zh: "商业授权 / API", en: "Commercial / API" },
   },
 ];
-
-const UPGRADE_SNIPPET = `import { createExamSlicer } from "examslice";
-
-const proSlicer = createExamSlicer({
-  mode: "pro",
-  pro: { endpointUrl: "https://api.examslice.dev", apiKey: "pk_live_..." },
-});`;
 
 function MatrixCell({
   value,
@@ -319,13 +311,6 @@ export function ComparePage() {
           </TableBody>
         </Table>
       </Card>
-
-      {/* Minimal 1-Line Upgrade Snippet */}
-      <CodeBlock
-        code={UPGRADE_SNIPPET}
-        language="typescript"
-        filename={locale === "zh" ? "pro-upgrade.ts（一行切换商用版）" : "pro-upgrade.ts"}
-      />
     </div>
   );
 }
