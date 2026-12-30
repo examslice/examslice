@@ -179,4 +179,20 @@ describe("@examslice/core ordering, anti-merge & hierarchical grouping", () => {
     expect(merged[0]?.text.startsWith("(1)")).toBe(true);
     expect(merged[0]?.text).toContain("225");
   });
+
+  it("detects asymmetric 65/35 two-column workbook layouts via dynamic gutter projection", () => {
+    // Left main lecture column: x=[120..740] (10%..62%), Right exercise sidebar: x=[790..1100] (66%..92%)
+    const blocks: AtomicBlock[] = [
+      { id: "L1", blockType: "text", bbox: [120, 200, 740, 340], text: "Main lecture part 1", confidence: 0.99 },
+      { id: "R1", blockType: "text", bbox: [790, 200, 1100, 320], text: "2. Side exercise 1", confidence: 0.99 },
+      { id: "L2", blockType: "text", bbox: [120, 380, 740, 620], text: "Example 3 stem", confidence: 0.99 },
+      { id: "R2", blockType: "text", bbox: [790, 380, 1100, 640], text: "3. Side exercise 2", confidence: 0.99 },
+      { id: "L3", blockType: "text", bbox: [120, 680, 740, 860], text: "Analysis & solution", confidence: 0.99 },
+      { id: "R3", blockType: "text", bbox: [790, 700, 1100, 880], text: "(3) Side sub-question", confidence: 0.99 },
+    ];
+    const ordered = assignColumnsAndOrder(blocks, 1200);
+    expect(ordered.map((b) => b.id)).toEqual(["L1", "L2", "L3", "R1", "R2", "R3"]);
+    expect(ordered.slice(0, 3).every((b) => b.columnIndex === 0)).toBe(true);
+    expect(ordered.slice(3).every((b) => b.columnIndex === 1)).toBe(true);
+  });
 });
