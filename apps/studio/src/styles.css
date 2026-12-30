@@ -157,6 +157,69 @@ body {
   font-size: 0.84rem;
 }
 
+.settings-panel {
+  background: #121826;
+  border: 1px solid #263552;
+  border-radius: 12px;
+  padding: 14px;
+  margin-bottom: 14px;
+}
+
+.mode-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.field-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.field-row label {
+  display: grid;
+  gap: 4px;
+  font-size: 0.78rem;
+  color: #9fb0c9;
+}
+
+.input {
+  background: #0b111e;
+  color: #e6edf6;
+  border: 1px solid #2a3a58;
+  border-radius: 8px;
+  padding: 7px 10px;
+  font-size: 0.82rem;
+}
+
+.page-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.page-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: #121826;
+  color: #cbd5e1;
+  border: 1px solid #25334e;
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.page-chip-active {
+  border-color: #3b82f6;
+  background: rgba(37, 99, 235, 0.16);
+  color: #ffffff;
+}
+
 .grid {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(320px, 1fr);

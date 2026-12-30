@@ -37,6 +37,20 @@ describe("@examslice/core ordering, anti-merge & grouping", () => {
     expect(ordered.map((b) => b.id)).toEqual(["B3", "B2", "B1", "B4"]);
   });
 
+  it("keeps single-column reading order when wide stems cross center alongside side-by-side options", () => {
+    const blocks: AtomicBlock[] = [
+      { id: "Q1", blockType: "text", bbox: [80, 100, 900, 140], text: "1. Wide single-column stem", confidence: 0.99 },
+      { id: "Q1_L", blockType: "text", bbox: [80, 145, 420, 175], text: "A. 1  B. 2", confidence: 0.98 },
+      { id: "Q1_R", blockType: "text", bbox: [560, 145, 900, 175], text: "C. 3  D. 4", confidence: 0.98 },
+      { id: "Q2", blockType: "text", bbox: [80, 200, 900, 240], text: "2. Second wide stem", confidence: 0.99 },
+      { id: "Q2_L", blockType: "text", bbox: [80, 245, 420, 275], text: "A. x  B. y", confidence: 0.98 },
+      { id: "Q2_R", blockType: "text", bbox: [560, 245, 900, 275], text: "C. z  D. w", confidence: 0.98 },
+    ];
+
+    const ordered = assignColumnsAndOrder(blocks, 1000);
+    expect(ordered.map((b) => b.id)).toEqual(["Q1", "Q1_L", "Q1_R", "Q2", "Q2_L", "Q2_R"]);
+  });
+
   it("filters exam cover title and notice bullets before the first section", () => {
     const blocks: AtomicBlock[] = [
       { id: "H1", blockType: "header", bbox: [40, 10, 960, 40], text: "2026 模拟卷", confidence: 0.95 },

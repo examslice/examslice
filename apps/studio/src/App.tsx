@@ -15,22 +15,26 @@ import {
   mergeQuestionNodes,
   updateNodeBbox,
   type BBox,
+  type ByokVlmConfig,
   type ModelMirror,
   type PageSliceResult,
   type QuestionNode,
   type SliceProgressEvent,
   type WebGpuCapability,
 } from "examslice";
+import { renderPdfFileToPages, type RenderedPageAsset } from "./pdfRenderer.js";
 import { StudioWorkerClient } from "./slicerWorkerClient.js";
 
 type ModelSource = "local" | ModelMirror;
+type EngineMode = "local" | "byok" | "pro";
 
-async function decodeImageFile(file: File): Promise<{
-  url: string;
-  imageData: ImageData;
-  width: number;
-  height: number;
-}> {
+interface PageSlot {
+  asset: RenderedPageAsset;
+  result: PageSliceResult | null;
+  nodes: QuestionNode[];
+}
+
+async function decodeImageFile(file: File): Promise<RenderedPageAsset> {
   const url = URL.createObjectURL(file);
   const img = new Image();
   img.src = url;
@@ -51,7 +55,18 @@ async function decodeImageFile(file: File): Promise<{
   if (!ctx) throw new Error("Canvas 2D context unavailable");
   ctx.drawImage(img, 0, 0, width, height);
   const imageData = ctx.getImageData(0, 0, width, height);
-  return { url, imageData, width, height };
+  const jpegDataUrl = canvas.toDataURL("image/jpeg", 0.88);
+  URL.revokeObjectURL(url);
+
+  return {
+    pageIndex: 0,
+    label: file.name,
+    previewUrl: jpegDataUrl,
+    jpegDataUrl,
+    imageData,
+    width,
+    height,
+  };
 }
 
 function downloadBlob(blob: Blob, filename: string): void {
@@ -98,16 +113,23 @@ export function App() {
 
   const [capability, setCapability] = useState<WebGpuCapability | null>(null);
   const [modelSource, setModelSource] = useState<ModelSource>("local");
+  const [engineMode, setEngineMode] = useState<EngineMode>("local");
+  const [showSettings, setShowSettings] = useState<boolean>(false);
   const [enableOcr, setEnableOcr] = useState<boolean>(true);
-  const [imageUrl, setImageUrl] = useState<string | null>(null);
-  const [imageData, setImageData] = useState<ImageData | null>(null);
-  const [fileName, setFileName] = useState<string>("exam.png");
+
+  const [byokBaseUrl, setByokBaseUrl] = useState<string>("http://127.0.0.1:11434/v1");
+  const [byokModel, setByokModel] = useState<string>("qwen2.5vl");
+  const [byokApiKey, setByokApiKey] = useState<string>("");
+  const [proEndpoint, setProEndpoint] = useState<string>("https://api.examslice.dev");
+  const [proApiKey, setProApiKey] = useState<string>("");
+
+  const [docName, setDocName] = useState<string>("exam.png");
+  const [pages, setPages] = useState<PageSlot[]>([]);
+  const [activePageIdx, setActivePageIdx] = useState<number>(0);
 
   const [running, setRunning] = useState<boolean>(false);
   const [progress, setProgress] = useState<SliceProgressEvent | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [result, setResult] = useState<PageSliceResult | null>(null);
-  const [nodes, setNodes] = useState<QuestionNode[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [dragState, setDragState] = useState<{
     nodeId: string;
@@ -116,6 +138,8 @@ export function App() {
     startY: number;
     origBox: BBox;
   } | null>(null);
+
+  const activeSlot = pages[activePageIdx] ?? null;
 
   useEffect(() => {
     let active = true;
@@ -128,18 +152,35 @@ export function App() {
     };
   }, [probeSlicer]);
 
+  const updateActiveNodes = (updater: (prev: QuestionNode[]) => QuestionNode[]) => {
+    setPages((prevPages) =>
+      prevPages.map((slot, idx) =>
+        idx === activePageIdx ? { ...slot, nodes: updater(slot.nodes) } : slot,
+      ),
+    );
+  };
+
   const loadSelectedFile = async (file: File) => {
     try {
       setErrorMsg(null);
-      if (imageUrl) URL.revokeObjectURL(imageUrl);
-      const decoded = await decodeImageFile(file);
-      setImageUrl(decoded.url);
-      setImageData(decoded.imageData);
-      setFileName(file.name);
-      setResult(null);
-      setNodes([]);
       setSelectedIds([]);
+      setDocName(file.name);
+      const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+      if (isPdf) {
+        setRunning(true);
+        setProgress({ stage: "load_models", message: `Rendering PDF pages (${file.name})...` });
+        const rendered = await renderPdfFileToPages(file);
+        setPages(rendered.map((asset) => ({ asset, result: null, nodes: [] })));
+        setActivePageIdx(0);
+        setRunning(false);
+        setProgress(null);
+      } else {
+        const asset = await decodeImageFile(file);
+        setPages([{ asset, result: null, nodes: [] }]);
+        setActivePageIdx(0);
+      }
     } catch (err) {
+      setRunning(false);
       setErrorMsg(err instanceof Error ? err.message : String(err));
     }
   };
@@ -155,33 +196,67 @@ export function App() {
     if (file) void loadSelectedFile(file);
   };
 
-  const handleRunSlice = async () => {
-    if (!imageData || running) return;
+  const slicePageIndices = async (indices: number[]) => {
+    if (indices.length === 0 || running) return;
     setRunning(true);
     setErrorMsg(null);
-    setProgress({ stage: "load_models", message: "Initializing local WebGPU/WASM runtime..." });
 
     try {
       if (!workerRef.current) {
         workerRef.current = new StudioWorkerClient();
       }
       const client = workerRef.current;
+
+      const vlmCfg: ByokVlmConfig | undefined =
+        engineMode === "byok" && byokBaseUrl.trim() && byokModel.trim()
+          ? {
+              baseUrl: byokBaseUrl.trim(),
+              model: byokModel.trim(),
+              apiKey: byokApiKey.trim() || undefined,
+            }
+          : undefined;
+
       await client.init(
         {
+          mode: engineMode === "pro" ? "pro" : "local",
+          pro:
+            engineMode === "pro"
+              ? { endpointUrl: proEndpoint.trim(), apiKey: proApiKey.trim() }
+              : undefined,
           modelBaseUrl: modelSource === "local" ? "/models" : undefined,
           mirror: modelSource === "local" ? "huggingface" : modelSource,
           preferredBackend: "auto",
           verifySha256: true,
+          vlm: vlmCfg,
         },
         (ev) => setProgress(ev),
       );
-      const res = await client.sliceImageData(
-        imageData,
-        { enableOcr, enableAntiMergeSplit: true },
-        (ev) => setProgress(ev),
-      );
-      setResult(res);
-      setNodes(res.nodes);
+
+      for (let i = 0; i < indices.length; i += 1) {
+        const pageIdx = indices[i];
+        if (pageIdx === undefined) continue;
+        const slot = pages[pageIdx];
+        if (!slot) continue;
+
+        const prefix = indices.length > 1 ? `[Page ${pageIdx + 1}/${pages.length}] ` : "";
+        const res = await client.sliceImageData(
+          slot.asset.imageData,
+          {
+            enableOcr,
+            enableAntiMergeSplit: true,
+            imageDataUrl: slot.asset.jpegDataUrl,
+            vlm: vlmCfg,
+          },
+          (ev) => setProgress({ ...ev, message: `${prefix}${ev.message}` }),
+        );
+
+        setPages((prev) =>
+          prev.map((item, idx) =>
+            idx === pageIdx ? { ...item, result: res, nodes: res.nodes } : item,
+          ),
+        );
+        setActivePageIdx(pageIdx);
+      }
       setSelectedIds([]);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -215,12 +290,12 @@ export function App() {
   };
 
   const handleOverlayMouseMove = (event: ReactMouseEvent) => {
-    if (!dragState || !overlayRef.current || !imageData) return;
+    if (!dragState || !overlayRef.current || !activeSlot) return;
     const rect = overlayRef.current.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
 
-    const dx = ((event.clientX - dragState.startX) / rect.width) * imageData.width;
-    const dy = ((event.clientY - dragState.startY) / rect.height) * imageData.height;
+    const dx = ((event.clientX - dragState.startX) / rect.width) * activeSlot.asset.width;
+    const dy = ((event.clientY - dragState.startY) / rect.height) * activeSlot.asset.height;
     const [x1, y1, x2, y2] = dragState.origBox;
 
     const nextBox: BBox =
@@ -228,8 +303,8 @@ export function App() {
         ? [x1 + dx, y1 + dy, x2 + dx, y2 + dy]
         : [x1, y1, Math.max(x1 + 24, x2 + dx), Math.max(y1 + 24, y2 + dy)];
 
-    setNodes((prev) =>
-      updateNodeBbox(prev, dragState.nodeId, nextBox, imageData.width, imageData.height),
+    updateActiveNodes((prev) =>
+      updateNodeBbox(prev, dragState.nodeId, nextBox, activeSlot.asset.width, activeSlot.asset.height),
     );
   };
 
@@ -239,13 +314,13 @@ export function App() {
 
   const handleMergeSelected = () => {
     if (selectedIds.length < 2) return;
-    setNodes((prev) => mergeQuestionNodes(prev, selectedIds));
+    updateActiveNodes((prev) => mergeQuestionNodes(prev, selectedIds));
     setSelectedIds([]);
   };
 
   const handleDeleteSelected = () => {
     if (selectedIds.length === 0) return;
-    setNodes((prev) => {
+    updateActiveNodes((prev) => {
       let next = prev;
       for (const id of selectedIds) {
         next = deleteQuestionNode(next, id);
@@ -256,27 +331,52 @@ export function App() {
   };
 
   const handleAddManualBox = () => {
-    if (!imageData) return;
+    if (!activeSlot) return;
     const box: BBox = [
-      imageData.width * 0.1,
-      imageData.height * 0.1,
-      imageData.width * 0.55,
-      imageData.height * 0.28,
+      activeSlot.asset.width * 0.1,
+      activeSlot.asset.height * 0.1,
+      activeSlot.asset.width * 0.55,
+      activeSlot.asset.height * 0.28,
     ];
-    setNodes((prev) => addManualQuestionNode(prev, box, imageData.width, imageData.height));
+    updateActiveNodes((prev) =>
+      addManualQuestionNode(prev, box, activeSlot.asset.width, activeSlot.asset.height),
+    );
   };
 
   const handleExportJson = () => {
-    if (!result) return;
-    const payload: PageSliceResult = { ...result, nodes };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-    downloadBlob(blob, `${fileName.replace(/\.[^.]+$/, "")}.examslice.json`);
+    if (pages.length === 0) return;
+    const baseName = docName.replace(/\.[^.]+$/, "");
+    if (pages.length === 1 && activeSlot?.result) {
+      const payload: PageSliceResult = { ...activeSlot.result, nodes: activeSlot.nodes };
+      downloadBlob(
+        new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }),
+        `${baseName}.examslice.json`,
+      );
+      return;
+    }
+    const multiPayload = {
+      schemaVersion: "0.1.0",
+      documentName: docName,
+      pageCount: pages.length,
+      pages: pages.map((slot) => ({
+        pageIndex: slot.asset.pageIndex,
+        width: slot.asset.width,
+        height: slot.asset.height,
+        result: slot.result ? { ...slot.result, nodes: slot.nodes } : null,
+      })),
+    };
+    downloadBlob(
+      new Blob([JSON.stringify(multiPayload, null, 2)], { type: "application/json" }),
+      `${baseName}.multipage.examslice.json`,
+    );
   };
 
-  const questionNodes = nodes.filter((n) => n.nodeType === "question");
+  const activeNodes = activeSlot?.nodes ?? [];
+  const activeResult = activeSlot?.result ?? null;
+  const questionNodes = activeNodes.filter((n) => n.nodeType === "question");
   const isComplexPage =
-    (result?.warnings.length ?? 0) > 0 ||
-    nodes.reduce((sum, n) => sum + n.figureBboxes.length, 0) >= 4;
+    (activeResult?.warnings.length ?? 0) > 0 ||
+    activeNodes.reduce((sum, n) => sum + n.figureBboxes.length, 0) >= 4;
 
   return (
     <div className="shell">
@@ -284,7 +384,7 @@ export function App() {
         <div>
           <h1 className="brand">ExamSlice Studio</h1>
           <p className="subtitle">
-            Local-first WebGPU exam-paper question splitting in your browser · Apache-2.0
+            Local-first WebGPU exam-paper &amp; PDF question splitting in your browser · Apache-2.0
           </p>
         </div>
         <div className="badge-row">
@@ -314,14 +414,109 @@ export function App() {
             PP-OCRv5
           </label>
           <button
-            className="btn btn-primary"
-            disabled={!imageData || running}
-            onClick={() => void handleRunSlice()}
+            className="btn btn-sm"
+            onClick={() => setShowSettings((prev) => !prev)}
           >
-            {running ? "Slicing locally..." : "Run Local Slice"}
+            Engine: {engineMode === "local" ? "Local Free" : engineMode === "byok" ? "BYOK VLM" : "Pro Cloud"}
           </button>
+          <button
+            className="btn btn-primary"
+            disabled={!activeSlot || running}
+            onClick={() => void slicePageIndices([activePageIdx])}
+          >
+            {running ? "Slicing..." : "Slice Page"}
+          </button>
+          {pages.length > 1 ? (
+            <button
+              className="btn"
+              disabled={running}
+              onClick={() => void slicePageIndices(pages.map((_, idx) => idx))}
+            >
+              Slice All ({pages.length})
+            </button>
+          ) : null}
         </div>
       </header>
+
+      {showSettings ? (
+        <section className="settings-panel">
+          <div className="mode-tabs">
+            <button
+              className={`btn btn-sm ${engineMode === "local" ? "btn-primary" : ""}`}
+              onClick={() => setEngineMode("local")}
+            >
+              100% Local WebGPU/WASM (Free)
+            </button>
+            <button
+              className={`btn btn-sm ${engineMode === "byok" ? "btn-primary" : ""}`}
+              onClick={() => setEngineMode("byok")}
+            >
+              Local + BYOK VLM (OpenAI / Ollama)
+            </button>
+            <button
+              className={`btn btn-sm ${engineMode === "pro" ? "btn-primary" : ""}`}
+              onClick={() => setEngineMode("pro")}
+            >
+              ExamSlice Pro Cloud (97%+ F1)
+            </button>
+          </div>
+          {engineMode === "byok" ? (
+            <div className="field-row">
+              <label>
+                <span>OpenAI-Compatible Base URL</span>
+                <input
+                  className="input"
+                  value={byokBaseUrl}
+                  onChange={(e) => setByokBaseUrl(e.target.value)}
+                  placeholder="http://127.0.0.1:11434/v1"
+                />
+              </label>
+              <label>
+                <span>Model</span>
+                <input
+                  className="input"
+                  value={byokModel}
+                  onChange={(e) => setByokModel(e.target.value)}
+                  placeholder="qwen2.5vl / gpt-4o"
+                />
+              </label>
+              <label>
+                <span>API Key (optional for local Ollama)</span>
+                <input
+                  className="input"
+                  type="password"
+                  value={byokApiKey}
+                  onChange={(e) => setByokApiKey(e.target.value)}
+                  placeholder="sk-..."
+                />
+              </label>
+            </div>
+          ) : null}
+          {engineMode === "pro" ? (
+            <div className="field-row">
+              <label>
+                <span>Pro Cloud Endpoint</span>
+                <input
+                  className="input"
+                  value={proEndpoint}
+                  onChange={(e) => setProEndpoint(e.target.value)}
+                  placeholder="https://api.examslice.dev"
+                />
+              </label>
+              <label>
+                <span>Pro API Key</span>
+                <input
+                  className="input"
+                  type="password"
+                  value={proApiKey}
+                  onChange={(e) => setProApiKey(e.target.value)}
+                  placeholder="pk_live_..."
+                />
+              </label>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
 
       {progress && running ? (
         <div className="progress-banner">
@@ -339,12 +534,34 @@ export function App() {
 
       {errorMsg ? <div className="error-banner">{errorMsg}</div> : null}
 
+      {pages.length > 1 ? (
+        <div className="page-strip">
+          {pages.map((slot, idx) => (
+            <button
+              key={slot.asset.pageIndex}
+              className={`page-chip ${idx === activePageIdx ? "page-chip-active" : ""}`}
+              onClick={() => {
+                setActivePageIdx(idx);
+                setSelectedIds([]);
+              }}
+            >
+              <span>{slot.asset.label}</span>
+              <span className="pill">
+                {slot.result
+                  ? `${slot.nodes.filter((n) => n.nodeType === "question").length} Q`
+                  : "pending"}
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+
       <main className="grid">
         <section className="card">
           <div className="card-head">
             <h2>1. Exam Page &amp; Interactive Boxes</h2>
             <div className="toolbar">
-              <button className="btn btn-sm" disabled={!imageData} onClick={handleAddManualBox}>
+              <button className="btn btn-sm" disabled={!activeSlot} onClick={handleAddManualBox}>
                 + Box
               </button>
               <button
@@ -369,15 +586,15 @@ export function App() {
             onDragOver={(e) => e.preventDefault()}
             onDrop={handleDrop}
           >
-            <input type="file" accept="image/*" onChange={handleFileChange} />
+            <input type="file" accept="image/*,application/pdf,.pdf" onChange={handleFileChange} />
             <span>
-              {imageData
-                ? `${fileName} (${imageData.width}×${imageData.height}) — click or drop to replace`
-                : "Drop or select an exam page image (PNG / JPG / WebP) — 100% local"}
+              {activeSlot
+                ? `${docName} · ${activeSlot.asset.label} (${activeSlot.asset.width}×${activeSlot.asset.height}) — click or drop image/PDF to replace`
+                : "Drop or select an exam image (PNG/JPG/WebP) or multi-page PDF — 100% local"}
             </span>
           </label>
 
-          {imageUrl && imageData ? (
+          {activeSlot ? (
             <div
               ref={overlayRef}
               className="canvas-stage"
@@ -386,14 +603,19 @@ export function App() {
               onMouseLeave={handleOverlayMouseUp}
               onClick={() => setSelectedIds([])}
             >
-              <img className="preview-img" src={imageUrl} alt="Exam page" draggable={false} />
-              {nodes.map((node) => {
+              <img
+                className="preview-img"
+                src={activeSlot.asset.previewUrl}
+                alt="Exam page"
+                draggable={false}
+              />
+              {activeNodes.map((node) => {
                 const box = node.bboxes[0];
                 if (!box) return null;
-                const left = `${(box[0] / imageData.width) * 100}%`;
-                const top = `${(box[1] / imageData.height) * 100}%`;
-                const width = `${((box[2] - box[0]) / imageData.width) * 100}%`;
-                const height = `${((box[3] - box[1]) / imageData.height) * 100}%`;
+                const left = `${(box[0] / activeSlot.asset.width) * 100}%`;
+                const top = `${(box[1] / activeSlot.asset.height) * 100}%`;
+                const width = `${((box[2] - box[0]) / activeSlot.asset.width) * 100}%`;
+                const height = `${((box[3] - box[1]) / activeSlot.asset.height) * 100}%`;
                 const selected = selectedIds.includes(node.id);
                 return (
                   <div
@@ -414,9 +636,9 @@ export function App() {
             </div>
           ) : (
             <div className="placeholder">
-              Upload any exam page image above, then click <strong>Run Local Slice</strong> to run
-              PP-DocLayout + PP-OCRv5 directly on your browser GPU/WASM. Shift-click boxes to merge,
-              drag to move or resize.
+              Upload any exam page image or multi-page PDF above, then click{" "}
+              <strong>Slice Page</strong> to run PP-DocLayout + batched PP-OCRv5 directly on your
+              browser GPU/WASM. Shift-click boxes to merge, drag to move or resize.
             </div>
           )}
         </section>
@@ -424,16 +646,20 @@ export function App() {
         <section className="card">
           <div className="card-head">
             <h2>2. Extracted Questions ({questionNodes.length})</h2>
-            <button className="btn btn-sm" disabled={!result} onClick={handleExportJson}>
+            <button
+              className="btn btn-sm"
+              disabled={!pages.some((p) => p.result !== null)}
+              onClick={handleExportJson}
+            >
               Export JSON
             </button>
           </div>
 
-          {result ? (
+          {activeResult ? (
             <div className="result-meta">
-              <span>Backend: {result.backendUsed}</span>
-              <span>Blocks: {result.atomicBlocks.length}</span>
-              {result.stageTimings.map((t) => (
+              <span>Backend: {activeResult.backendUsed}</span>
+              <span>Blocks: {activeResult.atomicBlocks.length}</span>
+              {activeResult.stageTimings.map((t) => (
                 <span key={t.stage}>
                   {t.stage}: {t.durationMs}ms
                 </span>
@@ -458,13 +684,13 @@ export function App() {
             <div className="pro-banner">
               <strong>Complex multi-figure layout detected</strong> — Local WebGPU mode gives fast
               free cuts with manual box editing. For 97%+ zero-edit accuracy, handwriting erasure,
-              LaTeX transcription &amp; Word export, upgrade seamlessly via{" "}
-              <code>createExamSlicer(&#123; mode: &quot;pro&quot; &#125;)</code>.
+              LaTeX transcription &amp; Word export, switch Engine to <strong>Pro Cloud</strong> or
+              call <code>createExamSlicer(&#123; mode: &quot;pro&quot; &#125;)</code>.
             </div>
           ) : null}
 
           <ul className="node-list">
-            {nodes.map((node) => {
+            {activeNodes.map((node) => {
               const box = node.bboxes[0];
               return (
                 <li
@@ -476,12 +702,16 @@ export function App() {
                     <strong>{node.label}</strong>
                     <div className="node-actions">
                       <span className="pill">{node.nodeType}</span>
-                      {imageData && box ? (
+                      {activeSlot && box ? (
                         <button
                           className="btn btn-xs"
                           onClick={(e) => {
                             e.stopPropagation();
-                            void exportQuestionCropPng(imageData, box, `${node.id}.png`);
+                            void exportQuestionCropPng(
+                              activeSlot.asset.imageData,
+                              box,
+                              `p${activeSlot.asset.pageIndex + 1}_${node.id}.png`,
+                            );
                           }}
                         >
                           PNG

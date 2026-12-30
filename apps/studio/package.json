@@ -17,6 +17,7 @@
   "dependencies": {
     "examslice": "workspace:*",
     "onnxruntime-web": "^1.31.1",
+    "pdfjs-dist": "^5.3.31",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

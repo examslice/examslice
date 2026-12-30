@@ -6,10 +6,11 @@ Local-first **WebGPU** exam-paper question splitting engine that runs directly i
 
 ## Features
 
-- **In-Browser WebGPU + WASM Fallback (`@examslice/webgpu`)**: Runs Apache-2.0 FP16 ONNX models (`PP-DocLayout-Plus-L` + `PP-OCRv5`) directly inside a browser Web Worker via `onnxruntime-web`, with automatic WASM fallback.
+- **In-Browser WebGPU + WASM Fallback (`@examslice/webgpu`)**: Runs Apache-2.0 FP16 ONNX models (`PP-DocLayout-Plus-L` + `PP-OCRv5` with aspect-ratio-bucketed batched recognition) inside a browser Web Worker via `onnxruntime-web`, with automatic WASM fallback.
 - **Zero-Dependency Splitting Core (`@examslice/core`)**: Pure TypeScript geometry primitives, basic line-level anti-merge splitting, multi-column reading order, exam preamble filtering, and interactive box-editing helpers.
 - **OPFS Local Model Cache & SHA-256 Verification**: Downloads FP16 ONNX weights once from Hugging Face or ModelScope mirrors and caches them locally in the Origin Private File System.
-- **Interactive Studio Workbench (`apps/studio`)**: Drag-and-drop exam images, run local WebGPU/WASM slicing off the main thread, drag/resize/merge/delete question boxes, and export per-question PNG crops or JSON.
+- **Multi-Page PDF & Interactive Studio (`apps/studio`)**: Renders multi-page PDFs locally with `pdfjs-dist` (zero upload), supports drag/resize/merge/delete box editing, and exports per-question PNG crops or multi-page JSON.
+- **BYOK VLM & One-Line Pro Cloud Upgrade**: Connect any OpenAI-compatible VLM (`OpenAI` / `Qwen` / `Ollama` / `vLLM`), or switch seamlessly to `createExamSlicer({ mode: "pro", pro: { apiKey } })` for 97%+ zero-edit accuracy.
 
 ## Workspace Layout
 
@@ -34,10 +35,17 @@ const slicer = createExamSlicer({
 const result = await slicer.sliceImage(imageData, {
   enableOcr: true,
   enableAntiMergeSplit: true,
+  ocrRecBatchSize: 8,
   onProgress: (ev) => console.log(ev.stage, ev.message),
 });
 
-console.log(result.nodes);
+// Optional: 1-line upgrade to Commercial Pro Cloud (97%+ accuracy, handwriting erasure, LaTeX/Word)
+const proSlicer = createExamSlicer({
+  mode: "pro",
+  pro: { apiKey: "pk_live_..." },
+});
+
+console.log(result.nodes, proSlicer.mode);
 ```
 
 ## Quick Start

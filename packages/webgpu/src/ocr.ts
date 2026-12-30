@@ -187,3 +187,22 @@ export function decodeCtcGreedy(
     confidence: charCount > 0 ? Math.round((scoreSum / charCount) * 10000) / 10000 : 0,
   };
 }
+
+/**
+ * Greedy CTC decoder for a batched `PP-OCRv5_server_rec` output (`[B, T, C]`).
+ */
+export function decodeCtcGreedyBatch(
+  logits: Float32Array,
+  batchSize: number,
+  timeSteps: number,
+  vocabSize: number,
+  dict: readonly string[],
+): Array<{ text: string; confidence: number }> {
+  const sampleStride = timeSteps * vocabSize;
+  const out: Array<{ text: string; confidence: number }> = [];
+  for (let b = 0; b < batchSize; b += 1) {
+    const slice = logits.subarray(b * sampleStride, (b + 1) * sampleStride);
+    out.push(decodeCtcGreedy(slice, timeSteps, vocabSize, dict));
+  }
+  return out;
+}
