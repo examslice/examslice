@@ -15,15 +15,22 @@ function findVerticalCuts(
   blocks: readonly AtomicBlock[],
   regionMinX: number,
   regionMaxX: number,
+  pageWidth: number,
 ): number[] {
   const regionW = regionMaxX - regionMinX;
-  if (blocks.length < 4 || regionW <= 0) {
+  const minSubColW = Math.max(pageWidth * 0.21, 1);
+  // Never vertically sub-cut an already-narrow single column (e.g. text + right-side figure or
+  // side-by-side `图1 | 图2` inside one column of an A3 3-column page).
+  if (blocks.length < 4 || regionW <= 0 || regionW < pageWidth * 0.48) {
     return [];
   }
 
   // Sweep candidate cut positions across interior of the region
-  const minCutX = regionMinX + regionW * 0.18;
-  const maxCutX = regionMaxX - regionW * 0.18;
+  const minCutX = Math.max(regionMinX + regionW * 0.18, regionMinX + minSubColW);
+  const maxCutX = Math.min(regionMaxX - regionW * 0.18, regionMaxX - minSubColW);
+  if (minCutX >= maxCutX) {
+    return [];
+  }
   const candidates = new Set<number>();
   for (let p = 20; p <= 80; p += 2) {
     candidates.add(regionMinX + (regionW * p) / 100);
@@ -91,10 +98,14 @@ function findVerticalCuts(
     return b.gutterWidth - a.gutterWidth;
   });
 
-  const minColSpacing = regionW * 0.18;
+  const minColSpacing = Math.max(regionW * 0.18, minSubColW);
   const chosen: number[] = [];
   for (const c of validCuts) {
-    if (chosen.every((x) => Math.abs(x - c.splitX) >= minColSpacing)) {
+    if (
+      c.splitX - regionMinX >= minSubColW &&
+      regionMaxX - c.splitX >= minSubColW &&
+      chosen.every((x) => Math.abs(x - c.splitX) >= minColSpacing)
+    ) {
       chosen.push(c.splitX);
     }
   }
@@ -220,32 +231,35 @@ export function assignColumnsAndOrder(
     const rMaxX = Math.max(...regionBlocks.map((b) => b.bbox[2]));
     const rW = Math.max(rMaxX - rMinX, 1);
 
-    // 1. Try horizontal band separation around full-width spanning zones (e.g. 1-col passage over 2/3-col Qs)
-    const hBands = findHorizontalBandSplits(regionBlocks, rW);
-    if (hBands.length > 1) {
-      // Check if at least one band is multi-column and another is spanning/single-column
-      const hasMixedZones = hBands.some((band) => {
-        const bMinX = Math.min(...band.map((b) => b.bbox[0]));
-        const bMaxX = Math.max(...band.map((b) => b.bbox[2]));
-        return findVerticalCuts(band, bMinX, bMaxX).length > 0;
-      });
-      if (hasMixedZones) {
-        for (const band of hBands) {
-          const isWideSpan = band.some((b) => b.bbox[2] - b.bbox[0] >= rW * 0.65);
-          if (isWideSpan && band.length <= 4) {
-            for (const b of sortTopDown(band)) {
-              ordered.push({ ...b, columnIndex: -1 });
+    // 1. Try horizontal band separation around full-width spanning zones (only at top-level depth 0,
+    // e.g. a full-page 1-col reading passage over a 2/3-col grid — never inside a single column).
+    if (depth === 0) {
+      const hBands = findHorizontalBandSplits(regionBlocks, rW);
+      if (hBands.length > 1) {
+        // Check if at least one band is multi-column and another is spanning/single-column
+        const hasMixedZones = hBands.some((band) => {
+          const bMinX = Math.min(...band.map((b) => b.bbox[0]));
+          const bMaxX = Math.max(...band.map((b) => b.bbox[2]));
+          return findVerticalCuts(band, bMinX, bMaxX, pageWidth).length > 0;
+        });
+        if (hasMixedZones) {
+          for (const band of hBands) {
+            const isWideSpan = band.some((b) => b.bbox[2] - b.bbox[0] >= rW * 0.65);
+            if (isWideSpan && band.length <= 4) {
+              for (const b of sortTopDown(band)) {
+                ordered.push({ ...b, columnIndex: -1 });
+              }
+            } else {
+              processRegion(band, depth + 1);
             }
-          } else {
-            processRegion(band, depth + 1);
           }
+          return;
         }
-        return;
       }
     }
 
     // 2. Try vertical K-column cut across this region
-    const vCuts = findVerticalCuts(regionBlocks, rMinX, rMaxX);
+    const vCuts = findVerticalCuts(regionBlocks, rMinX, rMaxX, pageWidth);
     if (vCuts.length === 0) {
       const colId = depth === 0 ? 0 : nextColId++;
       for (const b of sortTopDown(regionBlocks)) {
@@ -295,10 +309,13 @@ export function assignColumnsAndOrder(
     }
     for (const bucket of buckets) {
       if (bucket.length === 0) continue;
-      // Recurse inside each column in case a column itself splits horizontally/vertically
+      // Recurse inside each column ONLY if the column is still wide enough to contain sub-columns
       const bMinX = Math.min(...bucket.map((b) => b.bbox[0]));
       const bMaxX = Math.max(...bucket.map((b) => b.bbox[2]));
-      const subCuts = findVerticalCuts(bucket, bMinX, bMaxX);
+      const subCuts =
+        bMaxX - bMinX >= pageWidth * 0.48
+          ? findVerticalCuts(bucket, bMinX, bMaxX, pageWidth)
+          : [];
       if (subCuts.length > 0 && depth < 3) {
         processRegion(bucket, depth + 1);
       } else {

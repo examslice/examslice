@@ -468,7 +468,9 @@ export class ExamSliceRuntime {
     if (options.enableOcr !== false) {
       options.onProgress?.({ stage: "ocr_det", message: "Detecting text lines (PP-OCRv5)..." });
       const tDet0 = performance.now();
-      const detPrep = prepareOcrDetTensor(image, options.ocrDetMaxSide ?? 960);
+      const defaultDetMaxSide =
+        image.width / Math.max(image.height, 1) >= 1.25 && image.width >= 1400 ? 1280 : 960;
+      const detPrep = prepareOcrDetTensor(image, options.ocrDetMaxSide ?? defaultDetMaxSide);
       const detOut = await this.runWithWebGpuFallback(
         "ocrDet",
         {

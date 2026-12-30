@@ -173,8 +173,13 @@ function buildPerColumnBboxes2D(blocks: readonly AtomicBlock[]): BBox[] {
     return first ? [first.bbox] : [];
   }
 
-  // First group by explicit columnIndex when available & non-uniform
+  // First group by explicit columnIndex when available
+  const hasExplicitCols = blocks.every((b) => b.columnIndex !== undefined);
   const distinctCols = new Set(blocks.map((b) => b.columnIndex ?? 0));
+  if (hasExplicitCols && distinctCols.size === 1) {
+    const u = unionBboxes(blocks.map((b) => b.bbox));
+    return u ? [u] : [];
+  }
   if (distinctCols.size > 1) {
     const byCol = new Map<number, BBox[]>();
     for (const b of blocks) {

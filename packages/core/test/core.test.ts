@@ -245,4 +245,36 @@ describe("@examslice/core ordering, anti-merge & hierarchical grouping", () => {
     expect(atomic[0]?.text).toContain("2.");
     expect(atomic[1]?.text).toContain("3.");
   });
+
+  it("never sub-cuts inside a single column of an A3 3-column page when questions contain right-side or side-by-side figures", () => {
+    // Reproduces A3 3-column page (1800px wide) where Col 0 has stem + (1)/(2) + right-side figure,
+    // and Col 2 has Q25 with side-by-side `图1 | 图2`.
+    const a3Blocks: AtomicBlock[] = [
+      // Col 0 (x: 80..560)
+      { id: "Q20_S", blockType: "text", bbox: [80, 120, 560, 190], text: "20. 如图，在菱形 ABCD 中...", confidence: 0.99 },
+      { id: "Q20_1", blockType: "text", bbox: [80, 200, 320, 235], text: "(1) △ADE ≌ △CDF;", confidence: 0.99 },
+      { id: "Q20_2", blockType: "text", bbox: [80, 240, 320, 275], text: "(2) ∠DEF = ∠DFE.", confidence: 0.99 },
+      { id: "Q20_F", blockType: "figure", bbox: [360, 205, 550, 330], text: "", confidence: 0.97 },
+      { id: "Q21_S", blockType: "text", bbox: [80, 420, 560, 500], text: "21. 如图...", confidence: 0.99 },
+      // Col 1 (x: 620..1120)
+      { id: "Q23_S", blockType: "text", bbox: [620, 120, 1120, 190], text: "23. 如图...", confidence: 0.99 },
+      { id: "Q23_1", blockType: "text", bbox: [620, 200, 880, 240], text: "(1) 求证...", confidence: 0.99 },
+      { id: "Q23_F", blockType: "figure", bbox: [930, 200, 1110, 310], text: "", confidence: 0.97 },
+      { id: "Q24_S", blockType: "text", bbox: [620, 450, 1120, 540], text: "24. 如图...", confidence: 0.99 },
+      // Col 2 (x: 1180..1680) with side-by-side 图1 and 图2
+      { id: "Q25_S", blockType: "text", bbox: [1180, 120, 1680, 240], text: "25. 某数学兴趣小组...", confidence: 0.99 },
+      { id: "Q25_1", blockType: "text", bbox: [1180, 250, 1500, 340], text: "(1) 观察猜想...", confidence: 0.99 },
+      { id: "Q25_2", blockType: "text", bbox: [1180, 350, 1680, 440], text: "(2) 数学思考...", confidence: 0.99 },
+      { id: "Q25_F1", blockType: "figure", bbox: [1190, 450, 1420, 620], text: "", confidence: 0.97 },
+      { id: "Q25_F2", blockType: "figure", bbox: [1440, 450, 1670, 620], text: "", confidence: 0.97 },
+    ];
+
+    const ordered = assignColumnsAndOrder(a3Blocks, 1800);
+    const colOf = (id: string) => ordered.find((b) => b.id === id)?.columnIndex;
+
+    // Every block in Col 0 shares columnIndex 0; Col 1 shares 1; Col 2 shares 2!
+    expect([colOf("Q20_S"), colOf("Q20_1"), colOf("Q20_2"), colOf("Q20_F"), colOf("Q21_S")]).toEqual([0, 0, 0, 0, 0]);
+    expect([colOf("Q23_S"), colOf("Q23_1"), colOf("Q23_F"), colOf("Q24_S")]).toEqual([1, 1, 1, 1]);
+    expect([colOf("Q25_S"), colOf("Q25_1"), colOf("Q25_2"), colOf("Q25_F1"), colOf("Q25_F2")]).toEqual([2, 2, 2, 2, 2]);
+  });
 });
