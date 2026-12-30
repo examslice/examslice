@@ -41,6 +41,10 @@ const BLOCK_TYPE_TO_ID = new Map<string, number>(
 const ARABIC_Q_START_RE = /^\s*\d{1,3}\s*(?:[.、．)）]|[（(【\[])/;
 const SUBQ_START_RE = /^\s*(?:[（(]\s*\d{1,3}\s*[)）]|[①②③④⑤⑥⑦⑧⑨⑩])/;
 const CHOICE_OPT_START_RE = /^\s*[A-H]\s*[.、．)）](?!\s*\d{1,2}\s*[.、．])/;
+const CHOICE_CONCLUSION_START_RE =
+  /^\s*(?:其中)?(?:正确|错误|符合题意|不成立|成立|说法正确|结论正确)(?:的|有|结论|说法|序号)/;
+const FIGURE_EXPLICIT_QNUM_RE = /第\s*(\d{1,3})\s*题\s*(?:图|附图|配图)/;
+const BINDING_MARGIN_RE = /(?:密封线|装订线|准考证号|考\s*号|学\s*号|班\s*级|姓\s*名|密\s*封|装\s*订)/;
 const CJK_HEADING_START_RE =
   /^\s*(?:[一二三四五六七八九十]+[、.．]|第\s*[一二三四五六七八九十\d]+\s*[部分节大题]|Part\s+[IVX\d]+)/i;
 // Colons (`:` / `：`) are intentionally not terminal because introducer stems expect continuations.
@@ -291,11 +295,28 @@ export function computeNeuralReadingOrder(
       const xInter = Math.min(bi.bbox[2], bj.bbox[2]) - Math.max(bi.bbox[0], bj.bbox[0]);
       const hOverlap = xInter > 0 ? xInter / Math.min(wi, wj) : 0;
 
-      if (hOverlap >= 0.35 && bi.bbox[3] <= bj.bbox[1] + 6) {
-        // Strictly above in the same vertical band -> mathematically precedes
+      const biCol = bi.columnIndex;
+      const bjCol = bj.columnIndex;
+      const strictColBefore =
+        biCol !== undefined &&
+        bjCol !== undefined &&
+        biCol >= 0 &&
+        bjCol >= 0 &&
+        biCol < bjCol &&
+        bi.bbox[2] <= bj.bbox[0] + 16;
+      const strictColAfter =
+        biCol !== undefined &&
+        bjCol !== undefined &&
+        biCol >= 0 &&
+        bjCol >= 0 &&
+        biCol > bjCol &&
+        bj.bbox[2] <= bi.bbox[0] + 16;
+
+      if ((hOverlap >= 0.35 && bi.bbox[3] <= bj.bbox[1] + 6) || strictColBefore) {
+        // Strictly above in the same vertical band OR strictly in an earlier XY-Cut column
         sum += 1.0;
-      } else if (hOverlap >= 0.35 && bj.bbox[3] <= bi.bbox[1] + 6) {
-        // Strictly below in the same vertical band -> mathematically follows
+      } else if ((hOverlap >= 0.35 && bj.bbox[3] <= bi.bbox[1] + 6) || strictColAfter) {
+        // Strictly below in the same vertical band OR strictly in a later XY-Cut column
         sum += 0.0;
       } else {
         const v = orderLogits[rowOff + j] ?? 0;
@@ -305,15 +326,16 @@ export function computeNeuralReadingOrder(
     scores[i] = sum;
   }
 
-  // Priority Kahn topological sort over strict same-band vertical dominance edges,
-  // using neural 2D tournament scores to order across independent columns/zones.
-  // Guarantees ZERO vertical inversions inside any column while preserving learned 2D multi-column order!
+  // Priority Kahn topological sort over strict same-band vertical dominance + XY-Cut column order,
+  // using neural 2D tournament scores to order across unpartitioned/complex zones.
+  // Guarantees ZERO vertical inversions and ZERO multi-column ping-ponging (e.g. A3 3-column)!
   const inDeg = new Int32Array(n);
   const adj: number[][] = Array.from({ length: n }, () => []);
   for (let i = 0; i < n; i += 1) {
     const bi = blocks[i];
     if (!bi) continue;
     const wi = Math.max(bi.bbox[2] - bi.bbox[0], 1);
+    const biCol = bi.columnIndex;
     for (let j = 0; j < n; j += 1) {
       if (i === j) continue;
       const bj = blocks[j];
@@ -321,7 +343,15 @@ export function computeNeuralReadingOrder(
       const wj = Math.max(bj.bbox[2] - bj.bbox[0], 1);
       const xInter = Math.min(bi.bbox[2], bj.bbox[2]) - Math.max(bi.bbox[0], bj.bbox[0]);
       const hOverlap = xInter > 0 ? xInter / Math.min(wi, wj) : 0;
-      if (hOverlap >= 0.35 && bi.bbox[3] <= bj.bbox[1] + 6) {
+      const bjCol = bj.columnIndex;
+      const strictColBefore =
+        biCol !== undefined &&
+        bjCol !== undefined &&
+        biCol >= 0 &&
+        bjCol >= 0 &&
+        biCol < bjCol &&
+        bi.bbox[2] <= bj.bbox[0] + 16;
+      if ((hOverlap >= 0.35 && bi.bbox[3] <= bj.bbox[1] + 6) || strictColBefore) {
         adj[i]!.push(j);
         inDeg[j] = (inDeg[j] ?? 0) + 1;
       }
@@ -458,11 +488,26 @@ export function decodeNeuralGroupTree(
     matRefLogits = rawMatRefLogits;
   }
 
-  // 1. Argmax predicted role per block (header/footer page furniture is always IGNORE)
+  // 1. Argmax predicted role per block (header/footer & side binding-margin furniture is always IGNORE)
+  const inferredPageW = Math.max(...blocks.map((b) => b.bbox[2]), 1);
+  const isBindingMarginFurniture = (blk: AtomicBlock): boolean => {
+    const bw = blk.bbox[2] - blk.bbox[0];
+    const bh = blk.bbox[3] - blk.bbox[1];
+    const nearLeftMargin = blocks.length >= 4 && blk.bbox[2] <= inferredPageW * 0.085 && bw <= inferredPageW * 0.075;
+    const nearRightMargin = blocks.length >= 4 && blk.bbox[0] >= inferredPageW * 0.915 && bw <= inferredPageW * 0.075;
+    if (!nearLeftMargin && !nearRightMargin) return false;
+    const trimmed = blk.text.trim();
+    if (BINDING_MARGIN_RE.test(trimmed)) return true;
+    // Isolated rotated single-character seal-line glyphs (e.g. "密", "封", "线") or tall narrow margin strips
+    if (trimmed.length <= 2 && bw <= 38 && bh <= 38) return true;
+    if (bh > bw * 2.5 && blk.blockType !== "figure") return true;
+    return false;
+  };
+
   const predRoles = new Int32Array(n);
   for (let i = 0; i < n; i += 1) {
     const blk = blocks[i];
-    if (blk && (blk.blockType === "header" || blk.blockType === "footer")) {
+    if (blk && (blk.blockType === "header" || blk.blockType === "footer" || isBindingMarginFurniture(blk))) {
       predRoles[i] = ROLE_IGNORE;
       continue;
     }
@@ -477,6 +522,34 @@ export function decodeNeuralGroupTree(
       }
     }
     predRoles[i] = bestR;
+  }
+
+  // 1b. Structural role guardrails: choice options (`A./B./C./D.`), choice conclusion lines
+  // (`正确的是 ( ) A. ...`), and standalone figures/captions cannot start a new question.
+  const hasNonVisualBlock = blocks.some(
+    (b) => b.blockType !== "figure" && b.blockType !== "caption" && b.blockType !== "header" && b.blockType !== "footer",
+  );
+  let seenQuestionInSec = false;
+  for (let i = 0; i < n; i += 1) {
+    const r = predRoles[i];
+    const blk = blocks[i];
+    if (!blk) continue;
+    if (r === ROLE_B_SECTION) {
+      seenQuestionInSec = false;
+      continue;
+    }
+    if (r === ROLE_B_QUESTION) {
+      const trimmed = blk.text.trim();
+      const isPureVisual = blk.blockType === "figure" || blk.blockType === "caption";
+      const isChoiceRow = CHOICE_OPT_START_RE.test(trimmed);
+      const isChoiceConclusion =
+        !ARABIC_Q_START_RE.test(trimmed) && CHOICE_CONCLUSION_START_RE.test(trimmed);
+      if ((isPureVisual && hasNonVisualBlock) || (seenQuestionInSec && (isChoiceRow || isChoiceConclusion))) {
+        predRoles[i] = ROLE_I_QUESTION;
+      } else {
+        seenQuestionInSec = true;
+      }
+    }
   }
 
   // 2. Collect anchors by role
@@ -638,8 +711,93 @@ export function decodeNeuralGroupTree(
     return [];
   };
 
+  // 3a. Build explicit question-number lookup (`第X题图` -> question anchor `第X题`)
+  const questionAnchorByNum = new Map<number, number>();
+  for (const qa of questionAnchors) {
+    const txt = blocks[qa]?.text.trim() ?? "";
+    const m = /^\s*(?:[（(]\s*[A-Za-z]?\s*[)）]?\s*)?(\d{1,3})\s*(?:[、.．)）]|[（(【\[])/.exec(txt);
+    if (m?.[1]) {
+      const qNum = Number.parseInt(m[1], 10);
+      if (qNum > 0 && qNum <= 200 && !questionAnchorByNum.has(qNum)) {
+        questionAnchorByNum.set(qNum, qa);
+      }
+    }
+  }
+
+  // Pair each figure/caption with an explicit `第X题图` question anchor when present
+  const explicitFigureTarget = new Map<number, number>();
+  const detachedFigureIndices = new Set<number>();
+
+  const extractExplicitFigNum = (text: string): number | null => {
+    const m = FIGURE_EXPLICIT_QNUM_RE.exec(text);
+    if (!m?.[1]) return null;
+    const num = Number.parseInt(m[1], 10);
+    return num > 0 && num <= 200 ? num : null;
+  };
+
+  // First inspect explicit captions / figure text directly
+  const captionNumByIdx = new Map<number, number>();
+  for (let i = 0; i < n; i += 1) {
+    const blk = blocks[i];
+    if (!blk || predRoles[i] === ROLE_IGNORE) continue;
+    const num = extractExplicitFigNum(blk.text);
+    if (num !== null && (blk.blockType === "caption" || blk.blockType === "figure" || blk.text.trim().length <= 16)) {
+      captionNumByIdx.set(i, num);
+    }
+  }
+
+  // Link each `figure` to its directly underlying caption (`第X题图`) within the same X span
+  for (let i = 0; i < n; i += 1) {
+    const blk = blocks[i];
+    if (!blk || predRoles[i] === ROLE_IGNORE) continue;
+    let explicitNum = captionNumByIdx.get(i) ?? null;
+
+    if (explicitNum === null && blk.blockType === "figure") {
+      const fw = Math.max(blk.bbox[2] - blk.bbox[0], 1);
+      let bestCapDist = Infinity;
+      for (const [capIdx, capNum] of captionNumByIdx.entries()) {
+        if (capIdx === i) continue;
+        const cap = blocks[capIdx];
+        if (!cap) continue;
+        const cw = Math.max(cap.bbox[2] - cap.bbox[0], 1);
+        const xInter = Math.min(blk.bbox[2], cap.bbox[2]) - Math.max(blk.bbox[0], cap.bbox[0]);
+        const hOv = xInter > 0 ? xInter / Math.min(fw, cw) : 0;
+        const vGap = cap.bbox[1] - blk.bbox[3];
+        if (hOv >= 0.3 && vGap >= -12 && vGap <= 64 && Math.abs(vGap) < bestCapDist) {
+          bestCapDist = Math.abs(vGap);
+          explicitNum = capNum;
+        }
+      }
+    }
+
+    if (explicitNum !== null) {
+      const targetAnchor = questionAnchorByNum.get(explicitNum);
+      if (targetAnchor !== undefined) {
+        explicitFigureTarget.set(i, targetAnchor);
+        // Mark as detached if another question anchor sits between the figure and its target
+        // (or they are in different columns), so figureBboxes links cleanly without stretching
+        // the target question's blue text bbox across unrelated questions!
+        const lo = Math.min(i, targetAnchor);
+        const hi = Math.max(i, targetAnchor);
+        const hasInterveningQ = questionAnchors.some((qa) => qa > lo && qa < hi);
+        const diffCol = (blocks[i]?.columnIndex ?? 0) !== (blocks[targetAnchor]?.columnIndex ?? 0);
+        if (hasInterveningQ || diffCol) {
+          detachedFigureIndices.add(i);
+        }
+      }
+    }
+  }
+
   for (let i = 0; i < n; i += 1) {
     const r = predRoles[i];
+    if (explicitFigureTarget.has(i) && (r === ROLE_I_QUESTION || r === ROLE_I_SUBQ || r === ROLE_I_MATERIAL)) {
+      const target = explicitFigureTarget.get(i)!;
+      const members = anchorMembers.get(target) ?? [target];
+      if (!members.includes(i)) members.push(i);
+      anchorMembers.set(target, members);
+      continue;
+    }
+
     let target: number | null = null;
     if (r === ROLE_I_SECTION) {
       target = pickBestTarget(i, n, attachLogits, filterProjectiveCandidates(i, sectionAnchors, "section"));
@@ -652,7 +810,28 @@ export function decodeNeuralGroupTree(
     } else if (r === ROLE_I_MATERIAL) {
       target = pickBestTarget(i, n, attachLogits, filterProjectiveCandidates(i, materialAnchors, "material"));
     } else if (r === ROLE_I_QUESTION) {
-      target = pickBestTarget(i, n, attachLogits, filterProjectiveCandidates(i, questionAnchors, "question"));
+      const cands = filterProjectiveCandidates(i, questionAnchors, "question");
+      // Strict adjacent-column continuation guard for non-figure text continuations:
+      // only the LAST question of column `c - 1` may continue at the top of column `c`.
+      const blk = blocks[i];
+      const blkCol = blk?.columnIndex ?? 0;
+      const isFloatingVisual = blk?.blockType === "figure" || blk?.blockType === "caption";
+      const safeCands =
+        !isFloatingVisual && blkCol >= 0
+          ? cands.filter((cand) => {
+              const candCol = blocks[cand]?.columnIndex ?? 0;
+              if (candCol < 0 || candCol === blkCol) return true;
+              if (candCol !== blkCol - 1) return false;
+              const isLastInPrevCol = !questionAnchors.some(
+                (qa) => qa > cand && (blocks[qa]?.columnIndex ?? 0) === candCol,
+              );
+              const anyQInCurColBeforeI = questionAnchors.some(
+                (qa) => qa < i && (blocks[qa]?.columnIndex ?? 0) === blkCol,
+              );
+              return isLastInPrevCol && !anyQInCurColBeforeI;
+            })
+          : cands;
+      target = pickBestTarget(i, n, attachLogits, safeCands);
       if (target === null) {
         const secFloor = lastSectionBefore(i);
         if (secFloor >= 0 && isSameRowBeside(i, secFloor)) {
@@ -701,6 +880,14 @@ export function decodeNeuralGroupTree(
     const blks = sortedIdx
       .map((idx) => blocks[idx])
       .filter((b): b is AtomicBlock => b !== undefined);
+    // Exclude non-contiguous explicitly linked figures/captions from the main text bounding box
+    // so a shared figure strip (e.g. "第2题图 / 第3题图 / 第4题图") never causes overlapping question boxes,
+    // while keeping them intact in `figureBboxes` for canvas highlighting and standalone PNG export!
+    const coreBlks = sortedIdx
+      .filter((idx) => !detachedFigureIndices.has(idx))
+      .map((idx) => blocks[idx])
+      .filter((b): b is AtomicBlock => b !== undefined);
+    const bboxBlks = coreBlks.length > 0 ? coreBlks : blks;
     const anchorBlk = blocks[anchorIdx] ?? blks[0];
     return {
       id,
@@ -708,7 +895,7 @@ export function decodeNeuralGroupTree(
       label: deriveLabel(nodeType, anchorBlk?.text ?? "", id),
       blockIds: blks.map((b) => b.id),
       sharedRefIds,
-      bboxes: buildPerColumnBboxes2D(blks),
+      bboxes: buildPerColumnBboxes2D(bboxBlks),
       figureBboxes: blks.filter((b) => b.blockType === "figure").map((b) => b.bbox),
       text: blks
         .map((b) => b.text.trim())

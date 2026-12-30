@@ -59,18 +59,61 @@ function groupLinesIntoVisualRows(lines: readonly OcrLine[], medianH: number): O
 }
 
 /**
- * Drops inline `formula` / `other` layout boxes that are almost completely contained
- * inside a `text` / `title` / `caption` block so OCR lines are never duplicated.
+ * 1) Drops giant false container boxes (e.g. a column-spanning figure/text box detected by
+ *    DocLayout that wraps 2+ independent text/figure blocks across multiple questions).
+ * 2) Drops inline `formula` / `other` layout boxes almost completely contained inside a
+ *    `text` / `title` / `caption` block so OCR lines are never duplicated.
  */
 function deduplicateContainedLayoutBlocks(blocks: readonly AtomicBlock[]): AtomicBlock[] {
-  return blocks.filter((blk, idx) => {
+  // Pass 1: suppress giant container boxes wrapping multiple substantive child blocks
+  const withoutGiantWrappers = blocks.filter((blk, idx) => {
+    if (blk.blockType === "table" || blk.blockType === "header" || blk.blockType === "footer") {
+      return true;
+    }
+    const blkArea = bboxArea(blk.bbox);
+    if (blkArea <= 0) return false;
+
+    let containedSubstantive = 0;
+    for (let j = 0; j < blocks.length; j += 1) {
+      if (j === idx) continue;
+      const inner = blocks[j];
+      if (!inner) continue;
+      // Ignore tiny inline formulas/other when counting substantive children inside a text block
+      if (
+        inner.blockType !== "text" &&
+        inner.blockType !== "title" &&
+        inner.blockType !== "figure" &&
+        inner.blockType !== "table" &&
+        inner.blockType !== "caption"
+      ) {
+        continue;
+      }
+      const innerArea = bboxArea(inner.bbox);
+      if (innerArea > 0 && blkArea > innerArea * 1.6 && bboxIoa(inner.bbox, blk.bbox) >= 0.72) {
+        containedSubstantive += 1;
+      }
+    }
+
+    // A legitimate figure never wraps >= 2 distinct text/figure/caption blocks;
+    // a legitimate text block never wraps >= 3 distinct substantive blocks.
+    if (blk.blockType === "figure" && containedSubstantive >= 2) {
+      return false;
+    }
+    if (containedSubstantive >= 3) {
+      return false;
+    }
+    return true;
+  });
+
+  // Pass 2: drop redundant inline formula / sub-text boxes contained inside a larger text/title block
+  return withoutGiantWrappers.filter((blk, idx) => {
     if (blk.blockType === "figure" || blk.blockType === "table") {
       return true;
     }
     const blkArea = bboxArea(blk.bbox);
-    for (let j = 0; j < blocks.length; j += 1) {
+    for (let j = 0; j < withoutGiantWrappers.length; j += 1) {
       if (j === idx) continue;
-      const other = blocks[j];
+      const other = withoutGiantWrappers[j];
       if (!other) continue;
       if (other.blockType === "figure" || other.blockType === "table") continue;
       const otherArea = bboxArea(other.bbox);

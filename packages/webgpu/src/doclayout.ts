@@ -47,7 +47,7 @@ const LABEL_TO_BLOCK_TYPE: Record<DocLayoutLabel, BlockType> = {
   seal: "other",
   chart: "figure",
   formula_number: "formula",
-  aside_text: "other",
+  aside_text: "footer",
   reference_content: "text",
 };
 

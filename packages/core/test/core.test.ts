@@ -224,4 +224,25 @@ describe("@examslice/core ordering, anti-merge & hierarchical grouping", () => {
     expect(ordMix.slice(1, 3).every((b) => b.columnIndex === 0)).toBe(true);
     expect(ordMix.slice(3).every((b) => b.columnIndex === 1)).toBe(true);
   });
+
+  it("drops giant false enclosing container boxes while preserving inner questions and inline formulas", () => {
+    const layoutBlocks: AtomicBlock[] = [
+      // Giant false figure wrapper spanning the entire left column
+      { id: "GIANT", blockType: "figure", bbox: [60, 120, 560, 1180], text: "", confidence: 0.61 },
+      { id: "T1", blockType: "text", bbox: [80, 140, 540, 220], text: "", confidence: 0.96 },
+      { id: "F1", blockType: "formula", bbox: [240, 160, 320, 195], text: "", confidence: 0.88 },
+      { id: "T2", blockType: "text", bbox: [80, 260, 540, 340], text: "", confidence: 0.97 },
+      { id: "FIG", blockType: "figure", bbox: [100, 360, 260, 480], text: "", confidence: 0.95 },
+    ];
+    const ocrLines = [
+      { bbox: [85, 150, 530, 190] as const, text: "2. 矩形 ABCD 的对角线", confidence: 0.98 },
+      { bbox: [85, 270, 530, 310] as const, text: "3. 正方形 ABCD 中", confidence: 0.98 },
+    ];
+    const atomic = attachOcrAndSplitMergedBlocks(layoutBlocks, ocrLines, true);
+    // GIANT must be suppressed; inline formula F1 deduped into T1; T1, T2, FIG preserved!
+    expect(atomic.some((b) => b.bbox[3] - b.bbox[1] > 900)).toBe(false);
+    expect(atomic.map((b) => b.blockType)).toEqual(["text", "text", "figure"]);
+    expect(atomic[0]?.text).toContain("2.");
+    expect(atomic[1]?.text).toContain("3.");
+  });
 });

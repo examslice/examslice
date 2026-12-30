@@ -410,4 +410,73 @@ describe("@examslice/webgpu", () => {
     expect(decoded.nodes[0]?.figureBboxes).toHaveLength(1);
     expect(decoded.nodes[1]?.blockIds).toEqual(["Q12"]);
   });
+
+  it("filters binding-margin furniture, demotes choice-option splits, and binds explicit 第X题图 figures without overlapping bboxes", () => {
+    const blocks = [
+      // Left binding-margin seal line furniture
+      { id: "SEAL1", blockType: "text" as const, bbox: [18, 220, 42, 244] as const, text: "线", confidence: 0.9, columnIndex: 0 },
+      { id: "SEAL2", blockType: "text" as const, bbox: [20, 320, 46, 440] as const, text: "学号：", confidence: 0.9, columnIndex: 0 },
+      // Question 2 + its options (wrongly predicted as B_QUESTION)
+      { id: "Q2", blockType: "text" as const, bbox: [100, 120, 560, 190] as const, text: "2. 矩形 ABCD 的对角线相交于点 O", confidence: 0.99, columnIndex: 0 },
+      { id: "Q2_OPT", blockType: "text" as const, bbox: [100, 200, 560, 245] as const, text: "A. 1/2  B. 1  C. 2  D. 3", confidence: 0.98, columnIndex: 0 },
+      // Shared horizontal strip of 3 figures (`第2题图`, `第3题图`, `第4题图`) right under Q2!
+      { id: "FIG2", blockType: "figure" as const, bbox: [110, 255, 240, 360] as const, text: "", confidence: 0.96, columnIndex: 0 },
+      { id: "CAP2", blockType: "caption" as const, bbox: [130, 364, 220, 384] as const, text: "第2题图", confidence: 0.95, columnIndex: 0 },
+      { id: "FIG3", blockType: "figure" as const, bbox: [265, 255, 395, 360] as const, text: "", confidence: 0.96, columnIndex: 0 },
+      { id: "CAP3", blockType: "caption" as const, bbox: [285, 364, 375, 384] as const, text: "第3题图", confidence: 0.95, columnIndex: 0 },
+      { id: "FIG4", blockType: "figure" as const, bbox: [420, 255, 550, 360] as const, text: "", confidence: 0.96, columnIndex: 0 },
+      { id: "CAP4", blockType: "caption" as const, bbox: [440, 364, 530, 384] as const, text: "第4题图", confidence: 0.95, columnIndex: 0 },
+      // Question 3 and Question 4 below the shared figure strip
+      { id: "Q3", blockType: "text" as const, bbox: [100, 400, 560, 490] as const, text: "3. 如图，在正方形 ABCD 中...", confidence: 0.99, columnIndex: 0 },
+      { id: "Q4", blockType: "text" as const, bbox: [100, 510, 560, 600] as const, text: "4. 如图，四边形 ABCD 是菱形...", confidence: 0.99, columnIndex: 0 },
+      // Question 10 in col 1 with conclusion line `正确的是 ( ) A.①②` wrongly predicted as B_QUESTION
+      { id: "Q10", blockType: "text" as const, bbox: [640, 120, 1120, 210] as const, text: "10. 如图，有下列判断：", confidence: 0.99, columnIndex: 1 },
+      { id: "Q10_END", blockType: "text" as const, bbox: [640, 220, 1120, 265] as const, text: "正确的是 ( ) A.①② B.①③", confidence: 0.98, columnIndex: 1 },
+    ];
+
+    const n = blocks.length;
+    const roleLogits = new Float32Array(n * 9).fill(-5);
+    const rawRoles = [
+      ROLE_B_QUESTION, // SEAL1 (must be ignored!)
+      ROLE_I_QUESTION, // SEAL2 (must be ignored!)
+      ROLE_B_QUESTION, // Q2
+      ROLE_B_QUESTION, // Q2_OPT (must be demoted to I_QUESTION under Q2!)
+      ROLE_I_QUESTION, // FIG2
+      ROLE_I_QUESTION, // CAP2
+      ROLE_I_QUESTION, // FIG3
+      ROLE_I_QUESTION, // CAP3
+      ROLE_I_QUESTION, // FIG4
+      ROLE_I_QUESTION, // CAP4
+      ROLE_B_QUESTION, // Q3
+      ROLE_B_QUESTION, // Q4
+      ROLE_B_QUESTION, // Q10
+      ROLE_B_QUESTION, // Q10_END (must be demoted to I_QUESTION under Q10!)
+    ];
+    rawRoles.forEach((r, idx) => {
+      roleLogits[idx * 9 + r] = 5;
+    });
+
+    const decoded = decodeNeuralGroupTree(
+      blocks,
+      roleLogits,
+      new Float32Array(n * n).fill(-5),
+      new Float32Array(n * n).fill(-5),
+    );
+
+    expect(decoded.ignoredBlockIds).toEqual(expect.arrayContaining(["SEAL1", "SEAL2"]));
+    expect(decoded.nodes.map((nd) => nd.label)).toEqual(["第2题", "第3题", "第4题", "第10题"]);
+
+    const q2 = decoded.nodes[0]!;
+    const q3 = decoded.nodes[1]!;
+    const q4 = decoded.nodes[2]!;
+    const q10 = decoded.nodes[3]!;
+
+    expect(q2.blockIds).toContain("Q2_OPT");
+    expect(q2.figureBboxes).toEqual([[110, 255, 240, 360]]);
+    expect(q3.figureBboxes).toEqual([[265, 255, 395, 360]]);
+    expect(q4.figureBboxes).toEqual([[420, 255, 550, 360]]);
+    // Q4's main text bbox must stay around y=510..600 and NOT stretch up over Q3 to y=255!
+    expect(q4.bboxes[0]?.[1]).toBeGreaterThanOrEqual(500);
+    expect(q10.blockIds).toEqual(["Q10", "Q10_END"]);
+  });
 });
