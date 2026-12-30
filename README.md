@@ -69,17 +69,22 @@ Measured on `ccace/chinese-exam-question-regions` (12 pages, 64 ground-truth que
 
 > On clean printed STEM/English pages, the local 2D model works strongly out of the box, while Commercial Pro leads by **+18.3 pp on strict `F1@70` boundary precision**, achieves **0% miss rate**, and handles long Chinese reading passages, handwriting erasure, LaTeX/OMML Word export, and 200+ page batch PDF queues.
 
-### 2. Capability Comparison
+### 2. Feature Matrix
 
-| Dimension | ExamSlice Open Source (`Apache-2.0`) | Spilt Commercial Pro (Cloud / On-Prem) |
-| :--- | :--- | :--- |
-| **Runtime & Privacy** | 100% browser WebGPU / WASM, zero server upload, zero server cost | Managed Cloud API or air-gapped on-premise GPU cluster |
-| **Core Model** | `PP-DocLayout-Plus-L` FP16 + `3.35 MB` Pure-2D Layout-Graph NN | Finetuned `8B SoM LoRA VLM` + Cloud Strong VLM Refiner routing |
-| **Splitting & Nesting** | Single-page `Section → Question → Sub-Q → Figure` + cross-column `bboxes` | Deep nesting + **cross-page PDF stitching** + shared reading materials |
-| **Multi-Column & Irregular** | Recursive XY-Cut + 2D topo-sort (1/2/3+ cols & 65/35 workbooks) | Parallel **K-column HD VLM** + full-page strong VLM fallback for irregular cards |
-| **Handwriting / LaTeX / Word** | Focused purely on visual splitting & PNG / JSON crops | Heavy handwriting erasure, dual-source LaTeX/table OCR, editable **OMML Word / Markdown** |
-| **Batch Production & Bank** | Browser interactive editing (drag, resize, merge, delete, crop) | 200+ page resumable PDF batch queue, **auto answer-sheet backfill**, question bank & grading |
-| **Best Fit** | Web apps, Electron tools, privacy-first teacher tools, interactive cropping | Question-bank factories, schools, exam publishing & high-throughput platforms |
+| Feature | ExamSlice Open Source | Spilt Commercial Pro |
+| :--- | :---: | :---: |
+| In-browser WebGPU / WASM (zero upload) | ✓ | Cloud / On-Prem |
+| Section → Question → Sub-Q → Figure nesting | ✓ | ✓ |
+| 2/3-column & 65/35 asymmetric workbooks | ✓ | ✓ |
+| Cross-column multi-segment `bboxes` & figure crops | ✓ | ✓ |
+| Interactive box editor & PNG / JSON export | ✓ | ✓ |
+| 8B SoM LoRA VLM + strong VLM Refiner | ✕ | ✓ |
+| Irregular magazine cards & long Chinese passages | ✕ | ✓ |
+| Cross-page PDF question stitching | ✕ | ✓ |
+| Heavy handwriting erasure | ✕ | ✓ |
+| LaTeX formulas, tables & editable Word (OMML) | ✕ | ✓ |
+| 200+ page batch queue & answer-sheet backfill | ✕ | ✓ |
+| License | `Apache-2.0` | Commercial / API |
 
 ---
 
