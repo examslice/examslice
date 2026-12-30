@@ -69,6 +69,17 @@ export function parseGrouperVocab(jsonText: string): GrouperVocabConfig {
   return parsed;
 }
 
+const ARABIC_Q_START_RE = /^\s*\d{1,3}\s*(?:[.、．)）]|[（(【\[])/;
+const SUBQ_START_RE = /^\s*(?:[（(]\s*\d{1,3}\s*[)）]|[①②③④⑤⑥⑦⑧⑨⑩])/;
+const CHOICE_OPT_START_RE = /^\s*[A-H]\s*[.、．)）](?!\s*\d{1,2}\s*[.、．])/;
+const CJK_HEADING_START_RE =
+  /^\s*(?:[一二三四五六七八九十]+[、.．]|第\s*[一二三四五六七八九十\d]+\s*[部分节大题]|Part\s+[IVX\d]+)/i;
+const TERMINAL_PUNCT_RE = /[.。?？!！)）;；:：…_—\s]$/;
+
+function isTextLikeBlock(bt: AtomicBlock["blockType"]): boolean {
+  return bt === "text" || bt === "title" || bt === "formula" || bt === "caption";
+}
+
 /**
  * Encodes ordered `AtomicBlock[]` into the exact `(block_types, geom, char_ids)` tensors
  * expected by `examslice_grouper_fp16.onnx`.
@@ -80,7 +91,7 @@ export function featurizeBlocksForGrouper(
   vocabCfg: GrouperVocabConfig,
 ): GrouperInputTensors {
   const n = blocks.length;
-  const geomDim = vocabCfg.geomDim || 18;
+  const geomDim = vocabCfg.geomDim || 26;
   const maxCharLen = vocabCfg.maxCharLen || 32;
   const w = Math.max(pageWidth, 1);
   const h = Math.max(pageHeight, 1);
@@ -96,6 +107,17 @@ export function featurizeBlocksForGrouper(
     const y2 = Math.max(y1 + 1e-4, Math.min(1, b.bbox[3] / h));
     return [x1, y1, x2, y2];
   });
+
+  const colMinX1 = new Map<number, number>();
+  for (let i = 0; i < n; i += 1) {
+    const b = blocks[i];
+    const nb = normBoxes[i];
+    if (!b || !nb || !isTextLikeBlock(b.blockType)) continue;
+    const col = b.columnIndex ?? 0;
+    const cur = colMinX1.get(col);
+    if (cur === undefined || nb[0] < cur) colMinX1.set(col, nb[0]);
+  }
+  const lastTextIdxByCol = new Map<number, number>();
 
   for (let i = 0; i < n; i += 1) {
     const b = blocks[i];
@@ -126,6 +148,22 @@ export function featurizeBlocksForGrouper(
     const relArea = bw * bh;
     const textLenNorm = Math.min(b.text.length, 200) / 200.0;
 
+    const prevTi = lastTextIdxByCol.get(col);
+    const prevTextBox = prevTi !== undefined ? normBoxes[prevTi] : undefined;
+    const prevTextBlk = prevTi !== undefined ? blocks[prevTi] : undefined;
+    const vgapPrevText = prevTextBox ? Math.max(-0.5, Math.min(0.5, y1 - prevTextBox[3])) : 0.0;
+    const dxPrevText = prevTextBox ? Math.max(-0.5, Math.min(0.5, x1 - prevTextBox[0])) : 0.0;
+    const prevTrimmed = prevTextBlk ? prevTextBlk.text.trim() : "";
+    const prevTextOpenEnd =
+      prevTrimmed.length >= 4 && !TERMINAL_PUNCT_RE.test(prevTrimmed) ? 1.0 : 0.0;
+
+    const colLeftIndent = Math.max(-0.2, Math.min(0.5, x1 - (colMinX1.get(col) ?? x1)));
+    const trimmed = b.text.trim();
+    const startsArabic = ARABIC_Q_START_RE.test(trimmed) ? 1.0 : 0.0;
+    const startsSubq = SUBQ_START_RE.test(trimmed) ? 1.0 : 0.0;
+    const startsChoice = CHOICE_OPT_START_RE.test(trimmed) ? 1.0 : 0.0;
+    const startsCjkHead = CJK_HEADING_START_RE.test(trimmed) ? 1.0 : 0.0;
+
     const gOff = i * geomDim;
     geom[gOff] = x1;
     geom[gOff + 1] = y1;
@@ -145,11 +183,24 @@ export function featurizeBlocksForGrouper(
     geom[gOff + 15] = logAspect;
     geom[gOff + 16] = relArea;
     geom[gOff + 17] = textLenNorm;
+    if (geomDim >= 26) {
+      geom[gOff + 18] = vgapPrevText;
+      geom[gOff + 19] = dxPrevText;
+      geom[gOff + 20] = colLeftIndent;
+      geom[gOff + 21] = startsArabic;
+      geom[gOff + 22] = startsSubq;
+      geom[gOff + 23] = startsChoice;
+      geom[gOff + 24] = startsCjkHead;
+      geom[gOff + 25] = prevTextOpenEnd;
+    }
 
-    const txt = b.text.trim();
+    if (isTextLikeBlock(b.blockType)) {
+      lastTextIdxByCol.set(col, i);
+    }
+
     const cOff = i * maxCharLen;
     let ci = 0;
-    for (const ch of txt) {
+    for (const ch of trimmed) {
       if (ci >= maxCharLen) break;
       const vid = vocabCfg.vocab[ch];
       charIds[cOff + ci] = BigInt(vid !== undefined ? vid : 1);
@@ -241,9 +292,14 @@ export function decodeNeuralGroupTree(
     return { nodes: [], ignoredBlockIds: [] };
   }
 
-  // 1. Argmax predicted role per block
+  // 1. Argmax predicted role per block (header/footer page furniture is always IGNORE)
   const predRoles = new Int32Array(n);
   for (let i = 0; i < n; i += 1) {
+    const blk = blocks[i];
+    if (blk && (blk.blockType === "header" || blk.blockType === "footer")) {
+      predRoles[i] = ROLE_IGNORE;
+      continue;
+    }
     const off = i * numRoles;
     let bestR = 0;
     let bestV = roleLogits[off] ?? -Infinity;
@@ -302,57 +358,136 @@ export function decodeNeuralGroupTree(
     initAnchor(a);
   }
 
+  // Universal tree boundary helper: index of the most recent section anchor strictly before `i`
+  const lastSectionBefore = (i: number): number => {
+    let best = -1;
+    for (const s of sectionAnchors) {
+      if (s < i) best = s;
+      else break;
+    }
+    return best;
+  };
+
   // Map each sub_question anchor -> parent question anchor via learned pointer
-  // (causal document-tree constraint: sub-questions attach to a preceding question if one exists)
+  // Universal document-tree invariants:
+  // 1) Causal: sub-questions attach to a preceding question (`q < sq`)
+  // 2) Section barrier: never cross a `section` boundary (`q > lastSectionBefore(sq)`)
+  // 3) Projective/non-crossing: attach to the most recent active question before `sq`
   const subqParent = new Map<number, number>();
   const activeSubqAnchors: number[] = [];
   for (const sq of subqAnchors) {
-    const precedingQs = questionAnchors.filter((q) => q < sq);
-    const parent = pickBestTarget(
-      sq,
-      n,
-      attachLogits,
-      precedingQs.length > 0 ? precedingQs : questionAnchors,
-    );
-    if (parent !== null) {
-      subqParent.set(sq, parent);
+    const secFloor = lastSectionBefore(sq);
+    const validQs = questionAnchors.filter((q) => q < sq && q > secFloor);
+    const immediateQ = validQs.length > 0 ? validQs[validQs.length - 1] : undefined;
+    if (immediateQ !== undefined) {
+      subqParent.set(sq, immediateQ);
       activeSubqAnchors.push(sq);
+    } else if (
+      secFloor >= 0 &&
+      blocks[sq] &&
+      blocks[secFloor] &&
+      (blocks[sq]?.columnIndex ?? 0) === (blocks[secFloor]?.columnIndex ?? 0) &&
+      Math.abs((blocks[sq]!.bbox[1] + blocks[sq]!.bbox[3]) * 0.5 - (blocks[secFloor]!.bbox[1] + blocks[secFloor]!.bbox[3]) * 0.5) <=
+        Math.max(blocks[secFloor]!.bbox[3] - blocks[secFloor]!.bbox[1], 24) * 1.2
+    ) {
+      // Same-row subtitle beside a section header before any question -> attach to section
+      const members = anchorMembers.get(secFloor) ?? [secFloor];
+      if (!members.includes(sq)) members.push(sq);
+      anchorMembers.set(secFloor, members);
     } else {
-      // No parent question exists -> promote sub_question to top-level question
+      // No parent question in scope -> promote sub_question to top-level question
       questionAnchors.push(sq);
       questionAnchors.sort((a, b) => a - b);
     }
   }
 
-  const filterCausalCandidates = (i: number, anchors: readonly number[]): number[] => {
+  /**
+   * Projective + causal + section-barrier candidate filter so continuation blocks
+   * NEVER jump over an intervening sibling question/section to create overlapping giant boxes.
+   */
+  const filterProjectiveCandidates = (
+    i: number,
+    anchors: readonly number[],
+    kind: "section" | "material" | "question" | "subq",
+  ): number[] => {
     const blk = blocks[i];
+    const blkCol = blk?.columnIndex ?? 0;
     const isFloatingVisual = blk?.blockType === "figure" || blk?.blockType === "caption";
-    if (!isFloatingVisual) {
-      // Statistically 100.0% of non-figure continuations attach to a preceding anchor (a < i)
-      const prev = anchors.filter((a) => a < i);
-      return prev.length > 0 ? prev : [...anchors];
+    const secFloor = kind === "section" ? -1 : lastSectionBefore(i);
+
+    if (kind === "question") {
+      // Preceding questions in the same section scope
+      const prevInSec = anchors.filter((a) => a < i && a > secFloor);
+      const nearestPrev = prevInSec.length > 0 ? prevInSec[prevInSec.length - 1] : undefined;
+      if (isFloatingVisual) {
+        // Floating figure/caption: only nearest preceding question OR immediately following same-col question
+        const cands: number[] = [];
+        if (nearestPrev !== undefined) cands.push(nearestPrev);
+        const nextSameCol = anchors.find(
+          (a) => a > i && a <= i + 2 && (blocks[a]?.columnIndex ?? 0) === blkCol,
+        );
+        if (nextSameCol !== undefined) cands.push(nextSameCol);
+        return cands;
+      }
+      return nearestPrev !== undefined ? [nearestPrev] : [];
     }
-    // Floating figures/captions usually attach to same-column preceding or immediately adjacent anchors
-    const blkCol = blk.columnIndex ?? 0;
-    const sameColLocal = anchors.filter(
-      (a) => (blocks[a]?.columnIndex ?? 0) === blkCol && a <= i + 2,
-    );
-    if (sameColLocal.length > 0) return sameColLocal;
-    const prev = anchors.filter((a) => a < i);
-    return prev.length > 0 ? prev : [...anchors];
+
+    if (kind === "subq") {
+      // Must not cross any intervening question or section boundary
+      const lastQ = questionAnchors.filter((q) => q < i).pop() ?? -1;
+      const floor = Math.max(secFloor, lastQ);
+      const prevSub = anchors.filter((a) => a < i && a > floor);
+      const nearestSub = prevSub.length > 0 ? prevSub[prevSub.length - 1] : undefined;
+      return nearestSub !== undefined ? [nearestSub] : [];
+    }
+
+    // section / material
+    const prev = anchors.filter((a) => a < i && a > secFloor);
+    const nearest = prev.length > 0 ? prev[prev.length - 1] : undefined;
+    if (nearest !== undefined) return [nearest];
+    if (isFloatingVisual) {
+      const nextSameCol = anchors.find(
+        (a) => a > i && a <= i + 2 && (blocks[a]?.columnIndex ?? 0) === blkCol,
+      );
+      if (nextSameCol !== undefined) return [nextSameCol];
+    }
+    return [];
   };
 
   for (let i = 0; i < n; i += 1) {
     const r = predRoles[i];
     let target: number | null = null;
     if (r === ROLE_I_SECTION) {
-      target = pickBestTarget(i, n, attachLogits, filterCausalCandidates(i, sectionAnchors));
+      target = pickBestTarget(i, n, attachLogits, filterProjectiveCandidates(i, sectionAnchors, "section"));
     } else if (r === ROLE_I_MATERIAL) {
-      target = pickBestTarget(i, n, attachLogits, filterCausalCandidates(i, materialAnchors));
+      target = pickBestTarget(i, n, attachLogits, filterProjectiveCandidates(i, materialAnchors, "material"));
     } else if (r === ROLE_I_QUESTION) {
-      target = pickBestTarget(i, n, attachLogits, filterCausalCandidates(i, questionAnchors));
+      target = pickBestTarget(i, n, attachLogits, filterProjectiveCandidates(i, questionAnchors, "question"));
+      if (target === null) {
+        const secFloor = lastSectionBefore(i);
+        const secBlk = secFloor >= 0 ? blocks[secFloor] : undefined;
+        const curBlk = blocks[i];
+        const sameRowAsSec =
+          secBlk &&
+          curBlk &&
+          (secBlk.columnIndex ?? 0) === (curBlk.columnIndex ?? 0) &&
+          Math.abs((curBlk.bbox[1] + curBlk.bbox[3]) * 0.5 - (secBlk.bbox[1] + secBlk.bbox[3]) * 0.5) <=
+            Math.max(secBlk.bbox[3] - secBlk.bbox[1], 24) * 1.2;
+        if (sameRowAsSec) {
+          target = secFloor;
+        } else {
+          // Orphan continuation block (e.g. tail of previous page's question) -> start a question anchor
+          questionAnchors.push(i);
+          questionAnchors.sort((a, b) => a - b);
+          initAnchor(i);
+          target = i;
+        }
+      }
     } else if (r === ROLE_I_SUBQ) {
-      target = pickBestTarget(i, n, attachLogits, filterCausalCandidates(i, activeSubqAnchors));
+      target = pickBestTarget(i, n, attachLogits, filterProjectiveCandidates(i, activeSubqAnchors, "subq"));
+      if (target === null) {
+        target = pickBestTarget(i, n, attachLogits, filterProjectiveCandidates(i, questionAnchors, "question"));
+      }
     }
     if (target !== null) {
       const members = anchorMembers.get(target) ?? [target];

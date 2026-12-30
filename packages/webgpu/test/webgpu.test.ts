@@ -303,4 +303,44 @@ describe("@examslice/webgpu", () => {
     expect(decoded.nodes[0]?.children).toHaveLength(1);
     expect(decoded.nodes[1]?.blockIds).toEqual(["B4"]);
   });
+
+  it("excludes page footers/headers and enforces section barriers & non-crossing attachment", () => {
+    const blocks = [
+      { id: "B1", blockType: "text" as const, bbox: [40, 200, 440, 260] as const, text: "8. Question eight", confidence: 0.99, columnIndex: 0 },
+      { id: "B2", blockType: "footer" as const, bbox: [460, 1700, 520, 1730] as const, text: "26", confidence: 0.95, columnIndex: 0 },
+      { id: "B3", blockType: "title" as const, bbox: [540, 170, 740, 210] as const, text: "Section Two", confidence: 0.98, columnIndex: 1 },
+      { id: "B4", blockType: "text" as const, bbox: [800, 175, 960, 205] as const, text: "Subtitle", confidence: 0.97, columnIndex: 1 },
+      { id: "B5", blockType: "text" as const, bbox: [540, 230, 960, 310] as const, text: "9. Question nine", confidence: 0.99, columnIndex: 1 },
+      { id: "B6", blockType: "text" as const, bbox: [540, 330, 960, 410] as const, text: "10. Question ten", confidence: 0.99, columnIndex: 1 },
+      { id: "B7", blockType: "figure" as const, bbox: [560, 420, 940, 560] as const, text: "", confidence: 0.96, columnIndex: 1 },
+    ];
+    const n = blocks.length;
+    const roleLogits = new Float32Array(n * 9).fill(-5);
+    [
+      ROLE_B_QUESTION,
+      ROLE_I_QUESTION, // even if model misclassifies footer as I_QUESTION
+      ROLE_B_SECTION,
+      ROLE_B_SUBQ,     // even if model misclassifies section subtitle as B_SUBQ
+      ROLE_B_QUESTION,
+      ROLE_B_QUESTION,
+      ROLE_I_QUESTION, // figure after Q10
+    ].forEach((r, idx) => {
+      roleLogits[idx * 9 + r] = 5;
+    });
+    const attachLogits = new Float32Array(n * n).fill(-5);
+    attachLogits[1 * n + 0] = 9; // footer tries to attach to Q8
+    attachLogits[3 * n + 0] = 9; // col-1 subtitle tries to cross section into col-0 Q8
+    attachLogits[6 * n + 4] = 9; // figure after Q10 tries to jump over Q10 to Q9
+
+    const decoded = decodeNeuralGroupTree(blocks, roleLogits, attachLogits, new Float32Array(n * n).fill(-5));
+    expect(decoded.ignoredBlockIds).toContain("B2");
+    // Q8 in col 0 must NOT include footer B2 or col-1 subtitle B4
+    const q8 = decoded.nodes.find((nd) => nd.nodeType === "question");
+    expect(q8?.blockIds).toEqual(["B1"]);
+    // Section Two holds B3 + same-row subtitle B4, with Q9 and Q10 inside; B7 figure attaches to Q10 (non-crossing!)
+    const sec2 = decoded.nodes.find((nd) => nd.nodeType === "section");
+    expect(sec2?.blockIds).toEqual(["B3", "B4"]);
+    expect(sec2?.children[0]?.blockIds).toEqual(["B5"]);
+    expect(sec2?.children[1]?.blockIds).toEqual(["B6", "B7"]);
+  });
 });

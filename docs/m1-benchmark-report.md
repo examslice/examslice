@@ -72,7 +72,7 @@ To solve hierarchical grouping (`section` → `material` / `question` → `sub_q
 | Pipeline / Mode | Model Size | Inference Speed | P@50 | R@50 | F1@50 | F1@70 | mIoU | Math | Physics | Biology | Chinese | English |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | Deterministic fallback (`0 VLM`, no neural grouper) | 0 MB | `<1 ms` | 73.6% | 84.4% | 78.8% | 72.0% | 0.879 | 100.0% | 100.0% | 73.2% | 58.8% | 52.2% |
-| **Neural Layout-Tree Grouper (`examslice_grouper_fp16.onnx`)** | **3.39 MB** | **7.2 ms WASM / ~39 ms WebGPU** | **82.4%** | **87.5%** | **84.9%** | **78.8%** | **0.880** | **90.9%** | **100.0%** | **79.1%** | 50.0% | **100.0%** |
+| **Neural Layout-Tree Grouper (`examslice_grouper_fp16.onnx`)** | **3.39 MB** | **9.9 ms WASM / ~39–85 ms WebGPU** | **77.9%** | **93.8%** | **85.1%** | **76.6%** | **0.861** | **94.4%** | **100.0%** | **85.1%** | 44.4% | **88.9%** |
 | *Reference: Commercial Pro Engine (LoRA VLM + Guardrails)* | *Cloud* | *~1–3 s* | *95.5%* | *100.0%* | *97.7%* | *96.2%* | *0.930* | *98%+* | *98%+* | *97%+* | *96%+* | *96%+* |
 
 ### Live Browser WebGPU Verification (NVIDIA Ampere, 106-Page 2-Column Math Workbook PDF)
