@@ -1,0 +1,54 @@
+{
+  "schemaVersion": "0.1.0",
+  "defaultMirror": "huggingface",
+  "mirrors": {
+    "huggingface": "https://huggingface.co/examslice/models/resolve/main",
+    "modelscope": "https://modelscope.cn/models/examslice/models/resolve/master"
+  },
+  "artifacts": [
+    {
+      "id": "layout",
+      "name": "PP-DocLayout (ONNX)",
+      "filename": "pp_doclayout_fp16.onnx",
+      "format": "onnx",
+      "precision": "fp16",
+      "sizeBytes": 0,
+      "sha256": "",
+      "license": "Apache-2.0",
+      "required": true
+    },
+    {
+      "id": "ocr-det",
+      "name": "PP-OCRv5 Detector (ONNX)",
+      "filename": "pp_ocr_v5_det_fp16.onnx",
+      "format": "onnx",
+      "precision": "fp16",
+      "sizeBytes": 0,
+      "sha256": "",
+      "license": "Apache-2.0",
+      "required": true
+    },
+    {
+      "id": "ocr-rec",
+      "name": "PP-OCRv5 Recognizer (ONNX)",
+      "filename": "pp_ocr_v5_rec_fp16.onnx",
+      "format": "onnx",
+      "precision": "fp16",
+      "sizeBytes": 0,
+      "sha256": "",
+      "license": "Apache-2.0",
+      "required": true
+    },
+    {
+      "id": "ocr-dict",
+      "name": "PP-OCRv5 Character Dictionary",
+      "filename": "pp_ocr_v5_dict.txt",
+      "format": "text",
+      "precision": "none",
+      "sizeBytes": 0,
+      "sha256": "",
+      "license": "Apache-2.0",
+      "required": true
+    }
+  ]
+}

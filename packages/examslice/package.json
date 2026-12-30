@@ -1,0 +1,51 @@
+{
+  "name": "examslice",
+  "version": "0.1.0",
+  "description": "Local-first WebGPU exam paper question splitting SDK for browsers",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "keywords": [
+    "examslice",
+    "webgpu",
+    "onnx",
+    "ocr",
+    "exam",
+    "question-splitting",
+    "document-layout",
+    "local-first"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/examslice/examslice.git",
+    "directory": "packages/examslice"
+  },
+  "homepage": "https://github.com/examslice/examslice",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check-types": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "lint": "tsc -p tsconfig.json --noEmit",
+    "clean": "rm -rf dist coverage"
+  },
+  "dependencies": {
+    "@examslice/core": "workspace:*",
+    "@examslice/webgpu": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.4"
+  }
+}
