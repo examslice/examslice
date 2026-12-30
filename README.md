@@ -16,7 +16,7 @@
 
 ## Why ExamSlice?
 
-Most exam-paper splitting tools require uploading student or school papers to a cloud server, paying per page, or maintaining heavy Python/GPU backends. **ExamSlice** runs Apache-2.0 FP16 ONNX models (`PP-DocLayout-Plus-L` + `PP-OCRv5`) directly inside a browser **Web Worker** using **WebGPU** (with automatic **WASM** fallback):
+Most exam-paper splitting tools require uploading student or school papers to a cloud server, paying per page, or maintaining heavy Python/GPU backends. **ExamSlice** runs Apache-2.0 FP16 ONNX models (`PP-DocLayout-Plus-L` + `PP-OCRv5` + a 3.4 MB 2D-spatial Neural Layout-Tree Grouper) directly inside a browser **Web Worker** using **WebGPU** (with automatic **WASM** fallback):
 
 - **100% Local & Private by Default**: Images and multi-page PDFs stay on the user's device.
 - **OPFS Persistent Model Cache**: Downloads FP16 ONNX weights once (verified via SHA-256) from Hugging Face or ModelScope mirrors and caches them locally.
@@ -31,7 +31,7 @@ Measured on a 12-page multi-subject validation benchmark (`ccace/chinese-exam-qu
 
 | Edition / Engine | Math | Physics | Biology | Chinese | English | Overall F1@50 | Key Capabilities |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **ExamSlice OSS (`mode: "local"`, 0 VLM)** | **100.0%** | **100.0%** | 73.2% | 58.8% | 52.2% | **78.8%** | Free local WebGPU/WASM, PDF rendering, interactive box editor, PNG/JSON export |
+| **ExamSlice OSS (`mode: "local"`, Neural Grouper, 0 VLM)** | **90.9%** | **100.0%** | **79.1%** | 50.0% | **100.0%** | **84.9%** | Free local WebGPU/WASM (~1.1s/page), 3-level `section → question → sub_question` neural tree, PDF rendering, interactive box editor, PNG/JSON export |
 | **ExamSlice OSS + BYOK VLM** | 95%+ | 95%+ | 85%+ | 85%+ | 85%+ | **~88–94%** | Bring your own OpenAI-compatible VLM or local Ollama |
 | **Commercial Pro (`mode: "pro"`)** | **98%+** | **98%+** | **97%+** | **96%+** | **96%+** | **97.7%** | Finetuned SoM LoRA VLM, handwriting erasure, dual-source LaTeX transcription, answer-sheet auto-backfill, editable OMML Word export |
 

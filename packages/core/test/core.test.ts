@@ -84,13 +84,12 @@ describe("@examslice/core ordering, anti-merge & hierarchical grouping", () => {
     expect(q2?.children[1]?.label).toBe("(2)");
   });
 
-  it("produces per-column bboxes for cross-column questions and recognizes workbook banners & 6（标签）", () => {
+  it("produces per-column bboxes for cross-column questions and handles parenthesized question starts", () => {
     const blocks: AtomicBlock[] = [
-      { id: "S1", blockType: "title", bbox: [40, 100, 440, 140], text: "基础培优题", confidence: 0.98, columnIndex: 0 },
-      { id: "S1_sub", blockType: "text", bbox: [40, 145, 440, 175], text: "挖掘教材，高于教材", confidence: 0.95, columnIndex: 0 },
+      { id: "S1", blockType: "title", bbox: [40, 100, 440, 140], text: "一、选择题", confidence: 0.98, columnIndex: 0 },
       { id: "Q3_a", blockType: "text", bbox: [40, 820, 440, 900], text: "3. 如图，直线AB、CD相交...", confidence: 0.98, columnIndex: 0 },
       { id: "Q3_b", blockType: "text", bbox: [540, 100, 940, 180], text: "则∠1的度数为___", confidence: 0.97, columnIndex: 1 },
-      { id: "S2", blockType: "title", bbox: [540, 220, 940, 260], text: "だ 能力提升题", confidence: 0.96, columnIndex: 1 },
+      { id: "S2", blockType: "title", bbox: [540, 220, 940, 260], text: "二、解答题", confidence: 0.96, columnIndex: 1 },
       { id: "Q6", blockType: "text", bbox: [540, 280, 940, 380], text: "6（综合与实践）如图，取两根木条", confidence: 0.98, columnIndex: 1 },
     ];
 

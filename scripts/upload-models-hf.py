@@ -62,7 +62,7 @@ Apache-2.0 ONNX model artifacts used by **[ExamSlice](https://github.com/examsli
 
 ## Attribution
 
-All models are derived from upstream Apache-2.0 PaddleOCR / PaddleX checkpoints (`PP-DocLayout-Plus-L`, `PP-OCRv5`, `UVDoc`), converted to FP16 / weight-only FP16 ONNX for browser WebGPU/WASM efficiency with near-lossless real-image numerical parity.
+Layout/OCR/dewarp models are derived from upstream Apache-2.0 PaddleOCR / PaddleX checkpoints (`PP-DocLayout-Plus-L`, `PP-OCRv5`, `UVDoc`), converted to FP16 / weight-only FP16 ONNX for browser WebGPU/WASM efficiency with near-lossless real-image numerical parity. `examslice_grouper_fp16.onnx` is ExamSlice's Apache-2.0 lightweight 2D-spatial Layout-Tree Grouper Transformer (~3.4 MB weight-FP16 ONNX).
 """
 
 

@@ -62,3 +62,19 @@ Evaluated the initial 100-line TypeScript `@examslice/core` (`assignColumnsAndOr
 ### Strategic Takeaway (Validates Open-Core Strategy)
 1. **High Recall, Low-Hanging Precision Gain**: Even the v0.1 100-line TS prototype already achieves **`81.25%` Recall@50** and **`0.8804` mIoU** (`95.65%` F1 on Physics!). Simply filtering exam title / "注意事项" preamble blocks before the first question in M2 will push overall Zero-VLM F1@50 into our target **80%–85%** Open-Core zone without touching any commercial secret sauce.
 2. **Clean, Natural Commercial Separation**: Complex reading comprehension (English `52.2%`, Chinese `58.8%`) and dense multi-figure exams naturally showcase the value of upgrading to **Pro Cloud Engine (`97.7%`)** or BYOK VLM.
+
+---
+
+## 4. Neural Layout-Tree Grouper (`examslice_grouper_fp16.onnx`, 3.39 MB)
+
+To solve hierarchical grouping (`section` → `material` / `question` → `sub_question`, cross-column continuations, and shared-material references) via **general model capability** rather than hardcoded publisher keyword rules, ExamSlice includes a compact **1.75M-parameter 2D-Spatial Layout-Tree Transformer** (`scripts/train-grouper.py`) exported as weight-only FP16 ONNX (`3.39 MB`, `maxAbsDiffVsTorch = 0.00811`, zero unsupported WebGPU ops).
+
+| Pipeline / Mode | Model Size | Inference Speed | P@50 | R@50 | F1@50 | F1@70 | mIoU | Math | Physics | Biology | Chinese | English |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Deterministic fallback (`0 VLM`, no neural grouper) | 0 MB | `<1 ms` | 73.6% | 84.4% | 78.8% | 72.0% | 0.879 | 100.0% | 100.0% | 73.2% | 58.8% | 52.2% |
+| **Neural Layout-Tree Grouper (`examslice_grouper_fp16.onnx`)** | **3.39 MB** | **7.2 ms WASM / ~39 ms WebGPU** | **82.4%** | **87.5%** | **84.9%** | **78.8%** | **0.880** | **90.9%** | **100.0%** | **79.1%** | 50.0% | **100.0%** |
+| *Reference: Commercial Pro Engine (LoRA VLM + Guardrails)* | *Cloud* | *~1–3 s* | *95.5%* | *100.0%* | *97.7%* | *96.2%* | *0.930* | *98%+* | *98%+* | *97%+* | *96%+* | *96%+* |
+
+### Live Browser WebGPU Verification (NVIDIA Ampere, 106-Page 2-Column Math Workbook PDF)
+- **End-to-end warm page latency**: **~1.13 s/page** (`layout_detect: 342 ms`, `ocr_det: 89 ms`, `ocr_rec: 661 ms`, `neural_grouper: 39 ms`, all running on native `webgpu` backend).
+- **Zero-rule hierarchy generalization**: Correctly detected unseen workbook section headers (`一题两用`, `知识点一`, `能力提升题`), nested `(1)/(2)/(3)` sub-questions inside parent questions, and split cross-column questions into per-column bboxes without any workbook keyword rules.

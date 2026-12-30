@@ -18,6 +18,9 @@ coverage/
 models/*.onnx
 models/*.onnx.data
 models/*.txt
+models/grouper_vocab.json
+__pycache__/
+*.pyc
 models/*.bin
 models/*.pth
 models/*.pt

@@ -8,20 +8,17 @@ const TOP_LEVEL_ARABIC_Q_RE =
   /^\s*(?:[（(]\s*[A-Za-z]?\s*[)）]?\s*)?(\d{1,3})\s*(?:([、.．)）])|(?=[（(【\[]))(?!\d)/;
 
 /**
- * Matches standard exam sections (`一、选择题`, `第Ⅰ卷`) AND Chinese workbook module /
- * knowledge-point banners (`知识点一 ...`, `基础培优题`, `能力提升题`, `拓展延伸`).
+ * Matches standard top-level exam section headers (`一、选择题`, `第Ⅰ卷`) for the
+ * lightweight deterministic fallback when the neural ONNX grouper is disabled.
  */
 const SECTION_HEADER_RE =
-  /^\s*(?:[一二三四五六七八九十]+[、.．]|第\s*[一二三四五六七八九十\d]+\s*[部分节大题]|知识点\s*[一二三四五六七八九十\d]+|.{0,3}(?:基础|能力|素养|综合|拓展|真题|高频|重难)(?:培优|提升|巩固|过关|演练|训练|探究|突破)题?)/;
-
-const WORKBOOK_SUBTITLE_RE =
-  /^\s*(?:挖掘教材|高于教材|一题两用|综合应用|提升能力|基础设问|延展设问|思维拓展|知识梳理)/;
+  /^\s*(?:[一二三四五六七八九十]+[、.．]|第\s*[一二三四五六七八九十\d]+\s*[部分节大题])/;
 
 const CHOICE_OPTION_RE = /^\s*[A-H]\s*[.、．)）](?!\s*\d{1,2}\s*[.、．])/;
 const SUBQUESTION_RE = /^\s*(?:[（(]\s*(\d{1,3})\s*[)）]|([①②③④⑤⑥⑦⑧⑨⑩]))/;
 
 const EXAM_PREAMBLE_CUE_RE =
-  /(?:注意事项|考试时间|满分\s*\d+|本试卷共|答题卡|准考证号|试卷类型|机密★|启用前|统一模拟考试|招生全国统一考试|期末考试|期中考试|联考|姓名[：:]|班级[：:]|考号[：:]|座位号|绝密★|请将答案|不得在草稿纸|考试结束后|第[一二三四五六七八九十\d]+章)/;
+  /(?:注意事项|考试时间|满分\s*\d+|本试卷共|答题卡|准考证号|试卷类型|机密★|启用前|统一模拟考试|招生全国统一考试|期末考试|期中考试|联考|姓名[：:]|班级[：:]|考号[：:]|座位号|绝密★|请将答案|不得在草稿纸|考试结束后)/;
 
 export interface DeterministicGroupResult {
   nodes: QuestionNode[];
@@ -201,22 +198,6 @@ export function groupBlocksDeterministic(
       const secNode = buildNodeFromBlocks(`S${secCounter}`, "section", cleanLabel, [blk]);
       topNodes.push(secNode);
       currentSection = secNode;
-      continue;
-    }
-
-    // Attach short workbook banner taglines (`挖掘教材，高于教材`, `一题两用...`) to the active section
-    // rather than spawning a fake question node before Question 1.
-    if (
-      currentBlocks.length === 0 &&
-      currentSection !== null &&
-      blk.blockType !== "figure" &&
-      WORKBOOK_SUBTITLE_RE.test(text)
-    ) {
-      currentSection.blockIds.push(blk.id);
-      currentSection.bboxes = buildPerColumnBboxes([
-        ...orderedBlocks.filter((b) => currentSection?.blockIds.includes(b.id)),
-      ]);
-      currentSection.text = [currentSection.text, text].filter(Boolean).join("\n");
       continue;
     }
 
