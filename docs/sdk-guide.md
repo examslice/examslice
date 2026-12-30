@@ -206,9 +206,9 @@ Cross-Origin-Embedder-Policy: require-corp
 
 ---
 
-## 7. Programmatic Upgrade Hooks (BYOK VLM & Pro Cloud)
+## 7. Optional SDK Extensions (BYOK VLM & Pro Cloud)
 
-While **ExamSlice Studio** intentionally stays a pure local zero-config demo, the underlying SDK supports two optional programmatic extensions that return the exact same `PageSliceResult`:
+The SDK also supports optional BYOK OpenAI-compatible VLM refinement and Commercial Pro Cloud using the same `PageSliceResult` schema:
 
 ```ts
 // Option A: Bring Your Own OpenAI-Compatible VLM (e.g., local Ollama qwen2.5vl)
