@@ -207,17 +207,17 @@
 /* Smooth Hero Showcase Motion Animations */
 @keyframes es-scanline {
   0% {
-    transform: translateY(-8%);
+    top: -14%;
     opacity: 0;
   }
-  10% {
+  8% {
     opacity: 1;
   }
-  86% {
+  90% {
     opacity: 1;
   }
   100% {
-    transform: translateY(108%);
+    top: 104%;
     opacity: 0;
   }
 }
