@@ -1,0 +1,25 @@
+{
+  "name": "examslice-monorepo",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Local-first WebGPU exam paper question splitting engine for the browser",
+  "license": "Apache-2.0",
+  "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=9.0.0"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "check-types": "turbo run check-types",
+    "lint": "turbo run lint",
+    "clean": "turbo run clean && rm -rf .turbo"
+  },
+  "devDependencies": {
+    "turbo": "^2.11.17",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.4"
+  }
+}

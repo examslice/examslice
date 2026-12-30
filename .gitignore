@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build & cache outputs
+dist/
+build/
+coverage/
+.turbo/
+*.tsbuildinfo
+
+# Local env & secrets
+.env
+.env.*
+!.env.example
+
+# Model weights & local eval artifacts (hosted on Hugging Face / ModelScope)
+models/*.onnx
+models/*.onnx.data
+models/*.bin
+models/*.pth
+models/*.pt
+models/*.safetensors
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
