@@ -12,6 +12,7 @@ import {
   ROLE_B_SUBQ,
   ROLE_IGNORE,
   ROLE_I_QUESTION,
+  ROLE_I_SECTION,
   decodeCtcGreedy,
   decodeCtcGreedyBatch,
   decodeDocLayoutDetections,
@@ -478,5 +479,39 @@ describe("@examslice/webgpu", () => {
     // Q4's main text bbox must stay around y=510..600 and NOT stretch up over Q3 to y=255!
     expect(q4.bboxes[0]?.[1]).toBeGreaterThanOrEqual(500);
     expect(q10.blockIds).toEqual(["Q10", "Q10_END"]);
+  });
+
+  it("prevents top-of-next-column question from merging into previous column section and blocks figures from crossing section barriers", () => {
+    const blocks = [
+      { id: "S1", blockType: "title" as const, bbox: [80, 100, 560, 145] as const, text: "四、解答题（二）", confidence: 0.99, columnIndex: 0 },
+      { id: "Q20", blockType: "text" as const, bbox: [80, 160, 560, 260] as const, text: "20. 如图，在菱形 ABCD 中...", confidence: 0.99, columnIndex: 0 },
+      // Top of column 1: Q23 stem wrongly predicted as ROLE_I_SECTION, followed by Q23 figure
+      { id: "Q23", blockType: "text" as const, bbox: [620, 100, 1120, 210] as const, text: "23. 如图，在 ABCD 中...", confidence: 0.99, columnIndex: 1 },
+      { id: "FIG23", blockType: "figure" as const, bbox: [920, 215, 1110, 310] as const, text: "", confidence: 0.96, columnIndex: 1 },
+      // Next section header + Q24 below in column 1
+      { id: "S2", blockType: "title" as const, bbox: [620, 440, 1120, 475] as const, text: "五、解答题（三）", confidence: 0.99, columnIndex: 1 },
+      { id: "Q24", blockType: "text" as const, bbox: [620, 490, 1120, 620] as const, text: "24. 如图，在四边形 ABFC 中...", confidence: 0.99, columnIndex: 1 },
+    ];
+    const n = blocks.length;
+    const roleLogits = new Float32Array(n * 9).fill(-5);
+    [ROLE_B_SECTION, ROLE_B_QUESTION, ROLE_I_SECTION, ROLE_I_QUESTION, ROLE_B_SECTION, ROLE_B_QUESTION].forEach(
+      (r, idx) => {
+        roleLogits[idx * 9 + r] = 5;
+      },
+    );
+    const decoded = decodeNeuralGroupTree(
+      blocks,
+      roleLogits,
+      new Float32Array(n * n).fill(-5),
+      new Float32Array(n * n).fill(-5),
+    );
+    // S1 contains Q20 and Q23 (with FIG23 attached to Q23, NOT Q24!); S2 contains Q24 cleanly!
+    expect(decoded.nodes).toHaveLength(2);
+    expect(decoded.nodes[0]?.blockIds).toEqual(["S1"]);
+    expect(decoded.nodes[0]?.children.map((c) => c.label)).toEqual(["第20题", "第23题"]);
+    expect(decoded.nodes[0]?.children[1]?.figureBboxes).toHaveLength(1);
+    expect(decoded.nodes[1]?.blockIds).toEqual(["S2"]);
+    expect(decoded.nodes[1]?.children.map((c) => c.label)).toEqual(["第24题"]);
+    expect(decoded.nodes[1]?.children[0]?.figureBboxes).toHaveLength(0);
   });
 });

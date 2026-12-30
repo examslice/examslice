@@ -539,12 +539,19 @@ export function decodeNeuralGroupTree(
     const r = predRoles[i];
     const blk = blocks[i];
     if (!blk) continue;
+    const trimmed = blk.text.trim();
     if (r === ROLE_B_SECTION) {
       seenQuestionInSec = false;
       continue;
     }
+    // A block starting with an explicit top-level Arabic question number (`23. 如图...`)
+    // can never be a section-banner continuation (`ROLE_I_SECTION`) -> promote to B_QUESTION!
+    if (r === ROLE_I_SECTION && ARABIC_Q_START_RE.test(trimmed)) {
+      predRoles[i] = ROLE_B_QUESTION;
+      seenQuestionInSec = true;
+      continue;
+    }
     if (r === ROLE_B_QUESTION) {
-      const trimmed = blk.text.trim();
       const isPureVisual = blk.blockType === "figure" || blk.blockType === "caption";
       const isChoiceRow = CHOICE_OPT_START_RE.test(trimmed);
       const isChoiceConclusion =
@@ -670,10 +677,14 @@ export function decodeNeuralGroupTree(
         };
 
         const sameBandPrev = [...anchors]
-          .filter((a) => a < i && sharesBand(a))
+          .filter((a) => a < i && a > secFloor && sharesBand(a))
           .sort((a, b) => (blocks[b]?.bbox[3] ?? 0) - (blocks[a]?.bbox[3] ?? 0))[0];
         const sameBandNext = anchors.find(
-          (a) => a > i && a <= i + 2 && sharesBand(a),
+          (a) =>
+            a > i &&
+            a <= i + 2 &&
+            sharesBand(a) &&
+            !sectionAnchors.some((s) => s > i && s < a),
         );
 
         const cands: number[] = [];
@@ -683,7 +694,11 @@ export function decodeNeuralGroupTree(
 
         if (nearestPrev !== undefined) cands.push(nearestPrev);
         const nextSameCol = anchors.find(
-          (a) => a > i && a <= i + 2 && (blocks[a]?.columnIndex ?? 0) === blkCol,
+          (a) =>
+            a > i &&
+            a <= i + 2 &&
+            (blocks[a]?.columnIndex ?? 0) === blkCol &&
+            !sectionAnchors.some((s) => s > i && s < a),
         );
         if (nextSameCol !== undefined) cands.push(nextSameCol);
         return cands;
@@ -702,8 +717,14 @@ export function decodeNeuralGroupTree(
     const prev = anchors.filter((a) => a < i && a > secFloor);
     const nearest = prev.length > 0 ? prev[prev.length - 1] : undefined;
     if (nearest !== undefined) {
-      if (kind === "section" && (blocks[nearest]?.columnIndex ?? 0) < 0 && blkCol >= 0) {
-        return [];
+      if (kind === "section") {
+        const secBlk = blocks[nearest];
+        const secCol = secBlk?.columnIndex ?? 0;
+        // A section continuation must stay in the same column, with no intervening questions,
+        // and sit directly adjacent to the section banner.
+        if (secCol !== blkCol) return [];
+        if (questionAnchors.some((q) => q > nearest && q < i)) return [];
+        if (secBlk && blk && blk.bbox[1] - secBlk.bbox[3] > 90) return [];
       }
       return [nearest];
     }
@@ -807,10 +828,22 @@ export function decodeNeuralGroupTree(
     if (r === ROLE_I_SECTION) {
       target = pickBestTarget(i, n, attachLogits, filterProjectiveCandidates(i, sectionAnchors, "section"));
       if (target === null) {
-        sectionAnchors.push(i);
-        sectionAnchors.sort((a, b) => a - b);
-        initAnchor(i);
-        target = i;
+        // An orphan I_SECTION separated from the previous section banner (e.g. top of next column
+        // after questions in col 0) is a question block rather than a new section header unless it
+        // explicitly matches a CJK section heading.
+        const blk = blocks[i];
+        const trimmed = blk?.text.trim() ?? "";
+        if (blk && !CJK_HEADING_START_RE.test(trimmed)) {
+          questionAnchors.push(i);
+          questionAnchors.sort((a, b) => a - b);
+          initAnchor(i);
+          target = i;
+        } else {
+          sectionAnchors.push(i);
+          sectionAnchors.sort((a, b) => a - b);
+          initAnchor(i);
+          target = i;
+        }
       }
     } else if (r === ROLE_I_MATERIAL) {
       target = pickBestTarget(i, n, attachLogits, filterProjectiveCandidates(i, materialAnchors, "material"));
