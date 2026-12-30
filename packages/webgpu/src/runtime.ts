@@ -703,7 +703,7 @@ export class ExamSliceRuntime {
       schemaVersion: "0.1.0",
       imageWidth: image.width,
       imageHeight: image.height,
-      backendUsed,
+      backendUsed: sessions.backend,
       atomicBlocks: ordered,
       ignoredBlockIds,
       nodes,

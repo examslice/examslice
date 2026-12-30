@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ExamSlice Minimal Example</title>
+  </head>
+  <body style="font-family: system-ui, sans-serif; max-width: 780px; margin: 2rem auto; padding: 0 1rem">
+    <h1>ExamSlice Minimal Browser Example</h1>
+    <p>Select an exam paper image (PNG/JPG) to slice locally via WebGPU or CPU (WASM).</p>
+    <input id="file" type="file" accept="image/*" />
+    <p id="status" style="color: #475569"></p>
+    <pre id="output" style="background: #0b1120; color: #e2e8f0; padding: 1rem; border-radius: 8px; overflow: auto"></pre>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

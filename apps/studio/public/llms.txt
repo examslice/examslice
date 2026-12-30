@@ -1,0 +1,51 @@
+# ExamSlice
+
+> Local-first WebGPU & Pure CPU (WASM) exam-paper splitting and multi-level nesting engine in the browser. Zero backend required, Apache-2.0 open source.
+
+## Links
+
+- Homepage (EN): https://examslice.cc/
+- Homepage (ZH): https://examslice.cc/zh-CN/
+- Interactive Playground: https://examslice.cc/playground
+- SDK Documentation: https://examslice.cc/docs
+- Open Source vs Commercial Pro: https://examslice.cc/compare
+- GitHub Repository: https://github.com/examslice/examslice
+- npm Package: https://www.npmjs.com/package/examslice
+- Hugging Face Models: https://huggingface.co/examslice/examslice-models
+- ModelScope Models (CN): https://www.modelscope.cn/models/neatfold/examslice-models
+- Contact: ooxpage@gmail.com
+
+## Capabilities
+
+- Splits scanned or PDF exam pages into a nested `QuestionNode[]` hierarchy: `section -> material / question -> sub_question -> linked figures`.
+- Powered by a 3.35 MB permutation-invariant Pure-2D Layout-Graph Transformer (`examslice_grouper_fp16.onnx`) + Recursive XY-Cut.
+- Handles 1-column, 2-column cross-stitch, A3 3-column, 65/35 asymmetric workbooks, and 1+2 mixed layouts.
+- Runs 100% locally in a browser Web Worker via WebGPU (~1.1–1.6s/page) with automatic fallback to multi-threaded CPU WASM SIMD.
+- Weights are verified with SHA-256 and cached in browser OPFS.
+
+## Quick Start
+
+```bash
+pnpm add examslice
+```
+
+```ts
+import { createExamSlicer } from "examslice";
+
+const slicer = createExamSlicer({
+  mode: "local",
+  mirror: "huggingface", // or "modelscope"
+  preferredBackend: "auto", // "auto" | "webgpu" | "wasm"
+});
+
+const result = await slicer.sliceImage(imageData, {
+  enableAntiMergeSplit: true,
+  enableNeuralGrouper: true,
+});
+
+console.log(result.nodes);
+```
+
+## Commercial Pro Edition (Spilt)
+
+For 97.7% F1@50 / 96.2% F1@70 production accuracy, handwriting erasure, cross-page question stitching, LaTeX / Word (OMML) export, and on-premise GPU clusters, see https://examslice.cc/compare or contact ooxpage@gmail.com.
