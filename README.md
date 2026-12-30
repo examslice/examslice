@@ -179,6 +179,12 @@ Open `http://localhost:4173` to launch **ExamSlice Studio**. Vite automatically 
 ## 🤝 Contact, Community & License
 
 - **Commercial Pro / Enterprise & Engineering Contact**: [`ooxpage@gmail.com`](mailto:ooxpage@gmail.com) · [Open Source vs Pro](https://examslice.cc/compare)
+- **WeChat Tech Support**: Scan below and note **`ExamSlice`**
+
+<p>
+  <img src="./docs/assets/wechat-qr.png" alt="ExamSlice WeChat QR Code" width="148" />
+</p>
+
 - Contributions are welcome! See [CONTRIBUTING.md](./CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md).
 - Security vulnerabilities: see [SECURITY.md](./SECURITY.md).
 - Licensed under [Apache-2.0](./LICENSE). Third-party attributions in [NOTICE](./NOTICE).

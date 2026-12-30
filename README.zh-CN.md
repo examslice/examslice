@@ -178,7 +178,13 @@ pnpm dev
 
 ## 🤝 联系方式、社区与协议
 
-- **商用高精度版 / 私有化部署与技术交流**：[`ooxpage@gmail.com`](mailto:ooxpage@gmail.com) · [开源版 vs 商用版](https://examslice.cc/zh-CN/compare)
+- **商用高精度版 / 私有化部署与研发对接邮箱**：[`ooxpage@gmail.com`](mailto:ooxpage@gmail.com) · [开源版 vs 商用版](https://examslice.cc/zh-CN/compare)
+- **微信技术对接**：扫码备注 **「ExamSlice」**
+
+<p>
+  <img src="./docs/assets/wechat-qr.png" alt="ExamSlice 微信技术对接二维码" width="148" />
+</p>
+
 - 欢迎提交 Issue 与 PR！请参阅 [CONTRIBUTING.md](./CONTRIBUTING.md) 与 [行为准则](./CODE_OF_CONDUCT.md)。
 - 安全问题请通过 [SECURITY.md](./SECURITY.md) 私密上报。
 - 采用 [Apache-2.0](./LICENSE) 开源协议，第三方致谢详见 [NOTICE](./NOTICE)。

@@ -1,5 +1,6 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowRight, Check, Mail, Sparkles, X } from "lucide-react";
+import { ArrowRight, Check, Copy, Mail, MessageCircle, Sparkles, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -145,6 +146,17 @@ function MatrixCell({
 
 export function ComparePage() {
   const { locale, copy, localizedPath } = useStudio();
+  const [emailCopied, setEmailCopied] = useState(false);
+
+  const handleCopyEmail = async () => {
+    try {
+      await navigator.clipboard.writeText("ooxpage@gmail.com");
+      setEmailCopied(true);
+      window.setTimeout(() => setEmailCopied(false), 1600);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
 
   return (
     <div className="mx-auto max-w-[1040px] px-4 py-10 sm:px-6 space-y-8">
@@ -244,9 +256,8 @@ export function ComparePage() {
               </ul>
             </div>
             <Button size="sm" asChild className="w-full">
-              <a href="mailto:ooxpage@gmail.com?subject=ExamSlice%20Pro%20Inquiry">
-                <Mail className="size-3.5" />
-                {locale === "zh" ? "联系获取商用版 / 私有化" : "Contact for Pro / On-Prem"}
+              <a href="#contact">
+                {locale === "zh" ? "获取商用评估包" : "Request Pro Evaluation"}
                 <ArrowRight className="size-3.5" />
               </a>
             </Button>
@@ -313,42 +324,86 @@ export function ComparePage() {
         </Table>
       </Card>
 
-      {/* Contact & Commercial Deployment Card (oxpage-aligned) */}
-      <Card className="border-primary/25 bg-gradient-to-r from-blue-50/50 via-background to-background">
-        <div className="flex flex-col items-start justify-between gap-4 p-5 sm:flex-row sm:items-center">
-          <div className="space-y-1">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-primary">
-              <Mail className="size-3.5" />
-              {locale === "zh" ? "联系与企业私有化对接" : "Contact & Commercial Deployment"}
+      {/* Contact & Commercial Deployment Card (exact oxpage.cc layout + WeChat QR) */}
+      <Card
+        id="contact"
+        className="scroll-mt-20 rounded-2xl border-primary/20 bg-gradient-to-r from-blue-50/55 via-slate-50/45 to-blue-50/35 shadow-xs"
+      >
+        <div className="flex flex-col items-stretch justify-between gap-6 p-6 sm:p-8 md:flex-row md:items-center">
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <h2 className="text-lg font-bold tracking-tight text-foreground sm:text-xl">
+                {locale === "zh"
+                  ? "商用高精度评估与私有化实测"
+                  : "Commercial Pro & On-Prem Evaluation"}
+              </h2>
+              <p className="max-w-xl text-xs leading-relaxed text-muted-foreground sm:text-sm">
+                {locale === "zh"
+                  ? "支持真实试卷高精度切分与手写擦除实测，提供云端 API 或私有化 GPU Docker 评估镜像。"
+                  : "Evaluate 97.7% F1 splitting, handwriting erasure & Word/LaTeX export via Pro API or private GPU Docker."}
+              </p>
             </div>
-            <p className="text-xs text-muted-foreground sm:text-sm">
-              {locale === "zh"
-                ? "商用 API 评估、内网 GPU 私有化或定制学科题型，请邮件联系："
-                : "For Pro API evaluation, on-prem GPU clusters, or custom layouts:"}{" "}
-              <a
-                href="mailto:ooxpage@gmail.com"
-                className="font-mono font-semibold text-foreground underline decoration-primary/40 underline-offset-4 hover:text-primary"
-              >
-                ooxpage@gmail.com
-              </a>
-            </p>
+
+            <div className="inline-flex flex-wrap items-center gap-3 rounded-xl border border-border/80 bg-background px-3.5 py-2.5 shadow-2xs">
+              <div className="flex size-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                <Mail className="size-4" />
+              </div>
+              <div className="pr-2">
+                <div className="text-[11px] text-muted-foreground">
+                  {locale === "zh" ? "研发对接邮箱" : "Engineering Email"}
+                </div>
+                <a
+                  href="mailto:ooxpage@gmail.com"
+                  className="font-mono text-sm font-semibold text-foreground hover:text-primary"
+                >
+                  ooxpage@gmail.com
+                </a>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Button size="xs" asChild className="h-7 rounded-full px-3">
+                  <a href="mailto:ooxpage@gmail.com?subject=ExamSlice%20Pro%20Inquiry">
+                    <Mail className="size-3" />
+                    {locale === "zh" ? "发邮件" : "Email"}
+                  </a>
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() => void handleCopyEmail()}
+                  className="h-7 rounded-full px-3"
+                >
+                  {emailCopied ? (
+                    <>
+                      <Check className="size-3 text-emerald-600" />
+                      {copy.copied}
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="size-3" />
+                      {copy.copyCode}
+                    </>
+                  )}
+                </Button>
+              </div>
+            </div>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <Button variant="outline" size="sm" asChild>
-              <a
-                href="https://github.com/examslice/examslice/issues"
-                target="_blank"
-                rel="noreferrer"
-              >
-                GitHub Issues
-              </a>
-            </Button>
-            <Button size="sm" asChild>
-              <a href="mailto:ooxpage@gmail.com?subject=ExamSlice%20Pro%20Inquiry">
-                <Mail className="size-3.5" />
-                {locale === "zh" ? "发送邮件" : "Email Us"}
-              </a>
-            </Button>
+
+          {/* Right WeChat QR Card */}
+          <div className="flex shrink-0 flex-col items-center rounded-2xl border border-border/80 bg-background px-5 py-4 text-center shadow-xs">
+            <div className="mb-2.5 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+              <MessageCircle className="size-3.5 fill-emerald-500/15 text-emerald-600" />
+              {locale === "zh" ? "微信技术对接" : "WeChat Tech Support"}
+            </div>
+            <img
+              src="/wechat-qr.png"
+              alt={locale === "zh" ? "ExamSlice 微信技术对接二维码" : "ExamSlice WeChat QR Code"}
+              className="size-32 rounded-lg border border-border/60 bg-white p-1"
+              loading="lazy"
+            />
+            <p className="mt-2 text-[11px] text-muted-foreground">
+              {locale === "zh" ? "扫码备注「ExamSlice」" : 'Scan & note "ExamSlice"'}
+            </p>
           </div>
         </div>
       </Card>
