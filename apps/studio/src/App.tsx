@@ -10,8 +10,10 @@ import {
 import {
   DEFAULT_MODEL_MANIFEST,
   addManualQuestionNode,
+  countQuestions,
   createExamSlicer,
   deleteQuestionNode,
+  flattenNodes,
   mergeQuestionNodes,
   updateNodeBbox,
   type BBox,
@@ -78,27 +80,46 @@ function downloadBlob(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/**
+ * Exports a single-box or cross-column multi-box question as one vertically stitched PNG crop.
+ */
 async function exportQuestionCropPng(
   imageData: ImageData,
-  bbox: BBox,
+  bboxes: readonly BBox[],
   filename: string,
 ): Promise<void> {
-  const x1 = Math.max(0, Math.floor(bbox[0]));
-  const y1 = Math.max(0, Math.floor(bbox[1]));
-  const x2 = Math.min(imageData.width, Math.ceil(bbox[2]));
-  const y2 = Math.min(imageData.height, Math.ceil(bbox[3]));
-  const w = Math.max(1, x2 - x1);
-  const h = Math.max(1, y2 - y1);
+  if (bboxes.length === 0) return;
 
   const srcCanvas = document.createElement("canvas");
   srcCanvas.width = imageData.width;
   srcCanvas.height = imageData.height;
   srcCanvas.getContext("2d")?.putImageData(imageData, 0, 0);
 
+  const rects = bboxes.map((bbox) => {
+    const x1 = Math.max(0, Math.floor(bbox[0]));
+    const y1 = Math.max(0, Math.floor(bbox[1]));
+    const x2 = Math.min(imageData.width, Math.ceil(bbox[2]));
+    const y2 = Math.min(imageData.height, Math.ceil(bbox[3]));
+    return { x1, y1, w: Math.max(1, x2 - x1), h: Math.max(1, y2 - y1) };
+  });
+
+  const gap = 8;
+  const outW = Math.max(...rects.map((r) => r.w));
+  const outH = rects.reduce((acc, r) => acc + r.h, 0) + gap * Math.max(0, rects.length - 1);
+
   const outCanvas = document.createElement("canvas");
-  outCanvas.width = w;
-  outCanvas.height = h;
-  outCanvas.getContext("2d")?.drawImage(srcCanvas, x1, y1, w, h, 0, 0, w, h);
+  outCanvas.width = outW;
+  outCanvas.height = outH;
+  const ctx = outCanvas.getContext("2d");
+  if (!ctx) return;
+
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, outW, outH);
+  let yCursor = 0;
+  for (const r of rects) {
+    ctx.drawImage(srcCanvas, r.x1, r.y1, r.w, r.h, 0, yCursor, r.w, r.h);
+    yCursor += r.h + gap;
+  }
 
   const blob = await new Promise<Blob | null>((resolve) => outCanvas.toBlob(resolve, "image/png"));
   if (blob) {
@@ -116,6 +137,7 @@ export function App() {
   const [engineMode, setEngineMode] = useState<EngineMode>("local");
   const [showSettings, setShowSettings] = useState<boolean>(false);
   const [enableOcr, setEnableOcr] = useState<boolean>(true);
+  const [showSubBoxes, setShowSubBoxes] = useState<boolean>(true);
 
   const [byokBaseUrl, setByokBaseUrl] = useState<string>("http://127.0.0.1:11434/v1");
   const [byokModel, setByokModel] = useState<string>("qwen2.5vl");
@@ -133,6 +155,7 @@ export function App() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [dragState, setDragState] = useState<{
     nodeId: string;
+    boxIndex: number;
     mode: "move" | "se";
     startX: number;
     startY: number;
@@ -268,10 +291,11 @@ export function App() {
   const handleBoxMouseDown = (
     event: ReactMouseEvent,
     node: QuestionNode,
+    boxIndex: number,
     mode: "move" | "se",
   ) => {
     event.stopPropagation();
-    const box = node.bboxes[0];
+    const box = node.bboxes[boxIndex];
     if (!box) return;
     if (event.shiftKey || event.metaKey || event.ctrlKey) {
       setSelectedIds((prev) =>
@@ -282,6 +306,7 @@ export function App() {
     }
     setDragState({
       nodeId: node.id,
+      boxIndex,
       mode,
       startX: event.clientX,
       startY: event.clientY,
@@ -304,7 +329,14 @@ export function App() {
         : [x1, y1, Math.max(x1 + 24, x2 + dx), Math.max(y1 + 24, y2 + dy)];
 
     updateActiveNodes((prev) =>
-      updateNodeBbox(prev, dragState.nodeId, nextBox, activeSlot.asset.width, activeSlot.asset.height),
+      updateNodeBbox(
+        prev,
+        dragState.nodeId,
+        nextBox,
+        activeSlot.asset.width,
+        activeSlot.asset.height,
+        dragState.boxIndex,
+      ),
     );
   };
 
@@ -373,10 +405,64 @@ export function App() {
 
   const activeNodes = activeSlot?.nodes ?? [];
   const activeResult = activeSlot?.result ?? null;
-  const questionNodes = activeNodes.filter((n) => n.nodeType === "question");
+  const flatActiveNodes = useMemo(() => flattenNodes(activeNodes), [activeNodes]);
+  const totalQuestions = useMemo(() => countQuestions(activeNodes), [activeNodes]);
   const isComplexPage =
     (activeResult?.warnings.length ?? 0) > 0 ||
-    activeNodes.reduce((sum, n) => sum + n.figureBboxes.length, 0) >= 4;
+    flatActiveNodes.reduce((sum, n) => sum + n.figureBboxes.length, 0) >= 4;
+
+  const renderTreeNode = (node: QuestionNode, depth = 0) => {
+    const isSelected = selectedIds.includes(node.id);
+    const hasCrossCol = node.bboxes.length > 1;
+    return (
+      <li key={node.id} className={`tree-branch depth-${Math.min(depth, 2)}`}>
+        <div
+          className={`node-item node-type-${node.nodeType} ${isSelected ? "node-item-selected" : ""}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (e.shiftKey || e.metaKey || e.ctrlKey) {
+              setSelectedIds((prev) =>
+                prev.includes(node.id) ? prev.filter((id) => id !== node.id) : [...prev, node.id],
+              );
+            } else {
+              setSelectedIds([node.id]);
+            }
+          }}
+        >
+          <div className="node-head">
+            <div className="node-title-row">
+              <strong>{node.label}</strong>
+              {hasCrossCol ? <span className="pill pill-stitch">跨栏 {node.bboxes.length}段</span> : null}
+            </div>
+            <div className="node-actions">
+              <span className={`pill pill-${node.nodeType}`}>{node.nodeType}</span>
+              {activeSlot && node.bboxes.length > 0 ? (
+                <button
+                  className="btn btn-xs"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void exportQuestionCropPng(
+                      activeSlot.asset.imageData,
+                      node.bboxes,
+                      `p${activeSlot.asset.pageIndex + 1}_${node.id}.png`,
+                    );
+                  }}
+                >
+                  PNG
+                </button>
+              ) : null}
+            </div>
+          </div>
+          {node.text ? <p className="node-text">{node.text}</p> : null}
+        </div>
+        {node.children.length > 0 ? (
+          <ul className="tree-children">
+            {node.children.map((child) => renderTreeNode(child, depth + 1))}
+          </ul>
+        ) : null}
+      </li>
+    );
+  };
 
   return (
     <div className="shell">
@@ -547,9 +633,7 @@ export function App() {
             >
               <span>{slot.asset.label}</span>
               <span className="pill">
-                {slot.result
-                  ? `${slot.nodes.filter((n) => n.nodeType === "question").length} Q`
-                  : "pending"}
+                {slot.result ? `${countQuestions(slot.nodes)} Q` : "pending"}
               </span>
             </button>
           ))}
@@ -561,6 +645,14 @@ export function App() {
           <div className="card-head">
             <h2>1. Exam Page &amp; Interactive Boxes</h2>
             <div className="toolbar">
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={showSubBoxes}
+                  onChange={(e) => setShowSubBoxes(e.target.checked)}
+                />
+                Sub-Q
+              </label>
               <button className="btn btn-sm" disabled={!activeSlot} onClick={handleAddManualBox}>
                 + Box
               </button>
@@ -609,29 +701,34 @@ export function App() {
                 alt="Exam page"
                 draggable={false}
               />
-              {activeNodes.map((node) => {
-                const box = node.bboxes[0];
-                if (!box) return null;
-                const left = `${(box[0] / activeSlot.asset.width) * 100}%`;
-                const top = `${(box[1] / activeSlot.asset.height) * 100}%`;
-                const width = `${((box[2] - box[0]) / activeSlot.asset.width) * 100}%`;
-                const height = `${((box[3] - box[1]) / activeSlot.asset.height) * 100}%`;
+              {flatActiveNodes.map((node) => {
+                if (node.nodeType === "sub_question" && !showSubBoxes) {
+                  return null;
+                }
                 const selected = selectedIds.includes(node.id);
-                return (
-                  <div
-                    key={node.id}
-                    className={`bbox-overlay ${node.nodeType === "section" ? "bbox-section" : ""} ${selected ? "bbox-selected" : ""}`}
-                    style={{ left, top, width, height }}
-                    onMouseDown={(e) => handleBoxMouseDown(e, node, "move")}
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <span className="bbox-tag">{node.label}</span>
-                    <span
-                      className="bbox-handle"
-                      onMouseDown={(e) => handleBoxMouseDown(e, node, "se")}
-                    />
-                  </div>
-                );
+                return node.bboxes.map((box, bIdx) => {
+                  const left = `${(box[0] / activeSlot.asset.width) * 100}%`;
+                  const top = `${(box[1] / activeSlot.asset.height) * 100}%`;
+                  const width = `${((box[2] - box[0]) / activeSlot.asset.width) * 100}%`;
+                  const height = `${((box[3] - box[1]) / activeSlot.asset.height) * 100}%`;
+                  const tag =
+                    node.bboxes.length > 1 ? `${node.label} (${bIdx + 1}/${node.bboxes.length})` : node.label;
+                  return (
+                    <div
+                      key={`${node.id}_${bIdx}`}
+                      className={`bbox-overlay bbox-${node.nodeType} ${selected ? "bbox-selected" : ""}`}
+                      style={{ left, top, width, height }}
+                      onMouseDown={(e) => handleBoxMouseDown(e, node, bIdx, "move")}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <span className="bbox-tag">{tag}</span>
+                      <span
+                        className="bbox-handle"
+                        onMouseDown={(e) => handleBoxMouseDown(e, node, bIdx, "se")}
+                      />
+                    </div>
+                  );
+                });
               })}
             </div>
           ) : (
@@ -645,7 +742,7 @@ export function App() {
 
         <section className="card">
           <div className="card-head">
-            <h2>2. Extracted Questions ({questionNodes.length})</h2>
+            <h2>2. Extracted Hierarchy ({totalQuestions} Q)</h2>
             <button
               className="btn btn-sm"
               disabled={!pages.some((p) => p.result !== null)}
@@ -689,41 +786,7 @@ export function App() {
             </div>
           ) : null}
 
-          <ul className="node-list">
-            {activeNodes.map((node) => {
-              const box = node.bboxes[0];
-              return (
-                <li
-                  key={node.id}
-                  className={`node-item ${selectedIds.includes(node.id) ? "node-item-selected" : ""}`}
-                  onClick={() => setSelectedIds([node.id])}
-                >
-                  <div className="node-head">
-                    <strong>{node.label}</strong>
-                    <div className="node-actions">
-                      <span className="pill">{node.nodeType}</span>
-                      {activeSlot && box ? (
-                        <button
-                          className="btn btn-xs"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void exportQuestionCropPng(
-                              activeSlot.asset.imageData,
-                              box,
-                              `p${activeSlot.asset.pageIndex + 1}_${node.id}.png`,
-                            );
-                          }}
-                        >
-                          PNG
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-                  <p className="node-text">{node.text || "(figure / manual box)"}</p>
-                </li>
-              );
-            })}
-          </ul>
+          <ul className="node-list">{activeNodes.map((node) => renderTreeNode(node, 0))}</ul>
         </section>
       </main>
     </div>

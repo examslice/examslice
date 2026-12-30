@@ -5,6 +5,7 @@ import {
   attachOcrAndSplitMergedBlocks,
   bboxIoa,
   bboxIou,
+  countQuestions,
   deleteQuestionNode,
   groupBlocksDeterministic,
   mergeQuestionNodes,
@@ -24,7 +25,7 @@ describe("@examslice/core geometry", () => {
   });
 });
 
-describe("@examslice/core ordering, anti-merge & grouping", () => {
+describe("@examslice/core ordering, anti-merge & hierarchical grouping", () => {
   it("orders a two-column exam left column first then right column", () => {
     const blocks: AtomicBlock[] = [
       { id: "B1", blockType: "text", bbox: [560, 100, 960, 180], text: "3. Right first", confidence: 0.99 },
@@ -51,47 +52,85 @@ describe("@examslice/core ordering, anti-merge & grouping", () => {
     expect(ordered.map((b) => b.id)).toEqual(["Q1", "Q1_L", "Q1_R", "Q2", "Q2_L", "Q2_R"]);
   });
 
-  it("filters exam cover title and notice bullets before the first section", () => {
+  it("builds section -> question -> sub_question hierarchy and filters exam preambles", () => {
     const blocks: AtomicBlock[] = [
       { id: "H1", blockType: "header", bbox: [40, 10, 960, 40], text: "2026 模拟卷", confidence: 0.95 },
       { id: "T0", blockType: "title", bbox: [120, 50, 880, 95], text: "2026年普通高等学校招生统一模拟考试", confidence: 0.98 },
       { id: "N0", blockType: "text", bbox: [40, 105, 900, 135], text: "注意事项：", confidence: 0.97 },
       { id: "N1", blockType: "text", bbox: [40, 140, 900, 170], text: "1. 答题前，考生务必将姓名填写在答题卡上。", confidence: 0.97 },
-      { id: "N2", blockType: "text", bbox: [40, 175, 900, 205], text: "2. 考试结束后将试卷交回。", confidence: 0.97 },
       { id: "S1", blockType: "title", bbox: [40, 220, 400, 250], text: "一、选择题", confidence: 0.98 },
       { id: "B1", blockType: "text", bbox: [40, 260, 460, 310], text: "1. 已知集合 A = {1, 2}", confidence: 0.98 },
       { id: "B2", blockType: "text", bbox: [40, 315, 460, 350], text: "A. 1   B. 2   C. 3   D. 4", confidence: 0.97 },
       { id: "B3", blockType: "text", bbox: [40, 370, 460, 420], text: "2. 解答下列问题", confidence: 0.98 },
-      { id: "B4", blockType: "text", bbox: [40, 425, 460, 470], text: "(1) 求函数定义域", confidence: 0.97 },
-      { id: "F1", blockType: "figure", bbox: [100, 480, 300, 610], text: "", confidence: 0.96 },
+      { id: "B4", blockType: "text", bbox: [40, 425, 460, 465], text: "(1) 求函数定义域", confidence: 0.97 },
+      { id: "B5", blockType: "text", bbox: [40, 470, 460, 510], text: "(2) 求函数值域", confidence: 0.97 },
+      { id: "F1", blockType: "figure", bbox: [100, 520, 300, 610], text: "", confidence: 0.96 },
     ];
 
     const { nodes, ignoredBlockIds } = groupBlocksDeterministic(blocks);
-    expect(ignoredBlockIds).toEqual(["H1", "T0", "N0", "N1", "N2"]);
-    expect(nodes).toHaveLength(3);
+    expect(ignoredBlockIds).toEqual(["H1", "T0", "N0", "N1"]);
+    expect(nodes).toHaveLength(1);
     expect(nodes[0]?.nodeType).toBe("section");
-    expect(nodes[1]?.blockIds).toEqual(["B1", "B2"]);
-    expect(nodes[2]?.blockIds).toEqual(["B3", "B4", "F1"]);
-    expect(nodes[2]?.figureBboxes).toHaveLength(1);
+    expect(nodes[0]?.children).toHaveLength(2);
+    expect(countQuestions(nodes)).toBe(2);
+
+    const q1 = nodes[0]?.children[0];
+    const q2 = nodes[0]?.children[1];
+    expect(q1?.blockIds).toEqual(["B1", "B2"]);
+    expect(q2?.blockIds).toEqual(["B3", "B4", "B5", "F1"]);
+    expect(q2?.children).toHaveLength(2);
+    expect(q2?.children[0]?.nodeType).toBe("sub_question");
+    expect(q2?.children[0]?.label).toBe("(1)");
+    expect(q2?.children[1]?.label).toBe("(2)");
   });
 
-  it("splits merged layout text blocks along monotonic question numbers without splitting options", () => {
+  it("produces per-column bboxes for cross-column questions and recognizes workbook banners & 6（标签）", () => {
+    const blocks: AtomicBlock[] = [
+      { id: "S1", blockType: "title", bbox: [40, 100, 440, 140], text: "基础培优题", confidence: 0.98, columnIndex: 0 },
+      { id: "S1_sub", blockType: "text", bbox: [40, 145, 440, 175], text: "挖掘教材，高于教材", confidence: 0.95, columnIndex: 0 },
+      { id: "Q3_a", blockType: "text", bbox: [40, 820, 440, 900], text: "3. 如图，直线AB、CD相交...", confidence: 0.98, columnIndex: 0 },
+      { id: "Q3_b", blockType: "text", bbox: [540, 100, 940, 180], text: "则∠1的度数为___", confidence: 0.97, columnIndex: 1 },
+      { id: "S2", blockType: "title", bbox: [540, 220, 940, 260], text: "だ 能力提升题", confidence: 0.96, columnIndex: 1 },
+      { id: "Q6", blockType: "text", bbox: [540, 280, 940, 380], text: "6（综合与实践）如图，取两根木条", confidence: 0.98, columnIndex: 1 },
+    ];
+
+    const { nodes } = groupBlocksDeterministic(blocks);
+    expect(nodes).toHaveLength(2);
+    expect(nodes[0]?.nodeType).toBe("section");
+    expect(nodes[0]?.children).toHaveLength(1);
+    const q3 = nodes[0]?.children[0];
+    expect(q3?.label).toBe("第3题");
+    // Two separate per-column bboxes instead of one giant page-wide rectangle!
+    expect(q3?.bboxes).toHaveLength(2);
+    expect(q3?.bboxes[0]?.[2]).toBeLessThanOrEqual(450);
+    expect(q3?.bboxes[1]?.[0]).toBeGreaterThanOrEqual(530);
+
+    expect(nodes[1]?.nodeType).toBe("section");
+    expect(nodes[1]?.children).toHaveLength(1);
+    expect(nodes[1]?.children[0]?.label).toBe("第6题");
+  });
+
+  it("assigns OCR lines 1-to-1 without duplicating text across overlapping formula/text blocks", () => {
     const layoutBlocks: AtomicBlock[] = [
       { id: "L1", blockType: "text", bbox: [40, 100, 480, 320], text: "", confidence: 0.95 },
+      { id: "L2", blockType: "formula", bbox: [50, 145, 220, 175], text: "", confidence: 0.91 },
     ];
     const ocrLines: OcrLine[] = [
       { bbox: [45, 105, 460, 135], text: "1. First question stem", confidence: 0.98 },
-      { bbox: [45, 145, 460, 175], text: "A. 1  B. 2  C. 3  D. 4", confidence: 0.97 },
+      { bbox: [50, 145, 220, 175], text: "A. 1  B. 2  C. 3  D. 4", confidence: 0.97 },
       { bbox: [45, 200, 460, 230], text: "2. Second question stem", confidence: 0.98 },
-      { bbox: [45, 240, 460, 270], text: "(1) Sub-question stays attached", confidence: 0.96 },
+      { bbox: [45, 240, 460, 270], text: "(1) Sub-question becomes child block", confidence: 0.96 },
     ];
 
     const blocks = attachOcrAndSplitMergedBlocks(layoutBlocks, ocrLines, true);
-    expect(blocks).toHaveLength(2);
+    expect(blocks).toHaveLength(3);
     expect(blocks[0]?.text).toContain("1. First question stem");
     expect(blocks[0]?.text).toContain("A. 1");
     expect(blocks[1]?.text).toContain("2. Second question stem");
-    expect(blocks[1]?.text).toContain("(1) Sub-question");
+    expect(blocks[2]?.text).toContain("(1) Sub-question");
+    // Ensure A. 1 was not duplicated
+    const joinedAll = blocks.map((b) => b.text).join("\n");
+    expect(joinedAll.match(/A\. 1/g)?.length).toBe(1);
   });
 
   it("supports interactive node bbox update, merge, delete and manual addition", () => {

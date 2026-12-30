@@ -1,4 +1,4 @@
-import { bboxIoa, unionBboxes } from "./geometry.js";
+import { bboxArea, bboxIoa, unionBboxes } from "./geometry.js";
 import type { AtomicBlock, BBox } from "./types.js";
 
 export interface OcrLine {
@@ -7,12 +7,16 @@ export interface OcrLine {
   confidence: number;
 }
 
+/**
+ * Matches top-level Arabic question starts, including bold workbook numbering followed
+ * directly by parenthesized tags like `6（综合与实践）` or `4（教材P7变式）`.
+ */
 const TOP_LEVEL_ARABIC_Q_RE =
-  /^\s*(?:[（(]\s*[A-Za-z]?\s*[)）]?\s*)?(\d{1,3})\s*([、.．)）])(?!\d)/;
+  /^\s*(?:[（(]\s*[A-Za-z]?\s*[)）]?\s*)?(\d{1,3})\s*(?:([、.．)）])|(?=[（(【\[]))(?!\d)/;
 const CHOICE_OPTION_RE = /^\s*[A-H]\s*[.、．)）](?!\s*\d{1,2}\s*[.、．])/;
 const SUBQUESTION_RE = /^\s*(?:[（(]\s*\d{1,3}\s*[)）]|[①②③④⑤⑥⑦⑧⑨⑩])/;
 const SECTION_START_RE =
-  /^\s*(?:[一二三四五六七八九十]+[、.．]|第\s*[一二三四五六七八九十\d]+\s*[部分节大题])/;
+  /^\s*(?:[一二三四五六七八九十]+[、.．]|第\s*[一二三四五六七八九十\d]+\s*[部分节大题]|知识点\s*[一二三四五六七八九十\d]+|.{0,3}(?:基础|能力|素养|综合|拓展|真题|高频|重难)(?:培优|提升|巩固|过关|演练|训练|探究|突破)题?)/;
 
 function medianLineHeight(lines: readonly OcrLine[]): number {
   const heights = lines
@@ -55,9 +59,41 @@ function groupLinesIntoVisualRows(lines: readonly OcrLine[], medianH: number): O
 }
 
 /**
- * Attaches OCR lines to detected layout blocks and applies basic vertical line-level
- * anti-merge splitting when an oversized `text` / `title` block contains multiple
- * monotonic top-level Arabic questions (refusing to split on options or sub-questions).
+ * Drops inline `formula` / `other` layout boxes that are almost completely contained
+ * inside a `text` / `title` / `caption` block so OCR lines are never duplicated.
+ */
+function deduplicateContainedLayoutBlocks(blocks: readonly AtomicBlock[]): AtomicBlock[] {
+  return blocks.filter((blk, idx) => {
+    if (blk.blockType === "figure" || blk.blockType === "table") {
+      return true;
+    }
+    const blkArea = bboxArea(blk.bbox);
+    for (let j = 0; j < blocks.length; j += 1) {
+      if (j === idx) continue;
+      const other = blocks[j];
+      if (!other) continue;
+      if (other.blockType === "figure" || other.blockType === "table") continue;
+      const otherArea = bboxArea(other.bbox);
+      if (otherArea > blkArea * 1.15 && bboxIoa(blk.bbox, other.bbox) >= 0.82) {
+        // Inline formula or sub-text box inside a larger text/title block -> drop redundant child box
+        return false;
+      }
+    }
+    return true;
+  });
+}
+
+function blockTypePriority(bt: AtomicBlock["blockType"]): number {
+  if (bt === "text" || bt === "title" || bt === "caption") return 3;
+  if (bt === "table" || bt === "formula") return 2;
+  if (bt === "header" || bt === "footer") return 1;
+  return 0; // figure / other
+}
+
+/**
+ * Attaches each OCR line 1-to-1 to its best-matching layout block (preventing duplicate text)
+ * and applies vertical line-level anti-merge splitting on top-level questions, section banners,
+ * and explicit sub-question boundaries so nesting can be constructed cleanly downstream.
  */
 export function attachOcrAndSplitMergedBlocks(
   layoutBlocks: readonly AtomicBlock[],
@@ -65,7 +101,6 @@ export function attachOcrAndSplitMergedBlocks(
   enableAntiMergeSplit = true,
 ): AtomicBlock[] {
   if (layoutBlocks.length === 0) {
-    // Fallback: synthesize atomic blocks directly from OCR lines when layout yields nothing
     return ocrLines.map((ln, idx) => ({
       id: `B${idx + 1}`,
       blockType: "text",
@@ -75,21 +110,46 @@ export function attachOcrAndSplitMergedBlocks(
     }));
   }
 
+  const dedupedLayout = deduplicateContainedLayoutBlocks(layoutBlocks);
   const medianH = medianLineHeight(ocrLines);
+
+  // Assign each OCR line to AT MOST ONE best layout block (1-to-1) to eliminate duplicate text.
+  const linesByBlock = new Map<number, OcrLine[]>();
   const usedLineIdx = new Set<number>();
+
+  for (let i = 0; i < ocrLines.length; i += 1) {
+    const ln = ocrLines[i];
+    if (!ln) continue;
+    let bestBlkIdx = -1;
+    let bestScore = 0;
+
+    for (let bIdx = 0; bIdx < dedupedLayout.length; bIdx += 1) {
+      const blk = dedupedLayout[bIdx];
+      if (!blk) continue;
+      const ioa = bboxIoa(ln.bbox, blk.bbox);
+      if (ioa < 0.45) continue;
+      const score = ioa + blockTypePriority(blk.blockType) * 0.05;
+      if (score > bestScore) {
+        bestScore = score;
+        bestBlkIdx = bIdx;
+      }
+    }
+
+    if (bestBlkIdx >= 0) {
+      usedLineIdx.add(i);
+      const list = linesByBlock.get(bestBlkIdx) ?? [];
+      list.push(ln);
+      linesByBlock.set(bestBlkIdx, list);
+    }
+  }
+
   const out: AtomicBlock[] = [];
   let seq = 0;
 
-  for (const blk of layoutBlocks) {
-    const contained: OcrLine[] = [];
-    for (let i = 0; i < ocrLines.length; i += 1) {
-      const ln = ocrLines[i];
-      if (!ln) continue;
-      if (bboxIoa(ln.bbox, blk.bbox) >= 0.45) {
-        contained.push(ln);
-        usedLineIdx.add(i);
-      }
-    }
+  for (let bIdx = 0; bIdx < dedupedLayout.length; bIdx += 1) {
+    const blk = dedupedLayout[bIdx];
+    if (!blk) continue;
+    const contained = linesByBlock.get(bIdx) ?? [];
 
     if (contained.length === 0) {
       seq += 1;
@@ -111,7 +171,7 @@ export function attachOcrAndSplitMergedBlocks(
     }
 
     const blockLeftX = Math.min(...contained.map((l) => l.bbox[0]));
-    const leftMarginTol = Math.max(medianH * 1.4, 24);
+    const leftMarginTol = Math.max(medianH * 1.5, 28);
     const groups: OcrLine[][] = [];
     let currentGroup: OcrLine[] = [];
     let prevQNum: number | null = null;
@@ -122,14 +182,19 @@ export function attachOcrAndSplitMergedBlocks(
       const joined = row.map((l) => l.text.trim()).join(" ").trim();
       const firstLine = row[0];
       const rowLeftX = firstLine ? firstLine.bbox[0] : blockLeftX;
-      const isOptionOrSubq = CHOICE_OPTION_RE.test(joined) || SUBQUESTION_RE.test(joined);
-      const isSection = !isOptionOrSubq && SECTION_START_RE.test(joined);
-      const arabicMatch = !isOptionOrSubq ? TOP_LEVEL_ARABIC_Q_RE.exec(joined) : null;
+      const isChoice = CHOICE_OPTION_RE.test(joined);
+      const isSubq = SUBQUESTION_RE.test(joined);
+      const isSection = !isChoice && !isSubq && SECTION_START_RE.test(joined);
+      const arabicMatch = !isChoice && !isSubq ? TOP_LEVEL_ARABIC_Q_RE.exec(joined) : null;
       const candNum = arabicMatch ? Number.parseInt(arabicMatch[1] ?? "0", 10) : null;
 
       let startsNew = false;
-      if (rIdx > 0 && !isOptionOrSubq) {
+      if (rIdx > 0 && !isChoice) {
         if (isSection) {
+          startsNew = true;
+        } else if (isSubq && rowLeftX - blockLeftX <= leftMarginTol * 1.4) {
+          // Split explicit `(1)` / `(2)` / `①` into separate child-ready blocks;
+          // `groupBlocksDeterministic` nests them under the parent question's `children`.
           startsNew = true;
         } else if (
           candNum !== null &&
@@ -150,7 +215,7 @@ export function attachOcrAndSplitMergedBlocks(
         currentGroup.push(...row);
       }
 
-      if (candNum !== null && candNum > 0 && candNum <= 200 && !isOptionOrSubq) {
+      if (candNum !== null && candNum > 0 && candNum <= 200 && !isChoice && !isSubq) {
         if (rIdx === 0 || startsNew) {
           prevQNum = candNum;
         }
@@ -186,7 +251,7 @@ export function attachOcrAndSplitMergedBlocks(
     }
   }
 
-  // Recover high-confidence OCR lines that fell outside all layout boxes (e.g. missed short stem/number)
+  // Recover high-confidence OCR lines outside all layout boxes
   for (let i = 0; i < ocrLines.length; i += 1) {
     if (usedLineIdx.has(i)) continue;
     const ln = ocrLines[i];
