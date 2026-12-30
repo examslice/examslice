@@ -1,54 +1,87 @@
 # ExamSlice
 
-Local-first **WebGPU** exam-paper question splitting engine that runs directly in the browser — zero backend required, 100% private by default, with optional BYOK (Bring-Your-Own-Key) VLM refinement and one-line upgrade to Commercial Pro Cloud.
+<p align="center">
+  <strong>Local-first WebGPU exam-paper &amp; PDF question splitting engine for the browser</strong><br/>
+  Zero backend · 100% private on-device inference · WebGPU + WASM fallback · Optional BYOK VLM &amp; Pro Cloud
+</p>
 
-> 面向浏览器的本地优先 WebGPU 试卷切题引擎：零后端、100% 本地隐私推理，支持 WebGPU → WASM 自动降级、浏览器端框选微调导出与可选 VLM 精修。
+<p align="center">
+  <a href="./README.zh-CN.md">简体中文</a> ·
+  <a href="./docs/open-source-plan.md">Architecture &amp; Roadmap</a> ·
+  <a href="./docs/m1-benchmark-report.md">M1 Benchmark Report</a> ·
+  <a href="./LICENSE">Apache-2.0 License</a>
+</p>
 
-## Features
+---
 
-- **In-Browser WebGPU + WASM Fallback (`@examslice/webgpu`)**: Runs Apache-2.0 FP16 ONNX models (`PP-DocLayout-Plus-L` + `PP-OCRv5` with aspect-ratio-bucketed batched recognition) inside a browser Web Worker via `onnxruntime-web`, with automatic WASM fallback.
-- **Zero-Dependency Splitting Core (`@examslice/core`)**: Pure TypeScript geometry primitives, basic line-level anti-merge splitting, multi-column reading order, exam preamble filtering, and interactive box-editing helpers.
-- **OPFS Local Model Cache & SHA-256 Verification**: Downloads FP16 ONNX weights once from Hugging Face or ModelScope mirrors and caches them locally in the Origin Private File System.
-- **Multi-Page PDF & Interactive Studio (`apps/studio`)**: Renders multi-page PDFs locally with `pdfjs-dist` (zero upload), supports drag/resize/merge/delete box editing, and exports per-question PNG crops or multi-page JSON.
-- **BYOK VLM & One-Line Pro Cloud Upgrade**: Connect any OpenAI-compatible VLM (`OpenAI` / `Qwen` / `Ollama` / `vLLM`), or switch seamlessly to `createExamSlicer({ mode: "pro", pro: { apiKey } })` for 97%+ zero-edit accuracy.
+## Why ExamSlice?
 
-## Workspace Layout
+Most exam-paper splitting tools require uploading student or school papers to a cloud server, paying per page, or maintaining heavy Python/GPU backends. **ExamSlice** runs Apache-2.0 FP16 ONNX models (`PP-DocLayout-Plus-L` + `PP-OCRv5`) directly inside a browser **Web Worker** using **WebGPU** (with automatic **WASM** fallback):
 
-| Package / App | npm Name | Description |
-| :--- | :--- | :--- |
-| `packages/core` | `@examslice/core` | Pure TypeScript types, geometry math, anti-merge, column ordering, grouping & box editors |
-| `packages/webgpu` | `@examslice/webgpu` | Browser WebGPU/WASM ONNX pipeline (`PP-DocLayout` + `PP-OCRv5`), OPFS cache & Web Worker |
-| `packages/examslice` | `examslice` | Unified SDK entry package (`pnpm add examslice`) + `examslice/worker` |
-| `apps/studio` | `@examslice/studio` | Vite + React + TypeScript interactive local WebGPU workbench |
-| `models/manifest.json` | — | Verified FP16 ONNX manifest & SHA-256 checksums (weights hosted on Hugging Face / ModelScope) |
+- **100% Local & Private by Default**: Images and multi-page PDFs stay on the user's device.
+- **OPFS Persistent Model Cache**: Downloads FP16 ONNX weights once (verified via SHA-256) from Hugging Face or ModelScope mirrors and caches them locally.
+- **Interactive Box Editing & Export**: Drag, resize, merge, delete, or add question boxes in the browser, then export clean per-question PNG crops or structured JSON.
+- **Smooth Accuracy Ladder**: Use free local WebGPU for standard printed exams, plug in any OpenAI-compatible **BYOK VLM** (`OpenAI` / `Qwen` / `Ollama` / `vLLM`), or switch in one line to **ExamSlice Pro Cloud** (`mode: "pro"`) for 97%+ zero-edit accuracy.
 
-## SDK Usage
+---
+
+## Open-Source vs Commercial Pro Benchmark
+
+Measured on a 12-page multi-subject validation benchmark (`ccace/chinese-exam-question-regions`, 64 ground-truth questions):
+
+| Edition / Engine | Math | Physics | Biology | Chinese | English | Overall F1@50 | Key Capabilities |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| **ExamSlice OSS (`mode: "local"`, 0 VLM)** | **100.0%** | **100.0%** | 73.2% | 58.8% | 52.2% | **78.8%** | Free local WebGPU/WASM, PDF rendering, interactive box editor, PNG/JSON export |
+| **ExamSlice OSS + BYOK VLM** | 95%+ | 95%+ | 85%+ | 85%+ | 85%+ | **~88–94%** | Bring your own OpenAI-compatible VLM or local Ollama |
+| **Commercial Pro (`mode: "pro"`)** | **98%+** | **98%+** | **97%+** | **96%+** | **96%+** | **97.7%** | Finetuned SoM LoRA VLM, handwriting erasure, dual-source LaTeX transcription, answer-sheet auto-backfill, editable OMML Word export |
+
+---
+
+## Quick Start (SDK)
+
+```bash
+pnpm add examslice
+```
 
 ```ts
 import { createExamSlicer } from "examslice";
 
+// 1. Default: 100% local browser WebGPU/WASM (free, zero upload)
 const slicer = createExamSlicer({
-  mode: "local", // 100% browser-local WebGPU/WASM (default)
+  mode: "local",
   mirror: "huggingface", // or "modelscope" for CN mirror
 });
 
 const result = await slicer.sliceImage(imageData, {
   enableOcr: true,
   enableAntiMergeSplit: true,
-  ocrRecBatchSize: 8,
   onProgress: (ev) => console.log(ev.stage, ev.message),
 });
 
-// Optional: 1-line upgrade to Commercial Pro Cloud (97%+ accuracy, handwriting erasure, LaTeX/Word)
+console.log(result.nodes);
+
+// 2. Optional: 1-line upgrade to Commercial Pro Cloud (same PageSliceResult schema)
 const proSlicer = createExamSlicer({
   mode: "pro",
   pro: { apiKey: "pk_live_..." },
 });
-
-console.log(result.nodes, proSlicer.mode);
 ```
 
-## Quick Start
+---
+
+## Workspace Layout
+
+| Package / App | npm Name | Description |
+| :--- | :--- | :--- |
+| `packages/core` | `@examslice/core` | Zero-dependency TS geometry, column ordering, basic anti-merge, grouping & box editors |
+| `packages/webgpu` | `@examslice/webgpu` | `onnxruntime-web` WebGPU/WASM pipeline (`PP-DocLayout` + `PP-OCRv5`), OPFS cache, Worker, BYOK VLM & Pro client |
+| `packages/examslice` | `examslice` | Unified SDK entry (`examslice` + `examslice/worker`) |
+| `apps/studio` | `@examslice/studio` | Vite + React local WebGPU & multi-page PDF studio workbench |
+| `models/manifest.json` | — | Verified FP16 ONNX manifest & SHA-256 checksums (weights hosted on Hugging Face / ModelScope) |
+
+---
+
+## Local Development
 
 ```bash
 pnpm install
@@ -58,13 +91,8 @@ pnpm build
 pnpm dev
 ```
 
-Open `http://localhost:4173` to launch **ExamSlice Studio**. During local development, Vite serves any ONNX files placed under `./models/` at `/models/*` automatically.
+Open `http://localhost:4173` to launch **ExamSlice Studio**. During local development, Vite automatically serves any ONNX files in `./models/` under `/models/*` with `COOP/COEP` headers enabled.
 
-## Docs
+## License & Attributions
 
-- [Open-Source Plan & Open-Core Roadmap](./docs/open-source-plan.md)
-- [M1 FP16 ONNX Parity, ORT-Web & Zero-VLM Baseline Report](./docs/m1-benchmark-report.md)
-
-## License
-
-Licensed under the [Apache License 2.0](./LICENSE).
+Licensed under the [Apache License 2.0](./LICENSE). See [NOTICE](./NOTICE) for upstream model and runtime attributions.
