@@ -309,6 +309,29 @@ body {
   z-index: 3;
 }
 
+.bbox-figure {
+  position: absolute;
+  border: 2px dashed #fb7185;
+  background: rgba(251, 113, 133, 0.1);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.bbox-figure-tag {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  background: rgba(190, 18, 60, 0.9);
+  color: #fff1f2;
+  border: none;
+  font-size: 0.66rem;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-bottom-left-radius: 4px;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
 .bbox-selected {
   border: 2px solid #f59e0b;
   background: rgba(245, 158, 11, 0.18);
@@ -480,6 +503,24 @@ body {
 .pill-stitch {
   background: rgba(245, 158, 11, 0.18);
   color: #fde68a;
+}
+
+.pill-figure {
+  background: rgba(251, 113, 133, 0.18);
+  color: #fda4af;
+}
+
+.figure-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.btn-figure {
+  background: rgba(190, 18, 60, 0.22);
+  border-color: rgba(251, 113, 133, 0.45);
+  color: #fecdd3;
 }
 
 .node-text {
