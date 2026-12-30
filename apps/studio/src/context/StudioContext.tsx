@@ -17,8 +17,9 @@ export function getLocaleFromPath(pathname: string): Locale {
 }
 
 export function stripLocalePrefix(pathname: string): string {
-  const stripped = pathname.replace(/^\/zh-cn(?=\/|$)/i, "");
-  return stripped.startsWith("/") ? stripped || "/" : `/${stripped}`;
+  const stripped = pathname.replace(/^\/zh-cn(?=\/|$)/i, "").replace(/\/+$/, "");
+  if (!stripped) return "/";
+  return stripped.startsWith("/") ? stripped : `/${stripped}`;
 }
 
 export function buildLocalizedPath(pathWithQuery: string, locale: Locale): string {
