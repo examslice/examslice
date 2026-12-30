@@ -1,14 +1,15 @@
 # ExamSlice
 
 <p align="center">
-  <strong>面向浏览器的本地优先 WebGPU 试卷与 PDF 切题引擎</strong><br/>
-  零后端部署 · 100% 本地隐私推理 · WebGPU → WASM 自动降级 · 支持 BYOK VLM 与商业 Pro 一行升级
+  <strong>面向浏览器的本地优先 WebGPU 试卷切题与多级嵌套引擎</strong><br/>
+  零后端部署 · 100% 本地隐私推理 · 纯 2D 版面图网络 · WebGPU → WASM 自动降级
 </p>
 
 <p align="center">
   <a href="./README.md">English</a> ·
-  <a href="./docs/open-source-plan.md">开源方案与路线图</a> ·
-  <a href="./docs/m1-benchmark-report.md">M1 精度与算子报告</a> ·
+  <a href="./docs/sdk-guide.md">SDK 与架构文档</a> ·
+  <a href="./docs/editions-comparison.md">开源版 vs 商用版对比</a> ·
+  <a href="./docs/m1-benchmark-report.md">精度评测报告</a> ·
   <a href="./LICENSE">Apache-2.0 协议</a>
 </p>
 
@@ -16,22 +17,58 @@
 
 ## 核心特性
 
-- **纯浏览器 WebGPU / WASM 本地切题**：基于 `onnxruntime-web` 在 Web Worker 内运行 Apache-2.0 FP16 ONNX 模型（`PP-DocLayout-Plus-L` + `PP-OCRv5` + 自研 3.4 MB 2D 空间神经层级分组模型 `ExamSliceLayoutGrouper`），常规试卷图片与多页 PDF 全程停留在本地设备，零上传、零关键词硬编码。
-- **OPFS 本地模型缓存与 SHA-256 校验**：支持 Hugging Face 与 ModelScope（国内镜像）按需拉取，首次下载后缓存在浏览器 OPFS，二次打开零流量。
-- **多页 PDF 与交互式框选微调（Studio）**：内置 `pdfjs-dist` 本地渲染多页 PDF，支持画布拖拽移动、缩放、Shift 多选合并、删框、手动补框，以及单题 PNG 裁图与 JSON 导出。
-- **平滑精度阶梯**：默认零 VLM 即可免费搞定常规印刷卷；复杂卷可自带任意 OpenAI 兼容 VLM Key（OpenAI / Qwen / Ollama / vLLM），或一行配置升级到 **ExamSlice Pro Cloud**（`mode: "pro"`）。
+- **聚焦纯视觉分割与多级嵌套**：直接输出 `大题分节（section）→ 材料/主试题（material / question）→ 嵌套小问（sub_question）→ 关联附图（figureBboxes）` 多级树结构，远离冗杂 OCR 文本干扰。
+- **纯 2D 版面图神经网络（`3.35 MB` FP16）**：内置置换不变的 2D Layout-Graph Transformer 与无参 **递归 XY-Cut**，零 1/2 栏硬编码假设，原生支持单栏、双栏、A3 三栏、65/35 非对称教辅与跨栏续接。
+- **100% 浏览器本地 WebGPU / WASM**：基于 `onnxruntime-web` 在 Web Worker 内离线执行，试卷图片与多页 PDF 全程不离开用户设备；权重经 SHA-256 校验后持久化缓存在浏览器 OPFS。
+- **现代化 Studio 演示工作台**：基于 React + shadcn/ui + Tailwind CSS 构建，内置 3 套一键演示卷，支持拖拽/缩放/合并/删框、双向联动高亮及单题 PNG / 附图 PNG / 嵌套树 JSON 一键导出。
 
 ---
 
-## 开源版 vs 商业 Pro 实测对比
+## 流水线架构
 
-基于 12 页多学科真值验证集（`ccace/chinese-exam-question-regions`，共 64 道真值题）实测数据：
+```text
+试卷图片 / PDF 渲染画布（RGBA ImageData）
+  │
+  ▼  Stage 1：PP-DocLayout-Plus-L（FP16 ONNX，62.4 MB）
+原子版面检测块（文本 / 标题 / 公式 / 表格 / 插图 / 图注）
+  │
+  ▼  Stage 2：内部行级题号线索防黏连拆分
+拆分后的独立原子块（界面保持纯视觉分割，无 OCR 噪声堆砌）
+  │
+  ▼  Stage 3：纯 2D 版面图神经网络（examslice_grouper_fp16.onnx，3.35 MB）
+联合预测 2D 节点角色 + 2D 父子归属边 + 反对称 2D 两两阅读顺序
+  │
+  ▼  Stage 4：递归 XY-Cut + 2D Kahn 拓扑树解码（@examslice/core）
+多级嵌套 QuestionNode[] 树（大题 → 主试题 → 小问 → 附图 + 跨栏多段 bboxes）
+```
 
-| 版本 / 引擎 | 数学 | 物理 | 生物 | 语文 | 英语 | 综合 F1@50 | 核心能力 |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **ExamSlice 开源版（`mode: "local"`，纯 2D 空间图模型，零 VLM）** | **100.0%** | **100.0%** | **90.5%** | 40.0% | **100.0%** | **88.2%** | 免费本地 WebGPU/WASM（热启动 ~1.1–1.6s/页）、纯 2D 空间图+递归 XY-Cut（支持任意多栏/非对称/混排）、附图独立裁图、多页 PDF 与交互改框 |
-| **ExamSlice 开源版 + BYOK VLM** | 95%+ | 95%+ | 85%+ | 85%+ | 85%+ | **~88–94%** | 自带 OpenAI 兼容 VLM 或本地 Ollama |
-| **商业 Pro 版（`mode: "pro"`）** | **98%+** | **98%+** | **97%+** | **96%+** | **96%+** | **97.7%** | 自训微调 SoM LoRA VLM、重度手写擦除、双源高精度 LaTeX 转录、尾页参考答案自动回填、可编辑 OMML Word 导出 |
+---
+
+## 开源版（ExamSlice）vs. 商用高精度版（Spilt）
+
+完整能力与部署选型对比详见 [docs/editions-comparison.md](./docs/editions-comparison.md)。
+
+### 1. 多学科真值实测精度对比
+
+基于 12 页多学科真值验证集（`ccace/chinese-exam-question-regions`，共 64 道真值题）：
+
+| 版本 / 引擎 | 数学 | 物理 | 英语 | 生物 | 语文长阅读 | 综合 F1@50 | Recall@50 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **ExamSlice 开源版（`mode: "local"`，零 VLM）** | **100.0%** | **100.0%** | **100.0%** | **90.5%** | 40.0% | **88.2%** | **93.8%** |
+| **ExamSlice 开源版 + BYOK VLM** *（SDK 钩子）* | 95%+ | 95%+ | 85%+ | 85%+ | 85%+ | **~88–94%** | ~95% |
+| **Spilt 商用高精度版（`mode: "pro"`）** | **98%+** | **98%+** | **96%+** | **97%+** | **96%+** | **97.7%** | **100.0%** |
+
+### 2. 核心维度对比
+
+| 对比维度 | ExamSlice 开源版（Apache-2.0） | Spilt 商用高精度版（云端 / 私有化） |
+| :--- | :--- | :--- |
+| **运行架构与隐私** | 100% 浏览器 WebGPU / WASM，原卷零上传、零服务器成本 | 云端弹性 API 或客户机房完全私有化 GPU 集群 |
+| **核心分组模型** | `PP-DocLayout-Plus-L` FP16 + `3.35 MB` 纯 2D 版面图网络 | 自研微调 `8B SoM LoRA VLM` + 云端强 VLM 动态复核路由 |
+| **分割与嵌套深度** | 单页内 `大题 → 主题 → 小问 → 附图` + 跨栏多段 `bboxes` | 深度多级嵌套 + **整本 PDF 跨页续题拼接** + 共享阅读材料引用 |
+| **多栏与异形排版** | 递归 XY-Cut + 2D 拓扑排序（支持 1/2/3+ 栏与 65/35 教辅） | **任意 K 栏并行高清 VLM** + 异形/杂志卡片整页强模型兜底 |
+| **手写 / 公式 / 文档还原** | 专注纯视觉切题与高清 PNG / JSON 裁剪 | 重度手写去痕、双源 LaTeX/表格转录、**可编辑 OMML Word / Markdown** |
+| **批量生产与题库闭环** | 浏览器内拖拽/缩放/合并/删框与单题 PNG 导出 | 200+ 页整本教辅断点续跑队列、**尾页参考答案自动回填**、题库入库与批阅 |
+| **典型适用场景** | 个人工具、前端插件、离线教学、隐私敏感轻量裁题 | 大型题库工厂、教研出版、校本作业平台与高并发阅卷系统 |
 
 ---
 
@@ -44,24 +81,31 @@ pnpm add examslice
 ```ts
 import { createExamSlicer } from "examslice";
 
-// 1. 默认：100% 浏览器本地 WebGPU/WASM（免费、零上传）
+// 1. 默认：100% 浏览器本地 WebGPU / WASM（免费、零上传）
 const slicer = createExamSlicer({
   mode: "local",
-  mirror: "modelscope", // 国内推荐 modelscope，海外推荐 huggingface
+  mirror: "modelscope", // 国内推荐 modelscope，海外推荐 huggingface，或传入 modelBaseUrl 自建镜像
+  preferredBackend: "auto",
 });
 
+// 2. 传入任意 <canvas>、图片或 pdfjs-dist 渲染的 RGBA ImageData
 const result = await slicer.sliceImage(imageData, {
-  enableOcr: true,
   enableAntiMergeSplit: true,
+  enableNeuralGrouper: true,
   onProgress: (ev) => console.log(ev.stage, ev.message),
 });
 
-// 2. 可选：一行代码平滑升级至商业 Pro Cloud（返回完全一致的 PageSliceResult）
-const proSlicer = createExamSlicer({
-  mode: "pro",
-  pro: { apiKey: "pk_live_..." },
-});
+// 3. 遍历大题 -> 主试题 -> 小问 -> 附图多级嵌套树
+for (const node of result.nodes) {
+  console.log(node.nodeType, node.label, {
+    segments: node.bboxes,
+    figures: node.figureBboxes,
+    children: node.children,
+  });
+}
 ```
+
+更完整的 Web Worker 接入、交互式改框 API、模型私有化托管与 `QuestionNode` 协议说明，请参阅 [docs/sdk-guide.md](./docs/sdk-guide.md)。
 
 ---
 
@@ -75,7 +119,7 @@ pnpm build
 pnpm dev
 ```
 
-浏览器打开 `http://localhost:4173` 即可体验 **ExamSlice Studio**。本地开发时 Vite 会自动将 `./models/` 目录挂载到 `/models/*` 并附带 `COOP/COEP` 响应头。
+浏览器访问 `http://localhost:4173` 即可启动 **ExamSlice Studio**。本地开发模式下，Vite 会自动将 `./models/` 目录挂载到 `/models/*` 并配置 `COOP/COEP` 响应头。
 
 ## 开源协议与致谢
 
