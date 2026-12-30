@@ -229,6 +229,7 @@ export function PlaygroundPage() {
           mode: "local",
           modelBaseUrl: modelSource === "local" ? "/models" : undefined,
           mirror: modelSource === "local" ? "huggingface" : modelSource,
+          wasmPaths: import.meta.env.PROD ? __ORT_WASM_CDN_URL__ : undefined,
           preferredBackend,
           verifySha256: true,
         },
