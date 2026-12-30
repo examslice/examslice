@@ -143,6 +143,55 @@ export function attachOcrAndSplitMergedBlocks(
     }
   }
 
+  // Second pass: attach orphan OCR lines that sit horizontally inside and vertically adjacent
+  // (e.g. stacked fraction numerators/superscripts protruding just above a text/formula block)
+  // directly into that layout block so they never spawn phantom standalone blocks.
+  const adjacentTolY = Math.max(medianH * 0.95, 22);
+  for (let i = 0; i < ocrLines.length; i += 1) {
+    if (usedLineIdx.has(i)) continue;
+    const ln = ocrLines[i];
+    if (!ln || !ln.text.trim()) continue;
+    const lnW = Math.max(ln.bbox[2] - ln.bbox[0], 1);
+    let bestBlkIdx = -1;
+    let bestGap = Infinity;
+
+    for (let bIdx = 0; bIdx < dedupedLayout.length; bIdx += 1) {
+      const blk = dedupedLayout[bIdx];
+      if (!blk) continue;
+      if (blk.blockType !== "text" && blk.blockType !== "formula" && blk.blockType !== "title") {
+        continue;
+      }
+      const horizOverlap =
+        Math.min(ln.bbox[2], blk.bbox[2]) - Math.max(ln.bbox[0], blk.bbox[0]);
+      if (horizOverlap < lnW * 0.6) continue;
+      // Vertical gap (negative means slight vertical overlap)
+      const vGap =
+        ln.bbox[3] < blk.bbox[1]
+          ? blk.bbox[1] - ln.bbox[3]
+          : ln.bbox[1] > blk.bbox[3]
+            ? ln.bbox[1] - blk.bbox[3]
+            : 0;
+      if (vGap <= adjacentTolY && vGap < bestGap) {
+        bestGap = vGap;
+        bestBlkIdx = bIdx;
+      }
+    }
+
+    if (bestBlkIdx >= 0) {
+      usedLineIdx.add(i);
+      const list = linesByBlock.get(bestBlkIdx) ?? [];
+      list.push(ln);
+      linesByBlock.set(bestBlkIdx, list);
+      const blk = dedupedLayout[bestBlkIdx];
+      if (blk) {
+        const expanded = unionBboxes([blk.bbox, ln.bbox]);
+        if (expanded) {
+          dedupedLayout[bestBlkIdx] = { ...blk, bbox: expanded };
+        }
+      }
+    }
+  }
+
   const out: AtomicBlock[] = [];
   let seq = 0;
 
@@ -208,7 +257,9 @@ export function attachOcrAndSplitMergedBlocks(
         }
       }
 
-      if (startsNew && currentGroup.length > 0) {
+      const curMinX =
+        currentGroup.length > 0 ? Math.min(...currentGroup.map((l) => l.bbox[0])) : blockLeftX;
+      if (startsNew && currentGroup.length > 0 && curMinX <= rowLeftX + leftMarginTol) {
         groups.push(currentGroup);
         currentGroup = [...row];
       } else {
@@ -228,9 +279,24 @@ export function attachOcrAndSplitMergedBlocks(
       groups.push(currentGroup);
     }
 
+    const formatRowsText = (rs: readonly OcrLine[][]): string => {
+      // If row 0 is a narrow stacked-fraction numerator floating far right of row 1,
+      // place row 1 first so the block's leading prefix (e.g. `(1)`) is preserved cleanly.
+      if (rs.length >= 2 && rs[0]?.[0] && rs[1]?.[0]) {
+        const r0x = rs[0][0].bbox[0];
+        const r1x = rs[1][0].bbox[0];
+        const r0Txt = rs[0].map((l) => l.text.trim()).join(" ");
+        if (r0x > r1x + leftMarginTol && r0Txt.length <= 16) {
+          const reordered = [rs[1], rs[0], ...rs.slice(2)];
+          return reordered.map((r) => r.map((l) => l.text.trim()).join(" ")).join("\n");
+        }
+      }
+      return rs.map((r) => r.map((l) => l.text.trim()).join(" ")).join("\n");
+    };
+
     if (groups.length <= 1) {
       seq += 1;
-      const text = rows.map((r) => r.map((l) => l.text.trim()).join(" ")).join("\n");
+      const text = formatRowsText(rows);
       out.push({ ...blk, id: `B${seq}`, text: text || blk.text });
       continue;
     }
@@ -239,7 +305,7 @@ export function attachOcrAndSplitMergedBlocks(
       const mergedBox = unionBboxes(grp.map((l) => l.bbox));
       if (!mergedBox) continue;
       const grpRows = groupLinesIntoVisualRows(grp, medianH);
-      const grpText = grpRows.map((r) => r.map((l) => l.text.trim()).join(" ")).join("\n");
+      const grpText = formatRowsText(grpRows);
       seq += 1;
       out.push({
         id: `B${seq}`,
