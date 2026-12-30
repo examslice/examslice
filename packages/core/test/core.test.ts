@@ -151,4 +151,32 @@ describe("@examslice/core ordering, anti-merge & hierarchical grouping", () => {
     const afterDelete = deleteQuestionNode(withManual, "Q1");
     expect(afterDelete).toHaveLength(1);
   });
+
+  it("marks centered gutter-crossing titles as columnIndex=-1 and attaches stacked fraction numerators", () => {
+    const blocks: AtomicBlock[] = [
+      { id: "T1", blockType: "title", bbox: [520, 120, 760, 160], text: "6.1 Square Roots", confidence: 0.99 },
+      { id: "L1", blockType: "text", bbox: [100, 240, 560, 320], text: "1. Left col Q1", confidence: 0.99 },
+      { id: "L2", blockType: "text", bbox: [100, 360, 560, 440], text: "2. Left col Q2", confidence: 0.99 },
+      { id: "R1", blockType: "text", bbox: [680, 240, 1160, 320], text: "3. Right col Q3", confidence: 0.99 },
+      { id: "R2", blockType: "text", bbox: [680, 360, 1160, 440], text: "4. Right col Q4", confidence: 0.99 },
+    ];
+    const ordered = assignColumnsAndOrder(blocks, 1280);
+    expect(ordered[0]?.id).toBe("T1");
+    expect(ordered[0]?.columnIndex).toBe(-1);
+    expect(ordered[1]?.columnIndex).toBe(0);
+    expect(ordered[3]?.columnIndex).toBe(1);
+
+    const layoutBlocks: AtomicBlock[] = [
+      { id: "F1", blockType: "text", bbox: [680, 591, 1040, 629], text: "", confidence: 0.97 },
+    ];
+    const ocrLines: OcrLine[] = [
+      { bbox: [986, 575, 1026, 597], text: "225", confidence: 0.98 },
+      { bbox: [682, 595, 1037, 625], text: "(1)0.01; (2)(-3)^2; (3) 121", confidence: 0.98 },
+    ];
+    const merged = attachOcrAndSplitMergedBlocks(layoutBlocks, ocrLines, true);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]?.bbox[1]).toBe(575);
+    expect(merged[0]?.text.startsWith("(1)")).toBe(true);
+    expect(merged[0]?.text).toContain("225");
+  });
 });

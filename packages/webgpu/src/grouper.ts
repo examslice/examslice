@@ -444,7 +444,13 @@ export function decodeNeuralGroupTree(
     // section / material
     const prev = anchors.filter((a) => a < i && a > secFloor);
     const nearest = prev.length > 0 ? prev[prev.length - 1] : undefined;
-    if (nearest !== undefined) return [nearest];
+    if (nearest !== undefined) {
+      // Never merge a column-local section heading into a page-wide spanning title (col=-1)
+      if (kind === "section" && (blocks[nearest]?.columnIndex ?? 0) < 0 && blkCol >= 0) {
+        return [];
+      }
+      return [nearest];
+    }
     if (isFloatingVisual) {
       const nextSameCol = anchors.find(
         (a) => a > i && a <= i + 2 && (blocks[a]?.columnIndex ?? 0) === blkCol,
@@ -459,6 +465,13 @@ export function decodeNeuralGroupTree(
     let target: number | null = null;
     if (r === ROLE_I_SECTION) {
       target = pickBestTarget(i, n, attachLogits, filterProjectiveCandidates(i, sectionAnchors, "section"));
+      if (target === null) {
+        // Column-local section after a page-wide spanning title -> promote to its own section anchor
+        sectionAnchors.push(i);
+        sectionAnchors.sort((a, b) => a - b);
+        initAnchor(i);
+        target = i;
+      }
     } else if (r === ROLE_I_MATERIAL) {
       target = pickBestTarget(i, n, attachLogits, filterProjectiveCandidates(i, materialAnchors, "material"));
     } else if (r === ROLE_I_QUESTION) {
@@ -484,9 +497,22 @@ export function decodeNeuralGroupTree(
         }
       }
     } else if (r === ROLE_I_SUBQ) {
-      target = pickBestTarget(i, n, attachLogits, filterProjectiveCandidates(i, activeSubqAnchors, "subq"));
-      if (target === null) {
+      const curBlk = blocks[i];
+      const isChoiceOption = curBlk ? CHOICE_OPT_START_RE.test(curBlk.text.trim()) : false;
+      const subCands = filterProjectiveCandidates(i, activeSubqAnchors, "subq");
+      const subAnchorBlk = subCands[0] !== undefined ? blocks[subCands[0]] : undefined;
+      const subIsCircledStatement =
+        subAnchorBlk !== undefined &&
+        /^\s*[①②③④⑤⑥⑦⑧⑨⑩]/.test(subAnchorBlk.text.trim()) &&
+        !/[（(]\s*[)）]/.test(subAnchorBlk.text);
+      if (isChoiceOption && subIsCircledStatement) {
+        // Choice options A/B/C/D following ①②③④ statements belong to the parent question, not bullet ④
         target = pickBestTarget(i, n, attachLogits, filterProjectiveCandidates(i, questionAnchors, "question"));
+      } else {
+        target = pickBestTarget(i, n, attachLogits, subCands);
+        if (target === null) {
+          target = pickBestTarget(i, n, attachLogits, filterProjectiveCandidates(i, questionAnchors, "question"));
+        }
       }
     }
     if (target !== null) {
