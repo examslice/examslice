@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation & SDK Guide
+    url: https://github.com/examslice/examslice/blob/main/docs/sdk-guide.md
+    about: Check the SDK quickstart, Web Worker protocol, and FAQ before opening an issue.
+  - name: Open Source vs Commercial Pro
+    url: https://github.com/examslice/examslice/blob/main/docs/editions-comparison.md
+    about: Compare ExamSlice Open Source with Spilt Commercial Pro capabilities.
