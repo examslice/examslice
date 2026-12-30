@@ -188,3 +188,64 @@ export function prepareOcrRecTensor(
     dims: [1, 3, targetHeight, targetW],
   };
 }
+
+/**
+ * Packs a batch of cropped text-line strips into a single `[B, 3, 48, maxBatchW]`
+ * CHW tensor (BGR, [-1, 1], right-padded with 0s to a multiple of 8) for batched OCR Rec.
+ */
+export function prepareOcrRecBatchTensor(
+  crops: readonly RgbaImage[],
+  targetHeight = 48,
+  maxWidth = 1600,
+): {
+  tensorData: Float32Array;
+  dims: [number, 3, number, number];
+} {
+  const batchSize = crops.length;
+  if (batchSize === 0) {
+    return { tensorData: new Float32Array(0), dims: [0, 3, targetHeight, 32] };
+  }
+
+  const resizedWidths: number[] = [];
+  let maxRawW = 32;
+  for (const crop of crops) {
+    const aspect = crop.width / Math.max(crop.height, 1);
+    const rawW = Math.max(32, Math.min(maxWidth, Math.ceil(targetHeight * aspect)));
+    resizedWidths.push(rawW);
+    if (rawW > maxRawW) {
+      maxRawW = rawW;
+    }
+  }
+
+  const targetW = Math.ceil(maxRawW / 8) * 8;
+  const hw = targetHeight * targetW;
+  const planeStride = 3 * hw;
+  const tensorData = new Float32Array(batchSize * planeStride);
+
+  for (let b = 0; b < batchSize; b += 1) {
+    const crop = crops[b];
+    const rawW = resizedWidths[b];
+    if (!crop || !rawW) continue;
+    const resized = resizeRgbaBilinear(crop, rawW, targetHeight);
+    const src = resized.data;
+    const baseOffset = b * planeStride;
+
+    for (let y = 0; y < targetHeight; y += 1) {
+      for (let x = 0; x < rawW; x += 1) {
+        const p = (y * rawW + x) * 4;
+        const dst = baseOffset + y * targetW + x;
+        const r = (src[p] ?? 0) / 255.0;
+        const g = (src[p + 1] ?? 0) / 255.0;
+        const blue = (src[p + 2] ?? 0) / 255.0;
+        tensorData[dst] = (blue - 0.5) / 0.5;
+        tensorData[dst + hw] = (g - 0.5) / 0.5;
+        tensorData[dst + 2 * hw] = (r - 0.5) / 0.5;
+      }
+    }
+  }
+
+  return {
+    tensorData,
+    dims: [batchSize, 3, targetHeight, targetW],
+  };
+}

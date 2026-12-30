@@ -1,6 +1,7 @@
 import {
   assignColumnsAndOrder,
   attachOcrAndSplitMergedBlocks,
+  bboxIoa,
   groupBlocksDeterministic,
   type AtomicBlock,
   type ExecutionBackend,
@@ -17,20 +18,24 @@ import {
   cropRgba,
   prepareDocLayoutTensor,
   prepareOcrDetTensor,
-  prepareOcrRecTensor,
+  prepareOcrRecBatchTensor,
   type RgbaImage,
 } from "./image.js";
 import { ModelLoader, type ModelLoadProgress } from "./loader.js";
 import { DEFAULT_MODEL_MANIFEST, type ModelManifest, type ModelMirror } from "./manifest.js";
-import { decodeCtcGreedy, decodeOcrDetHeatmap, parseOcrCharacterDict } from "./ocr.js";
-import type { ByokVlmConfig } from "./vlm.js";
+import {
+  decodeCtcGreedyBatch,
+  decodeOcrDetHeatmap,
+  parseOcrCharacterDict,
+} from "./ocr.js";
+import { ProCloudClient, isProCloudConfigured, type ProCloudConfig } from "./pro.js";
+import {
+  OpenAiCompatibleVlmRefiner,
+  isByokVlmConfigured,
+  type ByokVlmConfig,
+} from "./vlm.js";
 
 export type RuntimeMode = "local" | "pro";
-
-export interface ProCloudConfig {
-  endpointUrl?: string;
-  apiKey: string;
-}
 
 export interface SliceProgressEvent {
   stage:
@@ -40,6 +45,8 @@ export interface SliceProgressEvent {
     | "ocr_rec"
     | "anti_merge"
     | "group"
+    | "vlm_refine"
+    | "pro_cloud"
     | "done";
   message: string;
   progress?: number;
@@ -83,6 +90,18 @@ export interface ImageSliceRunOptions extends SliceOptions {
    */
   ocrDetMaxSide?: number;
   /**
+   * Number of aspect-ratio-grouped text lines processed per OCR Rec batch (default: 8).
+   */
+  ocrRecBatchSize?: number;
+  /**
+   * Optional encoded image data URL (`data:image/jpeg;base64,...`) used by BYOK VLM or Pro Cloud mode.
+   */
+  imageDataUrl?: string;
+  /**
+   * Optional per-call BYOK VLM override.
+   */
+  vlm?: ByokVlmConfig;
+  /**
    * Optional callback reporting model download and stage progress.
    */
   onProgress?: (event: SliceProgressEvent) => void;
@@ -98,7 +117,7 @@ interface LoadedSessions {
 
 /**
  * Coordinates browser-side WebGPU/WASM ONNX execution, OPFS model caching,
- * and deterministic question slicing.
+ * batched OCR recognition, optional BYOK VLM refinement, and Pro Cloud mode.
  */
 export class ExamSliceRuntime {
   readonly mode: RuntimeMode;
@@ -192,6 +211,10 @@ export class ExamSliceRuntime {
     preferredBackend?: ExecutionBackend | "auto";
     onProgress?: (event: SliceProgressEvent) => void;
   }): Promise<ExecutionBackend> {
+    if (this.mode === "pro") {
+      return "webgpu";
+    }
+
     const targetBackend = await this.resolveBackend(options?.preferredBackend);
     if (this.sessions && this.sessions.backend === targetBackend) {
       return this.sessions.backend;
@@ -260,13 +283,39 @@ export class ExamSliceRuntime {
   }
 
   /**
-   * End-to-end client-side exam-page slicing directly from an RGBA image buffer:
-   * `PP-DocLayout-Plus-L` → `PP-OCRv5 Det` → `PP-OCRv5 Rec` → `@examslice/core`.
+   * End-to-end exam-page slicing from an RGBA image buffer.
+   * - `mode: "local"` (default): `PP-DocLayout-Plus-L` → `PP-OCRv5 Det` → batched `PP-OCRv5 Rec` → `@examslice/core` (+ optional BYOK VLM).
+   * - `mode: "pro"`: seamlessly routes to the commercial Pro Cloud API returning the same `PageSliceResult`.
    */
   async sliceImage(
     image: RgbaImage,
     options: ImageSliceRunOptions = {},
   ): Promise<PageSliceResult> {
+    if (this.mode === "pro") {
+      if (!isProCloudConfigured(this.pro)) {
+        throw new Error('ExamSlice `mode: "pro"` requires `pro: { apiKey }`');
+      }
+      if (!options.imageDataUrl) {
+        throw new Error('ExamSlice `mode: "pro"` requires `options.imageDataUrl`');
+      }
+      options.onProgress?.({ stage: "pro_cloud", message: "Slicing via ExamSlice Pro Cloud..." });
+      const [meta, base64] = options.imageDataUrl.split(",", 2);
+      const mimeMatch = /^data:([^;]+);base64$/i.exec(meta ?? "");
+      const client = new ProCloudClient(this.pro, this.fetchFn);
+      const proRes = await client.sliceImage({
+        imageBase64: base64 ?? options.imageDataUrl,
+        mimeType: mimeMatch?.[1] ?? "image/jpeg",
+        imageWidth: image.width,
+        imageHeight: image.height,
+      });
+      options.onProgress?.({
+        stage: "done",
+        message: `Done (${proRes.nodes.length} nodes via Pro Cloud)`,
+        progress: 1,
+      });
+      return proRes;
+    }
+
     const stageTimings: StageTiming[] = [];
     const warnings: string[] = [];
 
@@ -304,7 +353,7 @@ export class ExamSliceRuntime {
       durationMs: Math.round((performance.now() - tLayout0) * 100) / 100,
     });
 
-    // Stage 2 & 3: PP-OCRv5 Det + Rec
+    // Stage 2 & 3: PP-OCRv5 Det + Aspect-Ratio-Bucketed Batched Rec
     const ocrLines: OcrLine[] = [];
     if (options.enableOcr !== false) {
       options.onProgress?.({ stage: "ocr_det", message: "Detecting text lines (PP-OCRv5)..." });
@@ -314,7 +363,7 @@ export class ExamSliceRuntime {
         x: new ort.Tensor("float32", detPrep.tensorData, detPrep.dims),
       });
       const probTensor = detOut["fetch_name_0"] ?? Object.values(detOut)[0];
-      const detBoxes =
+      const rawDetBoxes =
         probTensor && probTensor.data instanceof Float32Array
           ? decodeOcrDetHeatmap(
               probTensor.data,
@@ -331,36 +380,73 @@ export class ExamSliceRuntime {
         durationMs: Math.round((performance.now() - tDet0) * 100) / 100,
       });
 
+      // Skip OCR Rec on text lines sitting purely inside header/footer regions
+      const ignoredZones = layoutBlocks.filter(
+        (b) => b.blockType === "header" || b.blockType === "footer",
+      );
+      const detBoxes = rawDetBoxes.filter(
+        (cand) => !ignoredZones.some((z) => bboxIoa(cand.bbox, z.bbox) >= 0.75),
+      );
+
+      // Sort by aspect ratio so padded batch widths stay tight and fast
+      const sortedEntries = detBoxes
+        .map((box, origIndex) => ({
+          box,
+          origIndex,
+          aspect: (box.bbox[2] - box.bbox[0]) / Math.max(box.bbox[3] - box.bbox[1], 1),
+        }))
+        .sort((a, b) => a.aspect - b.aspect);
+
+      const defaultBatch = backendUsed === "webgpu" ? 8 : 1;
+      const batchSize = Math.max(1, Math.min(16, options.ocrRecBatchSize ?? defaultBatch));
       const tRec0 = performance.now();
-      for (let i = 0; i < detBoxes.length; i += 1) {
-        const box = detBoxes[i];
-        if (!box) continue;
-        if (i % 6 === 0) {
-          options.onProgress?.({
-            stage: "ocr_rec",
-            message: `Recognizing text line ${i + 1}/${detBoxes.length}...`,
-            progress: (i + 1) / Math.max(detBoxes.length, 1),
-          });
-        }
-        const strip = cropRgba(image, box.bbox);
-        const recPrep = prepareOcrRecTensor(strip);
+      const decodedByOrig = new Map<number, OcrLine>();
+
+      for (let start = 0; start < sortedEntries.length; start += batchSize) {
+        const chunk = sortedEntries.slice(start, start + batchSize);
+        const crops = chunk.map((entry) => cropRgba(image, entry.box.bbox));
+        const batchPrep = prepareOcrRecBatchTensor(crops);
+
+        options.onProgress?.({
+          stage: "ocr_rec",
+          message: `Recognizing text lines ${Math.min(start + chunk.length, sortedEntries.length)}/${sortedEntries.length} (batch=${chunk.length})...`,
+          progress: Math.min(1, (start + chunk.length) / Math.max(sortedEntries.length, 1)),
+        });
+
         const recOut = await sessions.ocrRec.run({
-          x: new ort.Tensor("float32", recPrep.tensorData, recPrep.dims),
+          x: new ort.Tensor("float32", batchPrep.tensorData, batchPrep.dims),
         });
         const logitsTensor = recOut["fetch_name_0"] ?? Object.values(recOut)[0];
         if (logitsTensor && logitsTensor.data instanceof Float32Array) {
+          const bCount = Number(logitsTensor.dims[0] ?? chunk.length);
           const timeSteps = Number(logitsTensor.dims[1] ?? 0);
           const vocabSize = Number(logitsTensor.dims[2] ?? 0);
-          const decoded = decodeCtcGreedy(logitsTensor.data, timeSteps, vocabSize, sessions.ocrDict);
-          if (decoded.text) {
-            ocrLines.push({
-              bbox: box.bbox,
-              text: decoded.text,
-              confidence: decoded.confidence,
-            });
+          const decodedList = decodeCtcGreedyBatch(
+            logitsTensor.data,
+            bCount,
+            timeSteps,
+            vocabSize,
+            sessions.ocrDict,
+          );
+          for (let j = 0; j < chunk.length; j += 1) {
+            const entry = chunk[j];
+            const dec = decodedList[j];
+            if (entry && dec && dec.text) {
+              decodedByOrig.set(entry.origIndex, {
+                bbox: entry.box.bbox,
+                text: dec.text,
+                confidence: dec.confidence,
+              });
+            }
           }
         }
       }
+
+      for (let i = 0; i < detBoxes.length; i += 1) {
+        const line = decodedByOrig.get(i);
+        if (line) ocrLines.push(line);
+      }
+
       stageTimings.push({
         stage: "ocr_rec",
         durationMs: Math.round((performance.now() - tRec0) * 100) / 100,
@@ -389,11 +475,39 @@ export class ExamSliceRuntime {
     });
 
     const tGroup0 = performance.now();
-    const { nodes, ignoredBlockIds } = groupBlocksDeterministic(ordered);
+    let { nodes, ignoredBlockIds } = groupBlocksDeterministic(ordered);
     stageTimings.push({
       stage: "deterministic_group",
       durationMs: Math.round((performance.now() - tGroup0) * 100) / 100,
     });
+
+    // Stage 5 (Optional): BYOK OpenAI-compatible VLM refinement
+    const vlmCfg = options.vlm ?? this.vlm;
+    if (isByokVlmConfigured(vlmCfg) && ordered.length > 0) {
+      options.onProgress?.({
+        stage: "vlm_refine",
+        message: `Refining grouping with BYOK VLM (${vlmCfg.model})...`,
+      });
+      const tVlm0 = performance.now();
+      try {
+        const refiner = new OpenAiCompatibleVlmRefiner(vlmCfg, this.fetchFn);
+        const refined = await refiner.refine({
+          imageDataUrl: options.imageDataUrl,
+          atomicBlocks: ordered,
+          draftNodes: nodes,
+        });
+        nodes = refined.nodes;
+        ignoredBlockIds = refined.ignoredBlockIds;
+      } catch (err) {
+        warnings.push(
+          `byok_vlm_fallback:${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+      stageTimings.push({
+        stage: "byok_vlm_refine",
+        durationMs: Math.round((performance.now() - tVlm0) * 100) / 100,
+      });
+    }
 
     const figureCount = ordered.filter((b) => b.blockType === "figure").length;
     if (figureCount >= 4) {

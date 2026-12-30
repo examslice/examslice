@@ -6,4 +6,5 @@ export * from "./image.js";
 export * from "./doclayout.js";
 export * from "./ocr.js";
 export * from "./vlm.js";
+export * from "./pro.js";
 export * from "./runtime.js";

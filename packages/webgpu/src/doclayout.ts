@@ -1,12 +1,4 @@
-import {
-  bboxArea,
-  bboxIoa,
-  bboxIou,
-  clampBbox,
-  type AtomicBlock,
-  type BBox,
-  type BlockType,
-} from "@examslice/core";
+import { bboxIou, clampBbox, type AtomicBlock, type BBox, type BlockType } from "@examslice/core";
 
 /**
  * Exact 20-class label table from `PP-DocLayout_plus-L/inference.yml`.
@@ -119,28 +111,7 @@ export function decodeDocLayoutDetections(
     }
   }
 
-  // Suppress redundant giant container boxes that enclose >= 2 distinct smaller blocks
-  const nonContainer = kept.filter((box, idx) => {
-    if (box.blockType === "figure" || box.blockType === "table") {
-      return true;
-    }
-    const boxA = bboxArea(box.bbox);
-    let enclosedCount = 0;
-    for (let j = 0; j < kept.length; j += 1) {
-      if (j === idx) continue;
-      const other = kept[j];
-      if (!other) continue;
-      if (bboxArea(other.bbox) < boxA * 0.75 && bboxIoa(other.bbox, box.bbox) >= 0.8) {
-        enclosedCount += 1;
-        if (enclosedCount >= 2) {
-          return false;
-        }
-      }
-    }
-    return true;
-  });
-
-  return nonContainer.map((item, idx) => ({
+  return kept.map((item, idx) => ({
     id: `L${idx + 1}`,
     blockType: item.blockType,
     bbox: item.bbox,
