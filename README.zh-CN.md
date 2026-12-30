@@ -16,11 +16,13 @@
 </p>
 
 <p align="center">
-  <a href="https://examslice.cc/playground"><strong>在线演示站</strong></a> ·
+  <a href="https://examslice.cc/zh-CN/"><strong>在线演示站 (中文)</strong></a> ·
+  <a href="https://examslice.cc/"><strong>Live Studio (EN)</strong></a> ·
+  <a href="https://examslice.cc/zh-CN/playground"><strong>在线工作台</strong></a> ·
   <a href="./README.md"><strong>English</strong></a> ·
-  <a href="https://www.modelscope.cn/models/neatfold/examslice-models">魔搭 ModelScope 模型</a> ·
-  <a href="https://huggingface.co/examslice/examslice-models">Hugging Face 模型</a> ·
-  <a href="./docs/sdk-guide.md">SDK 与架构文档</a> ·
+  <a href="https://www.modelscope.cn/models/neatfold/examslice-models">魔搭 ModelScope</a> ·
+  <a href="https://huggingface.co/examslice/examslice-models">Hugging Face</a> ·
+  <a href="./docs/sdk-guide.md">SDK 文档</a> ·
   <a href="./docs/editions-comparison.md">开源版 vs 商用版</a>
 </p>
 

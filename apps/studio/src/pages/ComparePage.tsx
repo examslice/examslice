@@ -144,7 +144,7 @@ function MatrixCell({
 }
 
 export function ComparePage() {
-  const { locale, copy } = useStudio();
+  const { locale, copy, localizedPath } = useStudio();
 
   return (
     <div className="mx-auto max-w-[1040px] px-4 py-10 sm:px-6 space-y-8">
@@ -199,7 +199,7 @@ export function ComparePage() {
               </ul>
             </div>
             <Button variant="outline" size="sm" asChild className="w-full">
-              <Link to="/playground">
+              <Link to={localizedPath("/playground")}>
                 {copy.heroCtaPrimary}
                 <ArrowRight className="size-3.5" />
               </Link>

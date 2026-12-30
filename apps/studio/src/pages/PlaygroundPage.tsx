@@ -24,6 +24,7 @@ import {
 import {
   ChevronLeft,
   ChevronRight,
+  Cpu,
   Download,
   FileJson,
   FileUp,
@@ -37,10 +38,18 @@ import {
   Plus,
   SlidersHorizontal,
   Trash2,
+  Zap,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -146,7 +155,7 @@ const VALID_SAMPLES: readonly DemoSampleId[] = [
 ];
 
 export function PlaygroundPage() {
-  const { locale, copy } = useStudio();
+  const { locale, copy, capability } = useStudio();
   const [searchParams] = useSearchParams();
   const workerRef = useRef<StudioWorkerClient | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
@@ -157,6 +166,31 @@ export function PlaygroundPage() {
     import.meta.env.DEV ? "local" : locale === "zh" ? "modelscope" : "huggingface",
   );
   const [preferredBackend, setPreferredBackend] = useState<PreferredBackend>("auto");
+
+  const effectiveBackend: ExecutionBackend =
+    preferredBackend === "wasm"
+      ? "wasm"
+      : preferredBackend === "webgpu"
+        ? capability?.webgpuSupported
+          ? "webgpu"
+          : "wasm"
+        : capability?.webgpuSupported
+          ? "webgpu"
+          : "wasm";
+  const isCrossOriginIsolated =
+    typeof window !== "undefined" && Boolean(window.crossOriginIsolated);
+
+  const handleModelSourceChange = (next: ModelSource) => {
+    setModelSource(next);
+    workerRef.current?.dispose();
+    workerRef.current = null;
+  };
+
+  const handleBackendChange = (next: PreferredBackend) => {
+    setPreferredBackend(next);
+    workerRef.current?.dispose();
+    workerRef.current = null;
+  };
 
   const [showSections, setShowSections] = useState<boolean>(true);
   const [showQuestions, setShowQuestions] = useState<boolean>(true);
@@ -643,21 +677,25 @@ export function PlaygroundPage() {
               >
                 <ChevronLeft className="size-3.5" />
               </Button>
-              <select
-                className="h-6 bg-transparent px-1 text-xs font-medium text-foreground outline-none cursor-pointer"
-                value={activePageIdx}
-                onChange={(e) => {
-                  setActivePageIdx(Number(e.target.value));
+              <Select
+                value={String(activePageIdx)}
+                onValueChange={(v) => {
+                  setActivePageIdx(Number(v));
                   setSelectedIds([]);
                 }}
               >
-                {pages.map((slot, idx) => (
-                  <option key={slot.asset.pageIndex} value={idx}>
-                    {slot.asset.label}
-                    {slot.result ? ` (${countQuestions(slot.nodes)} Q)` : ""}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger className="h-6 min-w-[96px] border-0 bg-transparent px-1.5 text-xs font-medium shadow-none hover:bg-muted/60 focus:ring-0">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {pages.map((slot, idx) => (
+                    <SelectItem key={slot.asset.pageIndex} value={String(idx)}>
+                      {slot.asset.label}
+                      {slot.result ? ` (${countQuestions(slot.nodes)} Q)` : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               <Button
                 type="button"
                 variant="ghost"
@@ -692,43 +730,83 @@ export function PlaygroundPage() {
 
           <Popover>
             <PopoverTrigger asChild>
-              <Button variant="outline" size="xs" className="bg-background">
-                <SlidersHorizontal className="size-3" />
-                <span className="hidden sm:inline">{copy.localRuntime}</span>
+              <Button variant="outline" size="xs" className="h-7 gap-1.5 bg-background px-2">
+                {effectiveBackend === "webgpu" ? (
+                  <Zap className="size-3 text-emerald-600" />
+                ) : (
+                  <Cpu className="size-3 text-amber-600" />
+                )}
+                <span
+                  className={cn(
+                    "font-mono text-[11px] font-medium",
+                    effectiveBackend === "webgpu" ? "text-emerald-700" : "text-amber-700",
+                  )}
+                >
+                  {effectiveBackend === "webgpu"
+                    ? "WebGPU"
+                    : isCrossOriginIsolated
+                      ? locale === "zh"
+                        ? "CPU · 多线程"
+                        : "CPU · MT"
+                      : "CPU (WASM)"}
+                </span>
+                <SlidersHorizontal className="size-3 text-muted-foreground" />
               </Button>
             </PopoverTrigger>
             <PopoverContent align="end" className="w-76 space-y-3.5">
               <div className="space-y-1">
-                <h4 className="text-sm font-semibold text-foreground">{copy.runtimeTitle}</h4>
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-sm font-semibold text-foreground">{copy.runtimeTitle}</h4>
+                  <Badge
+                    variant={effectiveBackend === "webgpu" ? "emerald" : "amber"}
+                    className="font-mono text-[10px]"
+                  >
+                    {effectiveBackend === "webgpu" ? "WebGPU" : "CPU (WASM)"}
+                  </Badge>
+                </div>
                 <p className="text-xs leading-relaxed text-muted-foreground">{copy.runtimeDesc}</p>
               </div>
               <Separator />
               <div className="space-y-3">
-                <label className="block space-y-1.5">
-                  <span className="text-xs font-medium text-foreground">{copy.mirrorLabel}</span>
-                  <select
-                    className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground outline-none focus:ring-2 focus:ring-ring/40"
+                <div className="space-y-1.5">
+                  <span className="block text-xs font-medium text-foreground">
+                    {copy.mirrorLabel}
+                  </span>
+                  <Select
                     value={modelSource}
-                    onChange={(e) => setModelSource(e.target.value as ModelSource)}
+                    onValueChange={(v) => handleModelSourceChange(v as ModelSource)}
                   >
-                    <option value="local">Local Dev (/models)</option>
-                    <option value="modelscope">ModelScope (CN Mirror)</option>
-                    <option value="huggingface">Hugging Face</option>
-                  </select>
-                </label>
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {import.meta.env.DEV ? (
+                        <SelectItem value="local">Local Dev (/models)</SelectItem>
+                      ) : null}
+                      <SelectItem value="modelscope">ModelScope (CN Mirror)</SelectItem>
+                      <SelectItem value="huggingface">Hugging Face</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
 
-                <label className="block space-y-1.5">
-                  <span className="text-xs font-medium text-foreground">{copy.backendLabel}</span>
-                  <select
-                    className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground outline-none focus:ring-2 focus:ring-ring/40"
+                <div className="space-y-1.5">
+                  <span className="block text-xs font-medium text-foreground">
+                    {copy.backendLabel}
+                  </span>
+                  <Select
                     value={preferredBackend}
-                    onChange={(e) => setPreferredBackend(e.target.value as PreferredBackend)}
+                    onValueChange={(v) => handleBackendChange(v as PreferredBackend)}
                   >
-                    <option value="auto">{copy.backendAuto}</option>
-                    <option value="webgpu">WebGPU</option>
-                    <option value="wasm">WASM (CPU)</option>
-                  </select>
-                </label>
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="auto">{copy.backendAuto}</SelectItem>
+                      <SelectItem value="webgpu">WebGPU</SelectItem>
+                      <SelectItem value="wasm">WASM (CPU)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
             </PopoverContent>
           </Popover>
@@ -1005,8 +1083,11 @@ export function PlaygroundPage() {
                 <div className="flex items-center gap-2">
                   <h2 className="text-sm font-semibold text-foreground">{copy.hierarchyTitle}</h2>
                   {activeResult ? (
-                    <Badge variant="muted" className="font-mono text-[10px]">
-                      {activeResult.backendUsed.toUpperCase()}
+                    <Badge
+                      variant={activeResult.backendUsed === "webgpu" ? "emerald" : "amber"}
+                      className="font-mono text-[10px]"
+                    >
+                      {activeResult.backendUsed === "webgpu" ? "WebGPU" : "CPU (WASM)"}
                       {totalLatencyMs !== null ? ` · ${totalLatencyMs}ms` : ""}
                     </Badge>
                   ) : null}

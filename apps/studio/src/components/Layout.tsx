@@ -1,43 +1,42 @@
 import { useEffect } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
-import { BookOpen, ExternalLink, Home, Layers, Scale } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { ExternalLink } from "lucide-react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { useStudio } from "../context/StudioContext.js";
+import { stripLocalePrefix, useStudio } from "../context/StudioContext.js";
 import { applyDocumentSeo } from "../seo.js";
 import { BrandLogo } from "./BrandLogo.js";
 
 export function Layout() {
-  const { locale, toggleLocale, copy, capability } = useStudio();
+  const { locale, alternateLocalePath, localizedPath, copy } = useStudio();
   const location = useLocation();
-  const isPlayground = location.pathname === "/playground";
+  const baseRoute = stripLocalePrefix(location.pathname);
+  const isPlayground = baseRoute === "/playground";
 
   useEffect(() => {
     applyDocumentSeo(location.pathname, locale);
   }, [location.pathname, locale]);
 
   const navItems = [
-    { to: "/", label: copy.navHome, icon: Home, end: true },
-    { to: "/playground", label: copy.navPlayground, icon: Layers, end: false },
-    { to: "/docs", label: copy.navDocs, icon: BookOpen, end: false },
-    { to: "/compare", label: copy.navCompare, icon: Scale, end: false },
+    { to: localizedPath("/"), label: copy.navHome, end: true },
+    { to: localizedPath("/playground"), label: copy.navPlayground, end: false },
+    { to: localizedPath("/docs"), label: copy.navDocs, end: false },
+    { to: localizedPath("/compare"), label: copy.navCompare, end: false },
   ] as const;
 
   return (
     <TooltipProvider delayDuration={250}>
       <div className="flex min-h-screen flex-col bg-background text-foreground">
-        {/* Sticky Minimal Navbar */}
+        {/* Sticky Minimal Navbar (oxpage-aligned clean chrome) */}
         <header className="sticky top-0 z-40 h-14 border-b border-border/80 bg-background/90 backdrop-blur-md">
           <div
             className={cn(
               "mx-auto flex h-full items-center justify-between gap-4 px-4 sm:px-6",
-              isPlayground ? "max-w-none" : "max-w-[1280px]",
+              isPlayground ? "max-w-none" : "max-w-[1200px]",
             )}
           >
             <div className="flex items-center gap-6">
-              <Link to="/" className="group flex items-center gap-2.5">
+              <Link to={localizedPath("/")} className="group flex items-center gap-2.5">
                 <BrandLogo
                   size={28}
                   className="shadow-xs transition-transform duration-200 group-hover:scale-105"
@@ -45,69 +44,48 @@ export function Layout() {
                 <span className="text-[15.5px] font-bold tracking-tight">
                   Exam<span className="text-primary">Slice</span>
                 </span>
-                <Badge variant="muted" className="hidden lg:inline-flex font-mono text-[10.5px]">
-                  {copy.brandTag}
-                </Badge>
               </Link>
 
               <nav className="flex items-center gap-1" aria-label="Primary">
-                {navItems.map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <NavLink
-                      key={item.to}
-                      to={item.to}
-                      end={item.end}
-                      className={({ isActive }) =>
-                        cn(
-                          "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs sm:text-sm font-medium transition-colors",
-                          isActive
-                            ? "bg-primary/10 text-primary"
-                            : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                        )
-                      }
-                    >
-                      <Icon className="size-3.5 hidden sm:inline" />
-                      {item.label}
-                    </NavLink>
-                  );
-                })}
+                {navItems.map((item) => (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    end={item.end}
+                    className={({ isActive }) =>
+                      cn(
+                        "inline-flex items-center rounded-full px-3 py-1.5 text-xs sm:text-[13.5px] font-medium transition-colors",
+                        isActive
+                          ? "bg-primary/10 text-primary"
+                          : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
+                      )
+                    }
+                  >
+                    {item.label}
+                  </NavLink>
+                ))}
               </nav>
             </div>
 
-            <div className="flex items-center gap-2">
-              <Badge
-                variant={capability?.webgpuSupported ? "emerald" : "amber"}
-                className="hidden md:inline-flex gap-1.5 px-2.5 py-1 text-[11px]"
-                title={capability?.adapterName ?? ""}
+            {/* Minimal oxpage-style right controls: EN/中文 + rounded-full GitHub ↗ */}
+            <div className="flex items-center gap-3">
+              <Link
+                to={alternateLocalePath}
+                className="px-1.5 py-1 text-sm font-medium text-foreground/80 transition-colors hover:text-primary"
+                hrefLang={locale === "zh" ? "en" : "zh-CN"}
               >
-                <span
-                  className={cn(
-                    "size-1.5 rounded-full",
-                    capability?.webgpuSupported ? "bg-emerald-500" : "bg-amber-500",
-                  )}
-                />
-                {capability
-                  ? capability.webgpuSupported
-                    ? copy.webgpuReady
-                    : copy.wasmReady
-                  : copy.probingGpu}
-              </Badge>
-
-              <Button variant="ghost" size="sm" onClick={toggleLocale}>
                 {locale === "zh" ? "EN" : "中文"}
-              </Button>
+              </Link>
 
-              <Button variant="outline" size="sm" asChild className="hidden sm:inline-flex">
-                <a
-                  href="https://github.com/examslice/examslice"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  GitHub
-                  <ExternalLink className="size-3" />
-                </a>
-              </Button>
+              <a
+                href="https://github.com/examslice/examslice"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-3.5 py-1.5 text-sm font-medium text-foreground shadow-2xs transition-colors hover:border-slate-300 hover:bg-muted/50"
+              >
+                GitHub
+                <ExternalLink className="size-3.5 text-muted-foreground" />
+              </a>
             </div>
           </div>
         </header>
@@ -117,92 +95,51 @@ export function Layout() {
           <Outlet />
         </div>
 
-        {/* Clean Multi-Column Open-Source Footer (hidden on full-viewport /playground) */}
+        {/* Minimal Footer (hidden on full-viewport /playground) */}
         {!isPlayground ? (
-          <footer className="border-t border-border bg-muted/30">
-            <div className="mx-auto max-w-[1280px] px-4 py-10 sm:px-6">
-              <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-4">
-                <div className="space-y-2.5 lg:col-span-2">
-                  <div className="flex items-center gap-2">
-                    <BrandLogo size={22} />
-                    <span className="text-sm font-bold tracking-tight">
-                      Exam<span className="text-primary">Slice</span>
-                    </span>
-                    <Badge variant="muted" className="font-mono text-[10px]">
-                      Apache-2.0
-                    </Badge>
-                  </div>
-                  <p className="max-w-sm text-xs text-muted-foreground">
-                    {locale === "zh"
-                      ? "浏览器本地 WebGPU 试卷切题与多级嵌套引擎，零后端、零上传。"
-                      : "Local-first WebGPU exam splitting & hierarchy engine for the browser."}
-                  </p>
-                </div>
-
-                <div className="space-y-2">
-                  <div className="text-xs font-semibold text-foreground">
-                    {locale === "zh" ? "站点导航" : "Navigation"}
-                  </div>
-                  <ul className="space-y-1.5 text-xs text-muted-foreground">
-                    <li>
-                      <Link to="/playground" className="hover:text-foreground">
-                        {copy.navPlayground}
-                      </Link>
-                    </li>
-                    <li>
-                      <Link to="/docs" className="hover:text-foreground">
-                        {copy.navDocs}
-                      </Link>
-                    </li>
-                    <li>
-                      <Link to="/compare" className="hover:text-foreground">
-                        {copy.navCompare}
-                      </Link>
-                    </li>
-                  </ul>
-                </div>
-
-                <div className="space-y-2">
-                  <div className="text-xs font-semibold text-foreground">
-                    {locale === "zh" ? "开源生态" : "Open Source"}
-                  </div>
-                  <ul className="space-y-1.5 text-xs text-muted-foreground">
-                    <li>
-                      <a
-                        href="https://github.com/examslice/examslice"
-                        target="_blank"
-                        rel="noreferrer"
-                        className="hover:text-foreground"
-                      >
-                        GitHub Repository
-                      </a>
-                    </li>
-                    <li>
-                      <a
-                        href="https://github.com/examslice/examslice/blob/main/CONTRIBUTING.md"
-                        target="_blank"
-                        rel="noreferrer"
-                        className="hover:text-foreground"
-                      >
-                        {locale === "zh" ? "贡献指南 (Contributing)" : "Contributing Guide"}
-                      </a>
-                    </li>
-                    <li>
-                      <a
-                        href="https://github.com/examslice/examslice/blob/main/LICENSE"
-                        target="_blank"
-                        rel="noreferrer"
-                        className="hover:text-foreground"
-                      >
-                        Apache-2.0 License
-                      </a>
-                    </li>
-                  </ul>
-                </div>
+          <footer className="border-t border-border/80 bg-muted/20">
+            <div className="mx-auto flex max-w-[1200px] flex-col items-start justify-between gap-4 px-4 py-6 text-xs text-muted-foreground sm:flex-row sm:items-center sm:px-6">
+              <div className="flex items-center gap-2">
+                <BrandLogo size={20} />
+                <span className="font-semibold text-foreground">ExamSlice</span>
+                <span>·</span>
+                <span>Apache-2.0</span>
               </div>
 
-              <div className="mt-8 border-t border-border/70 pt-5 text-xs text-muted-foreground">
-                {copy.footerNote}
+              <div className="flex flex-wrap items-center gap-4">
+                <Link to={localizedPath("/playground")} className="hover:text-foreground">
+                  {copy.navPlayground}
+                </Link>
+                <Link to={localizedPath("/docs")} className="hover:text-foreground">
+                  {copy.navDocs}
+                </Link>
+                <Link to={localizedPath("/compare")} className="hover:text-foreground">
+                  {copy.navCompare}
+                </Link>
+                <a
+                  href="https://huggingface.co/examslice/examslice-models"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="hover:text-foreground"
+                >
+                  Hugging Face
+                </a>
+                <a
+                  href="https://www.modelscope.cn/models/neatfold/examslice-models"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="hover:text-foreground"
+                >
+                  ModelScope
+                </a>
+                <a
+                  href="https://github.com/examslice/examslice"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="hover:text-foreground"
+                >
+                  GitHub
+                </a>
               </div>
             </div>
           </footer>

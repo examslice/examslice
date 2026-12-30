@@ -7,10 +7,29 @@ import { defineConfig, type Plugin } from "vite";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const LOCAL_MODELS_DIR = path.resolve(__dirname, "../../models");
+const SITE_ORIGIN = "https://examslice.cc";
 const ortPkg = JSON.parse(
   fs.readFileSync(path.resolve(__dirname, "node_modules/onnxruntime-web/package.json"), "utf8"),
 ) as { version: string };
 const ORT_WASM_CDN_URL = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ortPkg.version}/dist/`;
+
+interface RouteSeoEntry {
+  title: string;
+  description: string;
+  keywords: string;
+}
+
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function escapeHtmlText(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
 
 /**
  * Serves local FP16 ONNX models from `../../models/` under `/models/*` during development
@@ -78,8 +97,153 @@ function stripBundledOrtWasmPlugin(): Plugin {
   };
 }
 
+/**
+ * Emits static per-route, per-locale HTML files (EN at `/` and ZH at `/zh-CN/`)
+ * so search crawlers and link unfurlers read exact localized `<title>`, `<meta>`,
+ * `canonical`, `hreflang`, Open Graph, and JSON-LD without executing JavaScript.
+ */
+function generateMultilingualSeoHtmlPlugin(): Plugin {
+  return {
+    name: "examslice-multilingual-seo-html",
+    apply: "build",
+    closeBundle() {
+      const distDir = path.resolve(__dirname, "dist");
+      const baseIndexPath = path.join(distDir, "index.html");
+      if (!fs.existsSync(baseIndexPath)) return;
+
+      const templateHtml = fs.readFileSync(baseIndexPath, "utf8");
+      const routesMeta = JSON.parse(
+        fs.readFileSync(path.resolve(__dirname, "src/seo-routes.json"), "utf8"),
+      ) as Record<string, { en: RouteSeoEntry; zh: RouteSeoEntry }>;
+
+      const renderHtmlFor = (routeKey: string, locale: "en" | "zh"): string => {
+        const meta = routesMeta[routeKey]?.[locale];
+        if (!meta) return templateHtml;
+        const cleanRoute = routeKey === "/" ? "/" : routeKey;
+        const enUrl = cleanRoute === "/" ? `${SITE_ORIGIN}/` : `${SITE_ORIGIN}${cleanRoute}`;
+        const zhUrl =
+          cleanRoute === "/" ? `${SITE_ORIGIN}/zh-CN/` : `${SITE_ORIGIN}/zh-CN${cleanRoute}`;
+        const canonicalUrl = locale === "zh" ? zhUrl : enUrl;
+        const htmlLang = locale === "zh" ? "zh-CN" : "en";
+        const ogLocale = locale === "zh" ? "zh_CN" : "en_US";
+        const ogLocaleAlt = locale === "zh" ? "en_US" : "zh_CN";
+
+        const jsonLd = JSON.stringify(
+          {
+            "@context": "https://schema.org",
+            "@type": "SoftwareApplication",
+            name: "ExamSlice",
+            applicationCategory: "DeveloperApplication",
+            operatingSystem: "Web Browser (WebGPU, WebAssembly CPU)",
+            softwareVersion: "0.1.0",
+            license: "https://www.apache.org/licenses/LICENSE-2.0",
+            url: canonicalUrl,
+            codeRepository: "https://github.com/examslice/examslice",
+            inLanguage: locale === "zh" ? ["zh-CN", "en"] : ["en", "zh-CN"],
+            offers: {
+              "@type": "Offer",
+              price: "0",
+              priceCurrency: locale === "zh" ? "CNY" : "USD",
+            },
+            description: meta.description,
+          },
+          null,
+          2,
+        );
+
+        return templateHtml
+          .replace(/<html\s+lang="[^"]*"/i, `<html lang="${htmlLang}"`)
+          .replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtmlText(meta.title)}</title>`)
+          .replace(
+            /<meta\s+name="description"[\s\S]*?content="[^"]*"\s*\/>/i,
+            `<meta name="description" content="${escapeHtmlAttr(meta.description)}" />`,
+          )
+          .replace(
+            /<meta\s+name="keywords"[\s\S]*?content="[^"]*"\s*\/>/i,
+            `<meta name="keywords" content="${escapeHtmlAttr(meta.keywords)}" />`,
+          )
+          .replace(
+            /<link\s+rel="canonical"\s+href="[^"]*"\s*\/>/i,
+            `<link rel="canonical" href="${canonicalUrl}" />`,
+          )
+          .replace(
+            /<link\s+rel="alternate"\s+hreflang="en"\s+href="[^"]*"\s*\/>/i,
+            `<link rel="alternate" hreflang="en" href="${enUrl}" />`,
+          )
+          .replace(
+            /<link\s+rel="alternate"\s+hreflang="zh-CN"\s+href="[^"]*"\s*\/>/i,
+            `<link rel="alternate" hreflang="zh-CN" href="${zhUrl}" />`,
+          )
+          .replace(
+            /<link\s+rel="alternate"\s+hreflang="x-default"\s+href="[^"]*"\s*\/>/i,
+            `<link rel="alternate" hreflang="x-default" href="${enUrl}" />`,
+          )
+          .replace(
+            /<meta\s+property="og:locale"\s+content="[^"]*"\s*\/>/i,
+            `<meta property="og:locale" content="${ogLocale}" />`,
+          )
+          .replace(
+            /<meta\s+property="og:locale:alternate"\s+content="[^"]*"\s*\/>/i,
+            `<meta property="og:locale:alternate" content="${ogLocaleAlt}" />`,
+          )
+          .replace(
+            /<meta\s+property="og:url"\s+content="[^"]*"\s*\/>/i,
+            `<meta property="og:url" content="${canonicalUrl}" />`,
+          )
+          .replace(
+            /<meta\s+property="og:title"\s+content="[^"]*"\s*\/>/i,
+            `<meta property="og:title" content="${escapeHtmlAttr(meta.title)}" />`,
+          )
+          .replace(
+            /<meta\s+property="og:description"[\s\S]*?content="[^"]*"\s*\/>/i,
+            `<meta property="og:description" content="${escapeHtmlAttr(meta.description)}" />`,
+          )
+          .replace(
+            /<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/>/i,
+            `<meta name="twitter:title" content="${escapeHtmlAttr(meta.title)}" />`,
+          )
+          .replace(
+            /<meta\s+name="twitter:description"[\s\S]*?content="[^"]*"\s*\/>/i,
+            `<meta name="twitter:description" content="${escapeHtmlAttr(meta.description)}" />`,
+          )
+          .replace(
+            /<script\s+id="examslice-jsonld"\s+type="application\/ld\+json">[\s\S]*?<\/script>/i,
+            `<script id="examslice-jsonld" type="application/ld+json">\n${jsonLd}\n    </script>`,
+          );
+      };
+
+      for (const routeKey of Object.keys(routesMeta)) {
+        const sub = routeKey === "/" ? "" : routeKey.replace(/^\/+/, "");
+        const targets: Array<{ locale: "en" | "zh"; outFile: string }> = [
+          {
+            locale: "en",
+            outFile: sub ? path.join(distDir, sub, "index.html") : path.join(distDir, "index.html"),
+          },
+          {
+            locale: "zh",
+            outFile: sub
+              ? path.join(distDir, "zh-CN", sub, "index.html")
+              : path.join(distDir, "zh-CN", "index.html"),
+          },
+        ];
+
+        for (const t of targets) {
+          fs.mkdirSync(path.dirname(t.outFile), { recursive: true });
+          fs.writeFileSync(t.outFile, renderHtmlFor(routeKey, t.locale), "utf8");
+        }
+      }
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), serveLocalModelsPlugin(), stripBundledOrtWasmPlugin()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    serveLocalModelsPlugin(),
+    stripBundledOrtWasmPlugin(),
+    generateMultilingualSeoHtmlPlugin(),
+  ],
   define: {
     __ORT_WASM_CDN_URL__: JSON.stringify(ORT_WASM_CDN_URL),
   },

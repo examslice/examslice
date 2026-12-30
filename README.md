@@ -16,10 +16,12 @@
 </p>
 
 <p align="center">
-  <a href="https://examslice.cc/playground"><strong>Live Playground</strong></a> ·
+  <a href="https://examslice.cc/"><strong>Live Studio (EN)</strong></a> ·
+  <a href="https://examslice.cc/zh-CN/"><strong>在线演示站 (中文)</strong></a> ·
+  <a href="https://examslice.cc/playground"><strong>Playground</strong></a> ·
   <a href="./README.zh-CN.md"><strong>简体中文</strong></a> ·
-  <a href="https://huggingface.co/examslice/examslice-models">Hugging Face Models</a> ·
-  <a href="https://www.modelscope.cn/models/neatfold/examslice-models">ModelScope Mirror</a> ·
+  <a href="https://huggingface.co/examslice/examslice-models">Hugging Face</a> ·
+  <a href="https://www.modelscope.cn/models/neatfold/examslice-models">ModelScope</a> ·
   <a href="./docs/sdk-guide.md">SDK Guide</a> ·
   <a href="./docs/editions-comparison.md">Open Source vs Pro</a>
 </p>

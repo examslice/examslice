@@ -144,7 +144,7 @@ const ARTIFACTS = [
 ] as const;
 
 export function DocsPage() {
-  const { locale, copy } = useStudio();
+  const { locale, copy, localizedPath } = useStudio();
   const [activeId, setActiveId] = useState<DocSectionId>("quickstart");
 
   const sections: ReadonlyArray<{
@@ -206,7 +206,7 @@ export function DocsPage() {
             </CardHeader>
             <CardContent className="p-3.5 pt-1">
               <Button variant="outline" size="xs" asChild className="w-full">
-                <Link to="/compare">
+                <Link to={localizedPath("/compare")}>
                   {copy.navCompare}
                   <ArrowRight className="size-3" />
                 </Link>
@@ -548,7 +548,7 @@ export function DocsPage() {
               </Button>
             ) : (
               <Button size="sm" asChild>
-                <Link to="/playground">
+                <Link to={localizedPath("/playground")}>
                   {copy.heroCtaPrimary}
                   <ArrowRight className="size-3.5" />
                 </Link>

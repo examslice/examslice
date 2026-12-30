@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { ArrowUpRight, ChevronDown } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
+import { useStudio } from "../context/StudioContext.js";
 import type { DemoSampleId } from "../demoSamples.js";
 import type { Locale } from "../i18n.js";
 
@@ -68,6 +69,7 @@ interface HeroSliceShowcaseProps {
 }
 
 export function HeroSliceShowcase({ locale }: HeroSliceShowcaseProps) {
+  const { localizedPath } = useStudio();
   const [presetId, setPresetId] = useState<ShowcasePreset>("two-col");
   const [activeNode, setActiveNode] = useState<HighlightNode>("q2");
   const [isPaused, setIsPaused] = useState(false);
@@ -134,7 +136,7 @@ export function HeroSliceShowcase({ locale }: HeroSliceShowcaseProps) {
             {locale === "zh" ? meta.tagZh : meta.tagEn}
           </span>
           <Link
-            to={`/playground?sample=${meta.sampleId}`}
+            to={localizedPath(`/playground?sample=${meta.sampleId}`)}
             className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-2.5 py-1 text-[11.5px] font-semibold text-primary transition-colors hover:bg-primary/15"
           >
             {locale === "zh" ? "在工作台实测" : "Run in Playground"}

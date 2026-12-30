@@ -18,29 +18,29 @@ const result = await slicer.sliceImage(imageData);
 console.log(result.nodes); // Section -> Question -> Sub-Question -> Figure`;
 
 export function HomePage() {
-  const { locale, copy } = useStudio();
+  const { locale, copy, localizedPath } = useStudio();
 
   const pillars = [
     {
       icon: Cpu,
       titleZh: "纯 2D 版面图网络",
-      titleEn: "Pure-2D Layout-Graph NN",
-      descZh: "3.35 MB 端侧权重 + 递归 XY-Cut，原生适配双栏、三栏与 65/35 教辅。",
-      descEn: "3.35 MB model + Recursive XY-Cut for 2/3-col & 65/35 layouts.",
+      titleEn: "Pure-2D Layout-Graph",
+      descZh: "3.35 MB ONNX + 递归 XY-Cut，支持双栏、三栏与 65/35 教辅。",
+      descEn: "3.35 MB ONNX + recursive XY-Cut for 2/3-col & 65/35 layouts.",
     },
     {
       icon: GitBranch,
       titleZh: "多级嵌套结构树",
       titleEn: "Multi-Level Nesting",
-      descZh: "直接输出大题 → 主题 → 小问 → 附图树，跨栏自动分框、附图一键裁切。",
-      descEn: "Section → Question → Sub-Q → Figure tree with per-column crops.",
+      descZh: "大题 → 主题 → 小问 → 附图，跨栏自动分框、一键裁切 PNG。",
+      descEn: "Section → Question → Sub-Q → Figure with per-column PNG crops.",
     },
     {
       icon: Lock,
-      titleZh: "支持 WebGPU 与纯 CPU (WASM)",
+      titleZh: "WebGPU + 纯 CPU (WASM)",
       titleEn: "WebGPU & Pure CPU (WASM)",
-      descZh: "有独显走 WebGPU 加速，无 GPU 自动降级多线程 CPU (WASM)，全程零上传。",
-      descEn: "Uses WebGPU when available or multi-threaded CPU (WASM) on any device, zero upload.",
+      descZh: "有 GPU 走 WebGPU，无 GPU 自动降级多线程 CPU，全程零上传。",
+      descEn: "WebGPU accelerated with automatic multi-threaded CPU fallback.",
     },
   ] as const;
 
@@ -71,14 +71,14 @@ export function HomePage() {
 
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
             <Button size="lg" asChild>
-              <Link to="/playground">
+              <Link to={localizedPath("/playground")}>
                 <Layers className="size-4" />
                 {copy.heroCtaPrimary}
                 <ArrowRight className="size-4" />
               </Link>
             </Button>
             <Button size="lg" variant="outline" asChild>
-              <Link to="/docs">
+              <Link to={localizedPath("/docs")}>
                 <BookOpen className="size-4" />
                 {copy.heroCtaDocs}
               </Link>
@@ -150,7 +150,7 @@ export function HomePage() {
                     asChild
                     className="h-6 px-2 text-[11px] text-slate-300 hover:bg-slate-800 hover:text-white"
                   >
-                    <Link to="/docs">
+                    <Link to={localizedPath("/docs")}>
                       {locale === "zh" ? "文档" : "Docs"}
                       <ArrowRight className="size-3" />
                     </Link>
@@ -173,20 +173,20 @@ export function HomePage() {
               </div>
               <h3 className="text-base font-bold text-foreground sm:text-lg">
                 {locale === "zh"
-                  ? "需要 97.7% 生产级精度、手写擦除与 LaTeX / Word 导出？"
-                  : "Need 97.7% F1, handwriting erasure & LaTeX / Word export?"}
+                  ? "需要 97.7% 生产级精度、手写擦除与 Word / LaTeX？"
+                  : "Need 97.7% F1, handwriting removal & Word / LaTeX?"}
               </h3>
             </div>
 
             <div className="flex shrink-0 gap-2">
               <Button variant="outline" size="sm" asChild>
-                <Link to="/compare">
-                  {locale === "zh" ? "查看功能对比" : "Compare Editions"}
+                <Link to={localizedPath("/compare")}>
+                  {locale === "zh" ? "功能对比" : "Compare"}
                   <ArrowRight className="size-3.5" />
                 </Link>
               </Button>
               <Button size="sm" asChild>
-                <Link to="/playground">{copy.heroCtaPrimary}</Link>
+                <Link to={localizedPath("/playground")}>{copy.heroCtaPrimary}</Link>
               </Button>
             </div>
           </div>

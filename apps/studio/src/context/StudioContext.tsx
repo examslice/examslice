@@ -6,30 +6,39 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { createExamSlicer, type WebGpuCapability } from "examslice";
-import { COPY, detectDefaultLocale, type Copy, type Locale } from "../i18n.js";
+import { COPY, type Copy, type Locale } from "../i18n.js";
 
 const STORAGE_KEY = "examslice_locale";
 
-function resolveInitialLocale(): Locale {
-  if (typeof window !== "undefined") {
-    const param = new URLSearchParams(window.location.search).get("lang")?.toLowerCase();
-    if (param === "zh" || param === "zh-cn") return "zh";
-    if (param === "en" || param === "en-us") return "en";
-    try {
-      const saved = window.localStorage.getItem(STORAGE_KEY);
-      if (saved === "zh" || saved === "en") return saved;
-    } catch {
-      // ignore storage errors
-    }
-  }
-  return detectDefaultLocale();
+export function getLocaleFromPath(pathname: string): Locale {
+  return /^\/zh-cn(\/|$)/i.test(pathname) ? "zh" : "en";
+}
+
+export function stripLocalePrefix(pathname: string): string {
+  const stripped = pathname.replace(/^\/zh-cn(?=\/|$)/i, "");
+  return stripped.startsWith("/") ? stripped || "/" : `/${stripped}`;
+}
+
+export function buildLocalizedPath(pathWithQuery: string, locale: Locale): string {
+  const [rawPath = "/", rawQuery] = pathWithQuery.split("?");
+  const clean = stripLocalePrefix(rawPath).replace(/\/+$/, "") || "/";
+  const localized =
+    locale === "zh"
+      ? clean === "/"
+        ? "/zh-CN/"
+        : `/zh-CN${clean}`
+      : clean;
+  return rawQuery ? `${localized}?${rawQuery}` : localized;
 }
 
 interface StudioContextValue {
   locale: Locale;
   setLocale: (next: Locale) => void;
   toggleLocale: () => void;
+  alternateLocalePath: string;
+  localizedPath: (path: string) => string;
   copy: Copy;
   capability: WebGpuCapability | null;
 }
@@ -37,21 +46,41 @@ interface StudioContextValue {
 const StudioContext = createContext<StudioContextValue | null>(null);
 
 export function StudioProvider({ children }: { children: ReactNode }) {
-  const [locale, setLocaleState] = useState<Locale>(() => resolveInitialLocale());
+  const location = useLocation();
+  const navigate = useNavigate();
   const [capability, setCapability] = useState<WebGpuCapability | null>(null);
 
-  const setLocale = (next: Locale) => {
-    setLocaleState(next);
-    if (typeof window !== "undefined") {
-      try {
-        window.localStorage.setItem(STORAGE_KEY, next);
-      } catch {
-        // ignore
-      }
-      const url = new URL(window.location.href);
-      url.searchParams.set("lang", next);
-      window.history.replaceState(null, "", url.toString());
+  const locale: Locale = getLocaleFromPath(location.pathname);
+
+  // Redirect legacy ?lang=zh / ?lang=en URLs cleanly to path-based routes
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const langParam = params.get("lang")?.toLowerCase();
+    if (!langParam) return;
+    if (langParam === "zh" || langParam === "zh-cn" || langParam === "en" || langParam === "en-us") {
+      const targetLocale: Locale = langParam.startsWith("zh") ? "zh" : "en";
+      params.delete("lang");
+      const query = params.toString();
+      const targetPath = buildLocalizedPath(
+        `${stripLocalePrefix(location.pathname)}${query ? `?${query}` : ""}`,
+        targetLocale,
+      );
+      navigate(targetPath, { replace: true });
     }
+  }, [location.pathname, location.search, navigate]);
+
+  const setLocale = (next: Locale) => {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, next);
+    } catch {
+      // ignore
+    }
+    const baseRoute = stripLocalePrefix(location.pathname);
+    const nextPath = buildLocalizedPath(
+      `${baseRoute}${location.search}`,
+      next,
+    );
+    navigate(nextPath);
   };
 
   useEffect(() => {
@@ -65,15 +94,22 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  const alternateLocalePath = useMemo(() => {
+    const next: Locale = locale === "zh" ? "en" : "zh";
+    return buildLocalizedPath(`${stripLocalePrefix(location.pathname)}${location.search}`, next);
+  }, [locale, location.pathname, location.search]);
+
   const value = useMemo<StudioContextValue>(
     () => ({
       locale,
       setLocale,
       toggleLocale: () => setLocale(locale === "zh" ? "en" : "zh"),
+      alternateLocalePath,
+      localizedPath: (path: string) => buildLocalizedPath(path, locale),
       copy: COPY[locale],
       capability,
     }),
-    [locale, capability],
+    [locale, alternateLocalePath, capability, location.pathname, location.search],
   );
 
   return <StudioContext.Provider value={value}>{children}</StudioContext.Provider>;
