@@ -40,10 +40,9 @@ jobs:
       - name: Build packages
         run: pnpm --filter examslice... build
 
-      - name: Build Studio for GitHub Pages
+      - name: Build Studio for examslice.cc
         run: |
-          BASE_PATH="/${GITHUB_REPOSITORY#*/}/"
-          pnpm --filter @examslice/studio build -- --base="${BASE_PATH}"
+          pnpm --filter @examslice/studio build -- --base="/"
           cp apps/studio/dist/index.html apps/studio/dist/404.html
 
       - uses: actions/upload-pages-artifact@v3

@@ -1,10 +1,11 @@
 <p align="center">
-  <a href="https://examslice.github.io/examslice/">
+  <a href="https://examslice.cc">
     <img src="./docs/assets/banner.svg" alt="ExamSlice — 浏览器本地 WebGPU 与 CPU (WASM) 试卷切题与嵌套引擎" width="100%" />
   </a>
 </p>
 
 <p align="center">
+  <a href="https://examslice.cc"><img alt="在线演示" src="https://img.shields.io/badge/Live%20Demo-examslice.cc-274fee?style=flat-square" /></a>
   <a href="https://github.com/examslice/examslice/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/examslice/examslice/ci.yml?branch=main&style=flat-square&label=CI" /></a>
   <a href="./LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/License-Apache--2.0-274fee?style=flat-square" /></a>
   <img alt="Runtime" src="https://img.shields.io/badge/Runtime-WebGPU%20%2B%20CPU%20(WASM)-10b981?style=flat-square" />
@@ -15,12 +16,12 @@
 </p>
 
 <p align="center">
+  <a href="https://examslice.cc/playground"><strong>在线演示站</strong></a> ·
   <a href="./README.md"><strong>English</strong></a> ·
   <a href="https://www.modelscope.cn/models/neatfold/examslice-models">魔搭 ModelScope 模型</a> ·
   <a href="https://huggingface.co/examslice/examslice-models">Hugging Face 模型</a> ·
   <a href="./docs/sdk-guide.md">SDK 与架构文档</a> ·
-  <a href="./docs/editions-comparison.md">开源版 vs 商用版</a> ·
-  <a href="./CHANGELOG.md">更新日志</a>
+  <a href="./docs/editions-comparison.md">开源版 vs 商用版</a>
 </p>
 
 ---

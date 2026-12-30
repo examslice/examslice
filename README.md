@@ -1,10 +1,11 @@
 <p align="center">
-  <a href="https://examslice.github.io/examslice/">
+  <a href="https://examslice.cc">
     <img src="./docs/assets/banner.svg" alt="ExamSlice — Local-First WebGPU & CPU (WASM) Exam Splitting Engine" width="100%" />
   </a>
 </p>
 
 <p align="center">
+  <a href="https://examslice.cc"><img alt="Live Demo" src="https://img.shields.io/badge/Live%20Demo-examslice.cc-274fee?style=flat-square" /></a>
   <a href="https://github.com/examslice/examslice/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/examslice/examslice/ci.yml?branch=main&style=flat-square&label=CI" /></a>
   <a href="./LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/License-Apache--2.0-274fee?style=flat-square" /></a>
   <img alt="Runtime" src="https://img.shields.io/badge/Runtime-WebGPU%20%2B%20CPU%20(WASM)-10b981?style=flat-square" />
@@ -15,12 +16,12 @@
 </p>
 
 <p align="center">
+  <a href="https://examslice.cc/playground"><strong>Live Playground</strong></a> ·
   <a href="./README.zh-CN.md"><strong>简体中文</strong></a> ·
   <a href="https://huggingface.co/examslice/examslice-models">Hugging Face Models</a> ·
   <a href="https://www.modelscope.cn/models/neatfold/examslice-models">ModelScope Mirror</a> ·
   <a href="./docs/sdk-guide.md">SDK Guide</a> ·
-  <a href="./docs/editions-comparison.md">Open Source vs Pro</a> ·
-  <a href="./CHANGELOG.md">Changelog</a>
+  <a href="./docs/editions-comparison.md">Open Source vs Pro</a>
 </p>
 
 ---

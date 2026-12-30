@@ -106,7 +106,7 @@ export function applyDocumentSeo(pathname: string, locale: Locale): void {
   const origin =
     typeof window !== "undefined" && window.location.origin.startsWith("http")
       ? window.location.origin
-      : "https://examslice.github.io";
+      : "https://examslice.cc";
   const basePath = (import.meta.env.BASE_URL || "/").replace(/\/+$/, "");
   const cleanRoute = normalizedPath === "/" ? "/" : normalizedPath;
   const baseUrl = `${origin}${basePath}${cleanRoute}`;

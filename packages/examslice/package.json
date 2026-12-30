@@ -39,7 +39,7 @@
     "url": "https://github.com/examslice/examslice.git",
     "directory": "packages/examslice"
   },
-  "homepage": "https://github.com/examslice/examslice",
+  "homepage": "https://examslice.cc",
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "check-types": "tsc -p tsconfig.json --noEmit",
