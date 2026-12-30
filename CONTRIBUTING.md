@@ -37,3 +37,12 @@ pnpm dev
 - [ ] `pnpm test` passes with unit tests covering new behavior
 - [ ] `pnpm build` succeeds across all packages and `apps/studio`
 - [ ] No binary weights, secrets, or student PII included
+
+## Releasing Packages to npm
+
+Releases are automated via `.github/workflows/release.yml` (supports npm Provenance on public repos):
+
+1. Bump versions with `pnpm changeset` && `pnpm version-packages` (or update `packages/*/package.json` for initial `0.1.0`).
+2. Commit and push to `main`.
+3. Tag and push: `git tag v0.1.0 && git push origin v0.1.0`.
+4. GitHub Actions validates types/tests/build, publishes `@examslice/core`, `@examslice/webgpu`, and `examslice` in order, and creates a GitHub Release.
