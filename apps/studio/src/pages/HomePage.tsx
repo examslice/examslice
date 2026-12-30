@@ -1,41 +1,24 @@
-import { useState } from "react";
 import { Link } from "react-router-dom";
-import {
-  ArrowRight,
-  BookOpen,
-  Check,
-  Copy as CopyIcon,
-  Cpu,
-  GitBranch,
-  Layers,
-  Lock,
-  Sparkles,
-  Zap,
-} from "lucide-react";
+import { ArrowRight, BookOpen, Cpu, GitBranch, Layers, Lock, Sparkles, Zap } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CodeBlock } from "../components/CodeBlock.js";
+import { HeroSliceShowcase } from "../components/HeroSliceShowcase.js";
 import { useStudio } from "../context/StudioContext.js";
 
 const MINI_SNIPPET = `import { createExamSlicer } from "examslice";
 
-const slicer = createExamSlicer({ mode: "local", mirror: "modelscope" });
+const slicer = createExamSlicer({
+  mode: "local",
+  mirror: "modelscope", // or "huggingface"
+});
+
 const result = await slicer.sliceImage(imageData);
 console.log(result.nodes); // Section -> Question -> Sub-Question -> Figure`;
 
 export function HomePage() {
   const { locale, copy } = useStudio();
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(MINI_SNIPPET);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // Clipboard unavailable
-    }
-  };
 
   const pillars = [
     {
@@ -70,9 +53,9 @@ export function HomePage() {
 
   return (
     <div className="bg-background">
-      {/* Crisp Hero */}
-      <section className="border-b border-border/70 bg-gradient-to-b from-blue-50/60 via-background to-background">
-        <div className="mx-auto max-w-[1040px] px-4 py-14 text-center sm:px-6 sm:py-20">
+      {/* Hero + Live Animated Visual Showcase */}
+      <section className="border-b border-border/70 bg-gradient-to-b from-blue-50/65 via-background to-background">
+        <div className="mx-auto max-w-[1080px] px-4 pt-12 pb-16 text-center sm:px-6 sm:pt-16 sm:pb-20">
           <Badge variant="blue" className="gap-1.5 px-3 py-1 text-xs">
             <Zap className="size-3.5" />
             {copy.heroBadge}
@@ -82,11 +65,11 @@ export function HomePage() {
             {copy.heroTitle}
           </h1>
 
-          <p className="mx-auto mt-4 max-w-xl text-sm text-muted-foreground sm:text-base">
+          <p className="mx-auto mt-3.5 max-w-xl text-sm text-muted-foreground sm:text-base">
             {copy.heroSubtitle}
           </p>
 
-          <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
             <Button size="lg" asChild>
               <Link to="/playground">
                 <Layers className="size-4" />
@@ -102,26 +85,8 @@ export function HomePage() {
             </Button>
           </div>
 
-          <div className="mx-auto mt-10 grid max-w-2xl grid-cols-2 gap-3 sm:grid-cols-4">
-            {(
-              [
-                { value: "3.35 MB", labelZh: "Pure-2D 权重", labelEn: "Pure-2D Model" },
-                { value: "~1.2 s", labelZh: "WebGPU / 页", labelEn: "WebGPU / Page" },
-                { value: "0 Upload", labelZh: "本地离线推理", labelEn: "Zero Upload" },
-                { value: "Apache-2.0", labelZh: "开源协议", labelEn: "License" },
-              ] as const
-            ).map((stat) => (
-              <div
-                key={stat.value}
-                className="rounded-xl border border-border/80 bg-background/85 px-3 py-2.5 shadow-2xs"
-              >
-                <div className="font-mono text-base font-bold text-foreground">{stat.value}</div>
-                <div className="mt-0.5 text-[11px] text-muted-foreground">
-                  {locale === "zh" ? stat.labelZh : stat.labelEn}
-                </div>
-              </div>
-            ))}
-          </div>
+          {/* Animated Interactive Exam Splitting Visual */}
+          <HeroSliceShowcase locale={locale} />
         </div>
       </section>
 
@@ -149,7 +114,7 @@ export function HomePage() {
         </div>
       </section>
 
-      {/* Compact Pipeline + 3-Line SDK */}
+      {/* Compact Pipeline + Syntax-Highlighted SDK CodeBlock */}
       <section className="border-y border-border/70 bg-muted/30">
         <div className="mx-auto max-w-[1040px] px-4 py-12 sm:px-6">
           <div className="grid grid-cols-1 items-center gap-6 lg:grid-cols-12">
@@ -174,44 +139,24 @@ export function HomePage() {
             </div>
 
             <div className="lg:col-span-7">
-              <Card className="overflow-hidden shadow-xs">
-                <CardHeader className="flex-row items-center justify-between border-b border-border bg-muted/50 py-2.5">
-                  <div>
-                    <CardTitle className="text-xs font-semibold">
-                      {locale === "zh" ? "三行代码集成" : "Integrate in 3 Lines"}
-                    </CardTitle>
-                    <CardDescription className="font-mono text-[11px]">
-                      pnpm add examslice
-                    </CardDescription>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <Button variant="outline" size="xs" onClick={() => void handleCopy()}>
-                      {copied ? (
-                        <>
-                          <Check className="size-3 text-emerald-600" />
-                          {copy.copied}
-                        </>
-                      ) : (
-                        <>
-                          <CopyIcon className="size-3" />
-                          {copy.copyCode}
-                        </>
-                      )}
-                    </Button>
-                    <Button variant="ghost" size="xs" asChild>
-                      <Link to="/docs">
-                        {locale === "zh" ? "文档" : "Docs"}
-                        <ArrowRight className="size-3" />
-                      </Link>
-                    </Button>
-                  </div>
-                </CardHeader>
-                <CardContent className="p-0">
-                  <pre className="overflow-x-auto bg-slate-950 p-4 text-xs leading-relaxed text-slate-100 font-mono">
-                    <code>{MINI_SNIPPET}</code>
-                  </pre>
-                </CardContent>
-              </Card>
+              <CodeBlock
+                code={MINI_SNIPPET}
+                language="typescript"
+                filename="slice.ts"
+                headerRight={
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    asChild
+                    className="h-6 px-2 text-[11px] text-slate-300 hover:bg-slate-800 hover:text-white"
+                  >
+                    <Link to="/docs">
+                      {locale === "zh" ? "文档" : "Docs"}
+                      <ArrowRight className="size-3" />
+                    </Link>
+                  </Button>
+                }
+              />
             </div>
           </div>
         </div>
