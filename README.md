@@ -9,14 +9,17 @@
   <a href="./LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/License-Apache--2.0-274fee?style=flat-square" /></a>
   <img alt="Runtime" src="https://img.shields.io/badge/Runtime-WebGPU%20%2B%20CPU%20(WASM)-10b981?style=flat-square" />
   <img alt="Model" src="https://img.shields.io/badge/Pure--2D%20Grouper-3.35%20MB-6366f1?style=flat-square" />
+  <a href="https://huggingface.co/examslice/examslice-models"><img alt="Hugging Face Models" src="https://img.shields.io/badge/Hugging%20Face-examslice%2Fexamslice--models-ffd21e?style=flat-square&logo=huggingface&logoColor=000" /></a>
+  <a href="https://www.modelscope.cn/models/neatfold/examslice-models"><img alt="ModelScope Models" src="https://img.shields.io/badge/ModelScope-neatfold%2Fexamslice--models-624aff?style=flat-square" /></a>
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-Strict-3178c6?style=flat-square" />
 </p>
 
 <p align="center">
   <a href="./README.zh-CN.md"><strong>简体中文</strong></a> ·
+  <a href="https://huggingface.co/examslice/examslice-models">Hugging Face Models</a> ·
+  <a href="https://www.modelscope.cn/models/neatfold/examslice-models">ModelScope Mirror</a> ·
   <a href="./docs/sdk-guide.md">SDK Guide</a> ·
   <a href="./docs/editions-comparison.md">Open Source vs Pro</a> ·
-  <a href="./docs/m1-benchmark-report.md">Benchmarks</a> ·
   <a href="./CHANGELOG.md">Changelog</a>
 </p>
 
