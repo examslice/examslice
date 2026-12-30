@@ -1,17 +1,30 @@
 import { useEffect } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
-import { ExternalLink } from "lucide-react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { stripLocalePrefix, useStudio } from "../context/StudioContext.js";
+import { buildLocalizedPath, stripLocalePrefix, useStudio } from "../context/StudioContext.js";
 import { applyDocumentSeo } from "../seo.js";
 import { BrandLogo } from "./BrandLogo.js";
 
+function GitHubMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
+      <path
+        fillRule="evenodd"
+        clipRule="evenodd"
+        d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"
+      />
+    </svg>
+  );
+}
+
 export function Layout() {
-  const { locale, alternateLocalePath, localizedPath, copy } = useStudio();
+  const { locale, localizedPath, copy } = useStudio();
   const location = useLocation();
   const baseRoute = stripLocalePrefix(location.pathname);
   const isPlayground = baseRoute === "/playground";
+  const enRoute = buildLocalizedPath(`${baseRoute}${location.search}`, "en");
+  const zhRoute = buildLocalizedPath(`${baseRoute}${location.search}`, "zh");
 
   useEffect(() => {
     applyDocumentSeo(location.pathname, locale);
@@ -27,64 +40,95 @@ export function Layout() {
   return (
     <TooltipProvider delayDuration={250}>
       <div className="flex min-h-screen flex-col bg-background text-foreground">
-        {/* Sticky Minimal Navbar (oxpage-aligned clean chrome) */}
-        <header className="sticky top-0 z-40 h-14 border-b border-border/80 bg-background/90 backdrop-blur-md">
+        {/* Sticky 3-Column Header matching oxpage.cc */}
+        <header className="sticky top-0 z-40 h-14 border-b border-border/80 bg-background/95 backdrop-blur-md">
           <div
             className={cn(
-              "mx-auto flex h-full items-center justify-between gap-4 px-4 sm:px-6",
+              "mx-auto grid h-full grid-cols-[auto_1fr_auto] items-center gap-3 px-4 sm:px-6",
               isPlayground ? "max-w-none" : "max-w-[1200px]",
             )}
           >
-            <div className="flex items-center gap-6">
-              <Link to={localizedPath("/")} className="group flex items-center gap-2.5">
-                <BrandLogo
-                  size={28}
-                  className="shadow-xs transition-transform duration-200 group-hover:scale-105"
-                />
-                <span className="text-[15.5px] font-bold tracking-tight">
-                  Exam<span className="text-primary">Slice</span>
-                </span>
-              </Link>
+            {/* Left: Brand + compact runtime pill */}
+            <Link to={localizedPath("/")} className="group flex items-center gap-2">
+              <BrandLogo
+                size={26}
+                className="shadow-xs transition-transform duration-200 group-hover:scale-105"
+              />
+              <span className="text-[15.5px] font-bold tracking-tight">
+                Exam<span className="text-primary">Slice</span>
+              </span>
+              <span className="hidden md:inline-flex items-center rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">
+                WebGPU · CPU
+              </span>
+            </Link>
 
-              <nav className="flex items-center gap-1" aria-label="Primary">
-                {navItems.map((item) => (
-                  <NavLink
-                    key={item.to}
-                    to={item.to}
-                    end={item.end}
-                    className={({ isActive }) =>
-                      cn(
-                        "inline-flex items-center rounded-full px-3 py-1.5 text-xs sm:text-[13.5px] font-medium transition-colors",
-                        isActive
-                          ? "bg-primary/10 text-primary"
-                          : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
-                      )
-                    }
-                  >
-                    {item.label}
-                  </NavLink>
-                ))}
-              </nav>
-            </div>
+            {/* Center: Clean centered navigation */}
+            <nav className="flex items-center justify-center gap-1" aria-label="Primary">
+              {navItems.map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  end={item.end}
+                  className={({ isActive }) =>
+                    cn(
+                      "inline-flex items-center rounded-full px-3 py-1.5 text-xs sm:text-[13.5px] font-medium transition-colors",
+                      isActive
+                        ? "bg-muted font-semibold text-foreground"
+                        : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                    )
+                  }
+                >
+                  {item.label}
+                </NavLink>
+              ))}
+            </nav>
 
-            {/* Minimal oxpage-style right controls: EN/中文 + rounded-full GitHub ↗ */}
-            <div className="flex items-center gap-3">
-              <Link
-                to={alternateLocalePath}
-                className="px-1.5 py-1 text-sm font-medium text-foreground/80 transition-colors hover:text-primary"
-                hrefLang={locale === "zh" ? "en" : "zh-CN"}
+            {/* Right: oxpage-style [ EN | 中文 ] segmented pill + circular GitHub mark */}
+            <div className="flex items-center gap-2">
+              <div
+                role="tablist"
+                aria-label="Language"
+                className="inline-flex items-center rounded-full bg-muted/85 p-0.5 text-xs font-medium"
               >
-                {locale === "zh" ? "EN" : "中文"}
-              </Link>
+                <Link
+                  to={enRoute}
+                  role="tab"
+                  aria-selected={locale === "en"}
+                  hrefLang="en"
+                  className={cn(
+                    "rounded-full px-2.5 py-1 transition-all",
+                    locale === "en"
+                      ? "bg-background font-semibold text-foreground shadow-2xs"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  EN
+                </Link>
+                <Link
+                  to={zhRoute}
+                  role="tab"
+                  aria-selected={locale === "zh"}
+                  hrefLang="zh-CN"
+                  className={cn(
+                    "rounded-full px-2.5 py-1 transition-all",
+                    locale === "zh"
+                      ? "bg-background font-semibold text-foreground shadow-2xs"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  中文
+                </Link>
+              </div>
 
               <a
                 href="https://github.com/examslice/examslice"
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-3.5 py-1.5 text-sm font-medium text-foreground shadow-2xs transition-colors hover:border-slate-300 hover:bg-muted/50"
+                aria-label="GitHub repository (examslice/examslice)"
+                title="GitHub (examslice/examslice)"
+                className="inline-flex size-8 items-center justify-center rounded-full border border-border/80 bg-background text-foreground/85 transition-colors hover:border-slate-300 hover:bg-muted/70 hover:text-foreground"
               >
-                GitHub
-                <ExternalLink className="size-3.5 text-muted-foreground" />
+                <GitHubMark className="size-4" />
               </a>
             </div>
           </div>
@@ -116,6 +160,14 @@ export function Layout() {
                 <Link to={localizedPath("/compare")} className="hover:text-foreground">
                   {copy.navCompare}
                 </Link>
+                <a
+                  href="https://www.npmjs.com/package/examslice"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="hover:text-foreground"
+                >
+                  npm
+                </a>
                 <a
                   href="https://huggingface.co/examslice/examslice-models"
                   target="_blank"
