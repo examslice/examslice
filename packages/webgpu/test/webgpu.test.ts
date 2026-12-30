@@ -20,10 +20,10 @@ describe("@examslice/webgpu", () => {
     expect(layout).toBeDefined();
     if (!layout) return;
     expect(resolveArtifactUrl(layout, DEFAULT_MODEL_MANIFEST, "huggingface")).toBe(
-      "https://huggingface.co/examslice/models/resolve/main/pp_doclayout_fp16.onnx",
+      "https://huggingface.co/examslice/models/resolve/main/pp_doclayout_plus_l_fp16.onnx",
     );
     expect(resolveArtifactUrl(layout, DEFAULT_MODEL_MANIFEST, "modelscope")).toBe(
-      "https://modelscope.cn/models/examslice/models/resolve/master/pp_doclayout_fp16.onnx",
+      "https://modelscope.cn/models/examslice/models/resolve/master/pp_doclayout_plus_l_fp16.onnx",
     );
   });
 

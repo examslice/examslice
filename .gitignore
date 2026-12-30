@@ -17,6 +17,7 @@ coverage/
 # Model weights & local eval artifacts (hosted on Hugging Face / ModelScope)
 models/*.onnx
 models/*.onnx.data
+models/*.txt
 models/*.bin
 models/*.pth
 models/*.pt
