@@ -51,15 +51,16 @@ Nested QuestionNode[] Tree (Section → Question → Sub-Question → Figure + C
 
 See the full matrix in [docs/editions-comparison.md](./docs/editions-comparison.md).
 
-### 1. Multi-Subject Accuracy Benchmark
+### 1. Ground-Truth Benchmark (Identical 12-Page Multi-Subject Set)
 
-Measured on a 12-page multi-subject validation set (`ccace/chinese-exam-question-regions`, 64 ground-truth questions):
+Measured on `ccace/chinese-exam-question-regions` (12 pages, 64 ground-truth questions across Math, Physics, Biology, Chinese, and English):
 
-| Edition / Engine | Math | Physics | English | Biology | Chinese | Overall F1@50 | Recall@50 |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **ExamSlice OSS (`mode: "local"`, 0 VLM)** | **100.0%** | **100.0%** | **100.0%** | **90.5%** | 40.0% | **88.2%** | **93.8%** |
-| **ExamSlice OSS + BYOK VLM** *(SDK hook)* | 95%+ | 95%+ | 85%+ | 85%+ | 85%+ | **~88–94%** | ~95% |
-| **Spilt Commercial Pro (`mode: "pro"`)** | **98%+** | **98%+** | **96%+** | **97%+** | **96%+** | **97.7%** | **100.0%** |
+| Edition / Engine | F1@50 | Strict F1@70 | Precision@50 | Recall@50 | Box mIoU | Miss Rate |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **ExamSlice Open Source (`mode: "local"`, 0 VLM)** | **88.2%** | **77.9%** | 83.3% | 93.8% | 0.870 | 6.2% |
+| **Spilt Commercial Pro (`mode: "pro"`)** | **97.7%** | **96.2%** | **95.5%** | **100.0%** | **0.930** | **0.0%** |
+
+> Note: On clean printed STEM/English pages in this small subset, the local 2D model performs strongly at `IoU ≥ 0.50`, while Commercial Pro maintains a **+18.3 pp lead on strict `F1@70` boundary precision**, **0% miss rate**, and reliable handling of long Chinese reading passages and irregular layouts.
 
 ### 2. Capability Comparison
 

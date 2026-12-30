@@ -119,12 +119,12 @@ const COMPARE_ROWS: readonly CompareRow[] = [
     proEn: "Parallel K-column HD VLM + full-page strong VLM fallback for irregular cards",
   },
   {
-    dimensionZh: "12 页多学科真值实测（F1@50）",
-    dimensionEn: "Multi-Subject Benchmark (F1@50)",
-    ossZh: "88.2% F1 / 93.8% Recall（数 100% · 物 100% · 英 100% · 生 90.5%）",
-    ossEn: "88.2% F1 / 93.8% Recall (Math/Phys/Eng 100%, Bio 90.5%)",
-    proZh: "97.7% F1 / 100% Recall（语数英理化生全科 96%–98%+，几乎零漏题）",
-    proEn: "97.7% F1 / 100% Recall (96%–98%+ across all subjects, 0% miss rate)",
+    dimensionZh: "12 页多学科真值实测（64 题）",
+    dimensionEn: "Multi-Subject Benchmark (12 pages / 64 GT)",
+    ossZh: "F1@50 88.2% · 严格 F1@70 77.9% · 召回 93.8% · mIoU 0.870（常规印刷卷表现稳健，语文长阅读较弱）",
+    ossEn: "88.2% F1@50 · 77.9% F1@70 · 93.8% Recall · 0.870 mIoU (strong on printed STEM/English, weaker on long essays)",
+    proZh: "F1@50 97.7% · 严格 F1@70 96.2% · 召回 100.0% · mIoU 0.930（全学科零漏题，几乎免人工修框）",
+    proEn: "97.7% F1@50 · 96.2% F1@70 · 100.0% Recall · 0.930 mIoU (0% miss rate across all subjects)",
   },
   {
     dimensionZh: "手写去痕、公式与文档还原",
@@ -152,13 +152,13 @@ const COMPARE_ROWS: readonly CompareRow[] = [
   },
 ];
 
-const SUBJECT_SCORES = [
-  { subjectZh: "数学", subjectEn: "Math", oss: "100.0%", pro: "98%+" },
-  { subjectZh: "物理", subjectEn: "Physics", oss: "100.0%", pro: "98%+" },
-  { subjectZh: "英语", subjectEn: "English", oss: "100.0%", pro: "96%+" },
-  { subjectZh: "生物", subjectEn: "Biology", oss: "90.5%", pro: "97%+" },
-  { subjectZh: "语文长阅读", subjectEn: "Chinese", oss: "40.0%", pro: "96%+" },
-  { subjectZh: "综合 F1@50", subjectEn: "Overall F1@50", oss: "88.2%", pro: "97.7%" },
+const BENCHMARK_METRICS = [
+  { labelZh: "综合 F1@50", labelEn: "Overall F1@50", open: "88.2%", pro: "97.7%" },
+  { labelZh: "严格框精度 F1@70", labelEn: "Strict F1@70", open: "77.9%", pro: "96.2%" },
+  { labelZh: "召回率 Recall@50", labelEn: "Recall@50", open: "93.8%", pro: "100.0%" },
+  { labelZh: "查准率 Precision@50", labelEn: "Precision@50", open: "83.3%", pro: "95.5%" },
+  { labelZh: "边界贴合度 mIoU", labelEn: "Box mIoU", open: "0.870", pro: "0.930" },
+  { labelZh: "漏题率 Miss Rate", labelEn: "Miss Rate", open: "6.2%", pro: "0.0%" },
 ] as const;
 
 interface DocsAndComparisonProps {
@@ -486,16 +486,16 @@ export function DocsAndComparison({ locale, copy }: DocsAndComparisonProps) {
                 <span className="text-2xl font-bold tracking-tight text-foreground">88.2%</span>
                 <span className="text-xs text-muted-foreground">
                   {locale === "zh"
-                    ? "F1@50 · 93.8% Recall（零 VLM · ~1.1–1.6s/页）"
-                    : "F1@50 · 93.8% Recall (0 VLM · ~1.1–1.6s/page)"}
+                    ? "F1@50 · 严格 F1@70 77.9%（零 VLM · ~1.1–1.6s/页）"
+                    : "F1@50 · 77.9% Strict F1@70 (0 VLM · ~1.1–1.6s/page)"}
                 </span>
               </div>
               <ul className="space-y-1.5 text-xs text-muted-foreground">
                 <li className="flex items-center gap-2">
                   <Check className="size-3.5 text-emerald-600 shrink-0" />
                   {locale === "zh"
-                    ? "数/物/英印刷卷 100% F1，原生支持双栏、三栏与 65/35 教辅"
-                    : "100% F1 on printed Math/Physics/English + 2/3-col & 65/35 support"}
+                    ? "常规数/物/英印刷卷开箱可用，原生支持双栏、三栏与 65/35 教辅"
+                    : "Strong out-of-the-box on printed STEM/English + 2/3-col & 65/35 layouts"}
                 </li>
                 <li className="flex items-center gap-2">
                   <Check className="size-3.5 text-emerald-600 shrink-0" />
@@ -561,29 +561,35 @@ export function DocsAndComparison({ locale, copy }: DocsAndComparisonProps) {
           </Card>
         </div>
 
-        {/* Multi-Subject Ground-Truth Benchmark Strip */}
+        {/* Ground-Truth Multi-Metric Benchmark Strip */}
         <Card className="mb-6 overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-4 py-2.5">
             <span className="text-xs font-semibold text-foreground">
               {locale === "zh"
-                ? "多学科真值实测对比（12 页 / 64 题 · ccace/chinese-exam-question-regions）"
-                : "Multi-Subject Ground-Truth Benchmark (12 pages / 64 GT questions)"}
+                ? "同集真值实测对比（12 页多学科 / 64 题 · ccace/chinese-exam-question-regions）"
+                : "Ground-Truth Benchmark on Identical Validation Set (12 pages / 64 GT questions)"}
             </span>
-            <span className="font-mono text-[11px] text-muted-foreground">Metric: F1@50</span>
+            <span className="font-mono text-[11px] text-muted-foreground">
+              {locale === "zh" ? "开源版（零 VLM）vs 商用版" : "Open Source (0 VLM) vs Pro"}
+            </span>
           </div>
           <div className="grid grid-cols-2 divide-x divide-y divide-border sm:grid-cols-3 lg:grid-cols-6 lg:divide-y-0">
-            {SUBJECT_SCORES.map((item) => (
-              <div key={item.subjectEn} className="p-3.5">
+            {BENCHMARK_METRICS.map((item) => (
+              <div key={item.labelEn} className="p-3.5">
                 <div className="text-[11px] font-medium text-muted-foreground">
-                  {locale === "zh" ? item.subjectZh : item.subjectEn}
+                  {locale === "zh" ? item.labelZh : item.labelEn}
                 </div>
                 <div className="mt-1.5 flex items-baseline justify-between gap-2">
                   <div>
-                    <div className="text-[10px] text-muted-foreground">OSS</div>
-                    <div className="font-mono text-sm font-bold text-foreground">{item.oss}</div>
+                    <div className="text-[10px] text-muted-foreground">
+                      {locale === "zh" ? "开源版" : "Open Source"}
+                    </div>
+                    <div className="font-mono text-sm font-bold text-foreground">{item.open}</div>
                   </div>
                   <div className="text-right">
-                    <div className="text-[10px] text-primary">Pro</div>
+                    <div className="text-[10px] text-primary">
+                      {locale === "zh" ? "商用版" : "Pro"}
+                    </div>
                     <div className="font-mono text-sm font-bold text-primary">{item.pro}</div>
                   </div>
                 </div>
