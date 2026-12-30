@@ -31,7 +31,7 @@ Measured on a 12-page multi-subject validation benchmark (`ccace/chinese-exam-qu
 
 | Edition / Engine | Math | Physics | Biology | Chinese | English | Overall F1@50 | Key Capabilities |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **ExamSlice OSS (`mode: "local"`, Neural Grouper, 0 VLM)** | **90.9%** | **100.0%** | **79.1%** | 50.0% | **100.0%** | **84.9%** | Free local WebGPU/WASM (~1.1s/page), 3-level `section → question → sub_question` neural tree, PDF rendering, interactive box editor, PNG/JSON export |
+| **ExamSlice OSS (`mode: "local"`, Neural Grouper, 0 VLM)** | **94.4%** | **100.0%** | **85.1%** | 44.4% | **88.9%** | **85.1%** | Free local WebGPU/WASM (~1.1–1.6s/page), 3-level `section → question → sub_question` neural tree, PDF rendering, interactive box editor, PNG/JSON export |
 | **ExamSlice OSS + BYOK VLM** | 95%+ | 95%+ | 85%+ | 85%+ | 85%+ | **~88–94%** | Bring your own OpenAI-compatible VLM or local Ollama |
 | **Commercial Pro (`mode: "pro"`)** | **98%+** | **98%+** | **97%+** | **96%+** | **96%+** | **97.7%** | Finetuned SoM LoRA VLM, handwriting erasure, dual-source LaTeX transcription, answer-sheet auto-backfill, editable OMML Word export |
 

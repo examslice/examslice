@@ -62,7 +62,17 @@ ROLE_TO_ID = {k: i for i, k in enumerate(ROLES)}
 
 MAX_CHAR_LEN = 32
 VOCAB_SIZE = 2048
-GEOM_DIM = 18
+GEOM_DIM = 26
+
+ARABIC_Q_START_RE = re.compile(r"^\s*\d{1,3}\s*(?:[.、．)）]|[（(【\[])")
+SUBQ_START_RE = re.compile(r"^\s*(?:[（(]\s*\d{1,3}\s*[)）]|[①②③④⑤⑥⑦⑧⑨⑩])")
+CHOICE_OPT_START_RE = re.compile(r"^\s*[A-H]\s*[.、．)）](?!\s*\d{1,2}\s*[.、．])")
+CJK_HEADING_START_RE = re.compile(
+    r"^\s*(?:[一二三四五六七八九十]+[、.．]|第\s*[一二三四五六七八九十\d]+\s*[部分节大题]|Part\s+[IVX\d]+)",
+    re.IGNORECASE,
+)
+TERMINAL_PUNCT_RE = re.compile(r"[.。?？!！)）;；:：…_—\s]$")
+TEXT_LIKE_TYPES = {"text", "title", "formula", "caption"}
 
 # Format 1: `- B1 (text, col=0, bbox=[x1, y1, x2, y2]) [锚点:V1]: text`
 BLOCK_RE_DASH = re.compile(
@@ -289,6 +299,122 @@ def build_char_vocab(samples: list[PageTrainingSample], vocab_size: int = VOCAB_
     return vocab
 
 
+def maybe_augment_split_blocks(sample: PageTrainingSample) -> PageTrainingSample:
+    """Synthetically splits a mid-sentence question block (optionally with a side-by-side figure)
+    so the model learns to keep wrapped stems united when DocLayout breaks a paragraph around a QR/figure.
+    """
+    if len(sample.blocks) > 220 or random.random() > 0.35:
+        return sample
+
+    old_blocks = sample.blocks
+    old_roles = sample.roles
+    old_attach = sample.attach_targets
+
+    # Pick 1 or 2 long B_QUESTION text blocks to split mid-sentence
+    cands = [
+        i
+        for i, (b, r) in enumerate(zip(old_blocks, old_roles, strict=True))
+        if r == ROLE_TO_ID["B_QUESTION"]
+        and b.block_type == "text"
+        and len(b.text.strip()) >= 16
+        and (b.bbox[3] - b.bbox[1]) >= 24
+    ]
+    if not cands:
+        return sample
+
+    chosen = set(random.sample(cands, k=min(len(cands), random.choice([1, 2]))))
+    new_blocks: list[RawBlockSample] = []
+    new_roles: list[int] = []
+    raw_new_attach: list[int] = []
+    old_to_new: dict[int, int] = {}
+
+    for i, b in enumerate(old_blocks):
+        if i not in chosen:
+            old_to_new[i] = len(new_blocks)
+            new_blocks.append(b)
+            new_roles.append(old_roles[i])
+            raw_new_attach.append(old_attach[i])  # remapped below
+            continue
+
+        txt = b.text.strip()
+        cut = random.randint(max(6, len(txt) // 3), max(7, (2 * len(txt)) // 3))
+        head_txt = txt[:cut].rstrip()
+        tail_txt = txt[cut:].lstrip()
+        if not tail_txt:
+            old_to_new[i] = len(new_blocks)
+            new_blocks.append(b)
+            new_roles.append(old_roles[i])
+            raw_new_attach.append(old_attach[i])
+            continue
+
+        x1, y1, x2, y2 = b.bbox
+        bw = x2 - x1
+        bh = y2 - y1
+        split_y = y1 + bh * random.uniform(0.55, 0.72)
+        with_side_fig = random.random() < 0.65 and bw >= 80
+        head_x2 = x1 + bw * 0.74 if with_side_fig else x2
+
+        anchor_new_idx = len(new_blocks)
+        old_to_new[i] = anchor_new_idx
+        new_blocks.append(
+            RawBlockSample(
+                block_id=b.block_id,
+                block_type="text",
+                col=b.col,
+                bbox=(x1, y1, head_x2, split_y),
+                text=head_txt,
+            )
+        )
+        new_roles.append(ROLE_TO_ID["B_QUESTION"])
+        raw_new_attach.append(-1 - anchor_new_idx)  # negative encodes already-mapped new idx
+
+        if with_side_fig:
+            fig_x1 = head_x2 + max(4.0, bw * 0.03)
+            new_blocks.append(
+                RawBlockSample(
+                    block_id=f"{b.block_id}_sf",
+                    block_type="figure",
+                    col=b.col,
+                    bbox=(fig_x1, y1, x2, split_y),
+                    text="",
+                )
+            )
+            new_roles.append(ROLE_TO_ID["I_QUESTION"])
+            raw_new_attach.append(-1 - anchor_new_idx)
+
+        indent = min(bw * 0.08, random.uniform(6.0, 22.0))
+        new_blocks.append(
+            RawBlockSample(
+                block_id=f"{b.block_id}_cont",
+                block_type="text",
+                col=b.col,
+                bbox=(x1 + indent, split_y + 4.0, x2, y2),
+                text=tail_txt,
+            )
+        )
+        new_roles.append(ROLE_TO_ID["I_QUESTION"])
+        raw_new_attach.append(-1 - anchor_new_idx)
+
+    final_attach = [
+        (-1 - a) if a < 0 else old_to_new.get(a, idx)
+        for idx, a in enumerate(raw_new_attach)
+    ]
+    final_mat_refs = [
+        (old_to_new[qi], old_to_new[mi])
+        for qi, mi in sample.mat_ref_pairs
+        if qi in old_to_new and mi in old_to_new
+    ]
+    return PageTrainingSample(
+        page_id=sample.page_id,
+        width=sample.width,
+        height=sample.height,
+        blocks=new_blocks,
+        roles=new_roles,
+        attach_targets=final_attach,
+        mat_ref_pairs=final_mat_refs,
+    )
+
+
 def featurize_page(
     sample: PageTrainingSample,
     vocab: dict[str, int],
@@ -320,6 +446,16 @@ def featurize_page(
         y2 = max(y1 + 1e-4, min(1.0, (b.bbox[3] / h) * sy + oy + jy))
         norm_boxes.append((x1, y1, x2, y2))
 
+    # Column left-margin reference (min x1 among text-like blocks per column)
+    col_min_x1: dict[int, float] = {}
+    for i, b in enumerate(blocks):
+        if b.block_type in TEXT_LIKE_TYPES:
+            x1 = norm_boxes[i][0]
+            if b.col not in col_min_x1 or x1 < col_min_x1[b.col]:
+                col_min_x1[b.col] = x1
+
+    last_text_idx_by_col: dict[int, int] = {}
+
     for i, b in enumerate(blocks):
         block_types[i] = BLOCK_TYPE_TO_ID.get(b.block_type, BLOCK_TYPE_TO_ID["text"])
         x1, y1, x2, y2 = norm_boxes[i]
@@ -339,17 +475,44 @@ def featurize_page(
         rel_area = bw * bh
         text_len_norm = min(len(b.text), 200) / 200.0
 
-        geom[i] = [
-            x1, y1, x2, y2, bw, bh, cx, cy,
-            col_norm, same_prev, same_next,
-            vgap_prev, vgap_next, dx_prev, dx_next,
-            log_aspect, rel_area, text_len_norm,
-        ]
+        # Nearest preceding text-like block in the same column (immune to side-by-side QR/figures)
+        prev_ti = last_text_idx_by_col.get(b.col)
+        if prev_ti is not None:
+            vgap_prev_text = max(-0.5, min(0.5, y1 - norm_boxes[prev_ti][3]))
+            dx_prev_text = max(-0.5, min(0.5, x1 - norm_boxes[prev_ti][0]))
+            prev_txt = blocks[prev_ti].text.strip()
+            prev_text_open_end = 1.0 if (len(prev_txt) >= 4 and not TERMINAL_PUNCT_RE.search(prev_txt)) else 0.0
+        else:
+            vgap_prev_text = 0.0
+            dx_prev_text = 0.0
+            prev_text_open_end = 0.0
+
+        col_left_indent = max(-0.2, min(0.5, x1 - col_min_x1.get(b.col, x1)))
 
         txt = b.text
         if augment and len(txt) >= 3 and random.random() < 0.12:
             # Simulate OCR dropping punctuation like `.` or `、` after leading digits
             txt = re.sub(r"^(\d{1,3})[.、．]", r"\1", txt, count=1)
+
+        trimmed = txt.strip()
+        starts_arabic = 1.0 if ARABIC_Q_START_RE.match(trimmed) else 0.0
+        starts_subq = 1.0 if SUBQ_START_RE.match(trimmed) else 0.0
+        starts_choice = 1.0 if CHOICE_OPT_START_RE.match(trimmed) else 0.0
+        starts_cjk_head = 1.0 if CJK_HEADING_START_RE.match(trimmed) else 0.0
+
+        geom[i] = [
+            x1, y1, x2, y2, bw, bh, cx, cy,
+            col_norm, same_prev, same_next,
+            vgap_prev, vgap_next, dx_prev, dx_next,
+            log_aspect, rel_area, text_len_norm,
+            vgap_prev_text, dx_prev_text, col_left_indent,
+            starts_arabic, starts_subq, starts_choice, starts_cjk_head,
+            prev_text_open_end,
+        ]
+
+        if b.block_type in TEXT_LIKE_TYPES:
+            last_text_idx_by_col[b.col] = i
+
         for ci, ch in enumerate(txt[:MAX_CHAR_LEN]):
             if augment and random.random() < 0.04:
                 char_ids[i, ci] = 1  # UNK dropout
@@ -787,7 +950,8 @@ def main() -> None:
         accum = 4
         optimizer.zero_grad()
 
-        for step, s in enumerate(train_samples, start=1):
+        for step, raw_s in enumerate(train_samples, start=1):
+            s = maybe_augment_split_blocks(raw_s)
             bt, gm, ch = featurize_page(s, vocab, augment=True)
             rl, al, ml = model(
                 torch.from_numpy(bt).unsqueeze(0).to(device),
