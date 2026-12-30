@@ -1,14 +1,15 @@
 # ExamSlice
 
 <p align="center">
-  <strong>Local-first WebGPU exam-paper &amp; PDF question splitting engine for the browser</strong><br/>
-  Zero backend · 100% private on-device inference · WebGPU + WASM fallback · Optional BYOK VLM &amp; Pro Cloud
+  <strong>Local-first WebGPU exam-paper splitting &amp; multi-level nesting engine for the browser</strong><br/>
+  Zero backend · 100% private on-device inference · Pure-2D Layout-Graph NN · WebGPU + WASM fallback
 </p>
 
 <p align="center">
   <a href="./README.zh-CN.md">简体中文</a> ·
-  <a href="./docs/open-source-plan.md">Architecture &amp; Roadmap</a> ·
-  <a href="./docs/m1-benchmark-report.md">M1 Benchmark Report</a> ·
+  <a href="./docs/sdk-guide.md">SDK &amp; Architecture Guide</a> ·
+  <a href="./docs/editions-comparison.md">OSS vs Commercial Pro</a> ·
+  <a href="./docs/m1-benchmark-report.md">Benchmark Report</a> ·
   <a href="./LICENSE">Apache-2.0 License</a>
 </p>
 
@@ -16,24 +17,61 @@
 
 ## Why ExamSlice?
 
-Most exam-paper splitting tools require uploading student or school papers to a cloud server, paying per page, or maintaining heavy Python/GPU backends. **ExamSlice** runs Apache-2.0 FP16 ONNX models (`PP-DocLayout-Plus-L` + `PP-OCRv5` + a 3.4 MB 2D-spatial Neural Layout-Tree Grouper) directly inside a browser **Web Worker** using **WebGPU** (with automatic **WASM** fallback):
+Most exam-paper splitting tools force you to upload student or school exams to remote servers, pay per page, or maintain GPU backends. **ExamSlice** focuses on **visual question splitting & multi-level hierarchy nesting** (`Section → Material / Question → Sub-Question → Linked Figures`) completely inside a browser **Web Worker** using **WebGPU** (with automatic **WASM** fallback):
 
-- **100% Local & Private by Default**: Images and multi-page PDFs stay on the user's device.
-- **OPFS Persistent Model Cache**: Downloads FP16 ONNX weights once (verified via SHA-256) from Hugging Face or ModelScope mirrors and caches them locally.
-- **Interactive Box Editing & Export**: Drag, resize, merge, delete, or add question boxes in the browser, then export clean per-question PNG crops or structured JSON.
-- **Smooth Accuracy Ladder**: Use free local WebGPU for standard printed exams, plug in any OpenAI-compatible **BYOK VLM** (`OpenAI` / `Qwen` / `Ollama` / `vLLM`), or switch in one line to **ExamSlice Pro Cloud** (`mode: "pro"`) for 97%+ zero-edit accuracy.
+- **100% Local & Private by Default**: Images and multi-page PDFs never leave the user's device.
+- **Pure-2D Layout-Graph Transformer (`3.35 MB` FP16)**: Permutation-invariant 2D spatial graph network + **Recursive XY-Cut** with zero hardcoded 1/2-column assumptions — natively handles 1/2/3+ columns, `65/35` asymmetric workbooks, and mixed-region layouts.
+- **Rich Multi-Level Nesting & Cropping**: Outputs structured `QuestionNode[]` trees with multi-segment cross-column `bboxes`, nested `(1)/(2)/(3)` sub-questions, and independent `figureBboxes` for one-click PNG export.
+- **OPFS Persistent Model Cache**: Downloads Apache-2.0 FP16 ONNX weights once (verified via SHA-256) from Hugging Face, ModelScope, or your own CDN and caches them locally.
+- **Interactive Studio Workbench**: Built with React + shadcn/ui + Tailwind CSS, featuring built-in demo sheets, multi-page PDF rendering (`pdfjs-dist`), drag/resize/merge/delete box editing, and structure-only JSON/PNG export.
 
 ---
 
-## Open-Source vs Commercial Pro Benchmark
+## Architecture Pipeline
 
-Measured on a 12-page multi-subject validation benchmark (`ccace/chinese-exam-question-regions`, 64 ground-truth questions):
+```text
+Exam Image / PDF Page Canvas (RGBA ImageData)
+  │
+  ▼  Stage 1: PP-DocLayout-Plus-L (FP16 ONNX, 62.4 MB)
+Atomic Layout Blocks (text, title, formula, table, figure, caption)
+  │
+  ▼  Stage 2: Internal Line-Level Cues & Anti-Merge Split
+De-merged Atomic Question Blocks (zero OCR noise exposed in UI)
+  │
+  ▼  Stage 3: Pure-2D Layout-Graph Transformer (examslice_grouper_fp16.onnx, 3.35 MB)
+2D Node Roles + 2D Parent Edges + Antisymmetric 2D Pairwise Reading-Order Logits
+  │
+  ▼  Stage 4: Recursive XY-Cut + 2D Kahn Topological Tree Decoding (@examslice/core)
+Nested QuestionNode[] Tree (Section → Question → Sub-Question → Figure + Cross-Column bboxes)
+```
 
-| Edition / Engine | Math | Physics | Biology | Chinese | English | Overall F1@50 | Key Capabilities |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **ExamSlice OSS (`mode: "local"`, 2D Layout-Graph, 0 VLM)** | **100.0%** | **100.0%** | **90.5%** | 40.0% | **100.0%** | **88.2%** | Free local WebGPU/WASM (~1.1–1.6s/page), permutation-invariant 2D Layout-Graph + Recursive XY-Cut (1/2/3+ cols & mixed), per-figure PNG crop, PDF & interactive box editor |
-| **ExamSlice OSS + BYOK VLM** | 95%+ | 95%+ | 85%+ | 85%+ | 85%+ | **~88–94%** | Bring your own OpenAI-compatible VLM or local Ollama |
-| **Commercial Pro (`mode: "pro"`)** | **98%+** | **98%+** | **97%+** | **96%+** | **96%+** | **97.7%** | Finetuned SoM LoRA VLM, handwriting erasure, dual-source LaTeX transcription, answer-sheet auto-backfill, editable OMML Word export |
+---
+
+## Open Source (ExamSlice) vs. Commercial Pro (Spilt)
+
+See the full matrix in [docs/editions-comparison.md](./docs/editions-comparison.md).
+
+### 1. Multi-Subject Accuracy Benchmark
+
+Measured on a 12-page multi-subject validation set (`ccace/chinese-exam-question-regions`, 64 ground-truth questions):
+
+| Edition / Engine | Math | Physics | English | Biology | Chinese | Overall F1@50 | Recall@50 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **ExamSlice OSS (`mode: "local"`, 0 VLM)** | **100.0%** | **100.0%** | **100.0%** | **90.5%** | 40.0% | **88.2%** | **93.8%** |
+| **ExamSlice OSS + BYOK VLM** *(SDK hook)* | 95%+ | 95%+ | 85%+ | 85%+ | 85%+ | **~88–94%** | ~95% |
+| **Spilt Commercial Pro (`mode: "pro"`)** | **98%+** | **98%+** | **96%+** | **97%+** | **96%+** | **97.7%** | **100.0%** |
+
+### 2. Capability Comparison
+
+| Dimension | ExamSlice Open Source (`Apache-2.0`) | Spilt Commercial Pro (Cloud / On-Prem) |
+| :--- | :--- | :--- |
+| **Runtime & Privacy** | 100% browser WebGPU / WASM, zero server upload, zero server cost | Managed Cloud API or air-gapped on-premise GPU cluster |
+| **Core Model** | `PP-DocLayout-Plus-L` FP16 + `3.35 MB` Pure-2D Layout-Graph NN | Finetuned `8B SoM LoRA VLM` + Cloud Strong VLM Refiner routing |
+| **Splitting & Nesting** | Single-page `Section → Question → Sub-Q → Figure` + cross-column `bboxes` | Deep nesting + **cross-page PDF stitching** + shared reading materials |
+| **Multi-Column & Irregular** | Recursive XY-Cut + 2D topo-sort (1/2/3+ cols & 65/35 workbooks) | Parallel **K-column HD VLM** + full-page strong VLM fallback for irregular cards |
+| **Handwriting / LaTeX / Word** | Focused purely on visual splitting & PNG / JSON crops | Heavy handwriting erasure, dual-source LaTeX/table OCR, editable **OMML Word / Markdown** |
+| **Batch Production & Bank** | Browser interactive editing (drag, resize, merge, delete, crop) | 200+ page resumable PDF batch queue, **auto answer-sheet backfill**, question bank & grading |
+| **Best Fit** | Web apps, Electron tools, privacy-first teacher tools, interactive cropping | Question-bank factories, schools, exam publishing & high-throughput platforms |
 
 ---
 
@@ -49,23 +87,28 @@ import { createExamSlicer } from "examslice";
 // 1. Default: 100% local browser WebGPU/WASM (free, zero upload)
 const slicer = createExamSlicer({
   mode: "local",
-  mirror: "huggingface", // or "modelscope" for CN mirror
+  mirror: "huggingface", // or "modelscope" for CN mirror, or custom `modelBaseUrl`
+  preferredBackend: "auto",
 });
 
+// 2. Pass RGBA ImageData from any <canvas>, image upload, or pdfjs-dist page
 const result = await slicer.sliceImage(imageData, {
-  enableOcr: true,
   enableAntiMergeSplit: true,
+  enableNeuralGrouper: true,
   onProgress: (ev) => console.log(ev.stage, ev.message),
 });
 
-console.log(result.nodes);
-
-// 2. Optional: 1-line upgrade to Commercial Pro Cloud (same PageSliceResult schema)
-const proSlicer = createExamSlicer({
-  mode: "pro",
-  pro: { apiKey: "pk_live_..." },
-});
+// 3. Traverse nested Section -> Question -> Sub-Question -> Figure tree
+for (const node of result.nodes) {
+  console.log(node.nodeType, node.label, {
+    segments: node.bboxes,
+    figures: node.figureBboxes,
+    children: node.children,
+  });
+}
 ```
+
+For Web Worker integration, interactive box editing helpers, self-hosting ONNX weights, and full `QuestionNode` schema documentation, read [docs/sdk-guide.md](./docs/sdk-guide.md).
 
 ---
 
@@ -73,11 +116,11 @@ const proSlicer = createExamSlicer({
 
 | Package / App | npm Name | Description |
 | :--- | :--- | :--- |
-| `packages/core` | `@examslice/core` | Zero-dependency TS geometry, column ordering, basic anti-merge, grouping & box editors |
-| `packages/webgpu` | `@examslice/webgpu` | `onnxruntime-web` WebGPU/WASM pipeline (`PP-DocLayout` + `PP-OCRv5`), OPFS cache, Worker, BYOK VLM & Pro client |
+| `packages/core` | `@examslice/core` | Zero-dependency TS geometry, Recursive XY-Cut ordering, anti-merge, grouping & box editors |
+| `packages/webgpu` | `@examslice/webgpu` | `onnxruntime-web` WebGPU/WASM runtime, OPFS cache, Web Worker bridge, BYOK/Pro hooks |
 | `packages/examslice` | `examslice` | Unified SDK entry (`examslice` + `examslice/worker`) |
-| `apps/studio` | `@examslice/studio` | Vite + React local WebGPU & multi-page PDF studio workbench |
-| `models/manifest.json` | — | Verified FP16 ONNX manifest & SHA-256 checksums (weights hosted on Hugging Face / ModelScope) |
+| `apps/studio` | `@examslice/studio` | Local-first React + shadcn/ui + Tailwind CSS splitting & nesting workbench |
+| `models/manifest.json` | — | Verified FP16 ONNX manifest & SHA-256 checksums |
 
 ---
 
@@ -91,7 +134,7 @@ pnpm build
 pnpm dev
 ```
 
-Open `http://localhost:4173` to launch **ExamSlice Studio**. During local development, Vite automatically serves any ONNX files in `./models/` under `/models/*` with `COOP/COEP` headers enabled.
+Open `http://localhost:4173` to launch **ExamSlice Studio**. During local development, Vite automatically serves ONNX files in `./models/` under `/models/*` with `COOP/COEP` headers enabled.
 
 ## License & Attributions
 

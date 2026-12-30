@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 
@@ -44,7 +45,12 @@ function serveLocalModelsPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), serveLocalModelsPlugin()],
+  plugins: [react(), tailwindcss(), serveLocalModelsPlugin()],
+  resolve: {
+    alias: {
+      "@": path.resolve(__dirname, "./src"),
+    },
+  },
   optimizeDeps: {
     exclude: ["onnxruntime-web"],
   },
