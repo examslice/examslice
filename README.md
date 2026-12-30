@@ -6,6 +6,7 @@
 
 <p align="center">
   <a href="https://examslice.cc"><img alt="Live Demo" src="https://img.shields.io/badge/Live%20Demo-examslice.cc-274fee?style=flat-square" /></a>
+  <a href="https://www.npmjs.com/package/examslice"><img alt="npm version" src="https://img.shields.io/npm/v/examslice?style=flat-square&color=cb3837&logo=npm" /></a>
   <a href="https://github.com/examslice/examslice/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/examslice/examslice/ci.yml?branch=main&style=flat-square&label=CI" /></a>
   <a href="./LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/License-Apache--2.0-274fee?style=flat-square" /></a>
   <img alt="Runtime" src="https://img.shields.io/badge/Runtime-WebGPU%20%2B%20CPU%20(WASM)-10b981?style=flat-square" />

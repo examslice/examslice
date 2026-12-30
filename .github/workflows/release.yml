@@ -64,11 +64,6 @@ jobs:
           IS_PRIVATE: ${{ github.event.repository.private }}
           DRY_RUN: ${{ inputs.dry_run || false }}
         run: |
-          if [ "${DRY_RUN}" != "true" ] && [ -z "${NODE_AUTH_TOKEN}" ]; then
-            echo "::error::Missing NPM_TOKEN repository secret. Add an npm Automation token under Settings -> Secrets and variables -> Actions."
-            exit 1
-          fi
-
           PROVENANCE_FLAG=""
           if [ "${IS_PRIVATE}" != "true" ]; then
             PROVENANCE_FLAG="--provenance"
@@ -86,6 +81,11 @@ jobs:
             if [ "${DRY_RUN}" != "true" ] && npm view "${PKG_NAME}@${PKG_VER}" version >/dev/null 2>&1; then
               echo "Skipping ${PKG_NAME}@${PKG_VER} (already published)"
               continue
+            fi
+
+            if [ "${DRY_RUN}" != "true" ] && [ -z "${NODE_AUTH_TOKEN}" ]; then
+              echo "::error::Missing NPM_TOKEN repository secret. Add an npm token under Settings -> Secrets and variables -> Actions."
+              exit 1
             fi
 
             echo "Publishing ${PKG_NAME}@${PKG_VER}..."
