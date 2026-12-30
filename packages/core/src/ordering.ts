@@ -1,78 +1,66 @@
 import type { AtomicBlock } from "./types.js";
 
-interface ColumnSplit {
+interface VerticalCut {
   splitX: number;
-  leftCount: number;
-  rightCount: number;
-  crossingBodyCount: number;
+  crossingCount: number;
   gutterWidth: number;
 }
 
 /**
- * Finds the best vertical whitespace gutter `splitX` in `[0.32*W, 0.74*W]` so both symmetric
- * (`50/50`) and asymmetric (`65/35`, `35/65`, e.g. main-column + side-exercise) two-column
- * layouts are detected cleanly without breaking single-column pages with side-by-side options.
+ * Finds all clean vertical whitespace cuts inside a 2D region, supporting arbitrary
+ * K-column layouts (1, 2, 3, 4+ columns, symmetric or asymmetric like 65/35) while
+ * guarding against false splits on single-column pages with side-by-side A/B/C/D options.
  */
-function detectTwoColumnSplit(
+function findVerticalCuts(
   blocks: readonly AtomicBlock[],
-  pageWidth: number,
-): ColumnSplit | null {
-  const fullWidthThreshold = pageWidth * 0.65;
-  const bodyBlocks = blocks.filter(
-    (b) => b.blockType !== "header" && b.blockType !== "footer",
-  );
-  if (bodyBlocks.length < 4 || pageWidth <= 0) {
-    return null;
+  regionMinX: number,
+  regionMaxX: number,
+): number[] {
+  const regionW = regionMaxX - regionMinX;
+  if (blocks.length < 4 || regionW <= 0) {
+    return [];
   }
 
-  // Collect candidate vertical split lines: 0.50*W plus every horizontal gap midpoint in [0.32W, 0.74W]
-  const minSplit = pageWidth * 0.32;
-  const maxSplit = pageWidth * 0.74;
-  const candidates = new Set<number>([pageWidth * 0.5]);
-  for (let p = 32; p <= 74; p += 2) {
-    candidates.add((pageWidth * p) / 100);
+  // Sweep candidate cut positions across interior of the region
+  const minCutX = regionMinX + regionW * 0.18;
+  const maxCutX = regionMaxX - regionW * 0.18;
+  const candidates = new Set<number>();
+  for (let p = 20; p <= 80; p += 2) {
+    candidates.add(regionMinX + (regionW * p) / 100);
   }
-  const sortedByX2 = [...bodyBlocks].sort((a, b) => a.bbox[2] - b.bbox[2]);
-  for (const b of sortedByX2) {
-    const rightEdge = b.bbox[2];
-    if (rightEdge >= minSplit - pageWidth * 0.04 && rightEdge <= maxSplit) {
-      candidates.add(rightEdge + pageWidth * 0.01);
+  for (const b of blocks) {
+    if (b.bbox[2] >= minCutX && b.bbox[2] <= maxCutX) {
+      candidates.add(b.bbox[2] + regionW * 0.008);
     }
   }
 
-  let best: ColumnSplit | null = null;
-  let bestScore = -Infinity;
+  const validCuts: VerticalCut[] = [];
+  const crossTol = regionW * 0.025;
 
   for (const splitX of candidates) {
-    if (splitX < minSplit || splitX > maxSplit) continue;
-
+    if (splitX < minCutX || splitX > maxCutX) continue;
     let leftCount = 0;
     let rightCount = 0;
-    let crossingBodyCount = 0;
-    let maxLeftX2 = 0;
-    let minRightX1 = pageWidth;
+    let crossingCount = 0;
+    let maxLeftX2 = regionMinX;
+    let minRightX1 = regionMaxX;
     let leftMinY = Infinity;
     let leftMaxY = -Infinity;
     let rightMinY = Infinity;
     let rightMaxY = -Infinity;
 
-    for (const blk of bodyBlocks) {
-      const w = blk.bbox[2] - blk.bbox[0];
-      const crosses =
-        blk.bbox[0] < splitX - pageWidth * 0.035 && blk.bbox[2] > splitX + pageWidth * 0.035;
-      if (crosses && blk.blockType !== "title") {
-        crossingBodyCount += 1;
+    for (const blk of blocks) {
+      const crosses = blk.bbox[0] < splitX - crossTol && blk.bbox[2] > splitX + crossTol;
+      if (crosses) {
+        if (blk.blockType !== "title") crossingCount += 1;
         continue;
       }
-      if (w >= fullWidthThreshold && crosses) {
-        continue;
-      }
-      if (blk.bbox[2] <= splitX + pageWidth * 0.035) {
+      if (blk.bbox[2] <= splitX + crossTol) {
         leftCount += 1;
         if (blk.bbox[2] > maxLeftX2) maxLeftX2 = blk.bbox[2];
         if (blk.bbox[1] < leftMinY) leftMinY = blk.bbox[1];
         if (blk.bbox[3] > leftMaxY) leftMaxY = blk.bbox[3];
-      } else if (blk.bbox[0] >= splitX - pageWidth * 0.035) {
+      } else if (blk.bbox[0] >= splitX - crossTol) {
         rightCount += 1;
         if (blk.bbox[0] < minRightX1) minRightX1 = blk.bbox[0];
         if (blk.bbox[1] < rightMinY) rightMinY = blk.bbox[1];
@@ -82,40 +70,106 @@ function detectTwoColumnSplit(
 
     if (leftCount < 2 || rightCount < 2) continue;
     const maxAllowedCross = Math.max(1, Math.floor((leftCount + rightCount) * 0.14));
-    if (crossingBodyCount > maxAllowedCross) continue;
+    if (crossingCount > maxAllowedCross) continue;
 
-    // Require meaningful vertical overlap between left and right columns
     const overlapY = Math.min(leftMaxY, rightMaxY) - Math.max(leftMinY, rightMinY);
     const totalY = Math.max(leftMaxY, rightMaxY) - Math.min(leftMinY, rightMinY);
     if (totalY <= 0 || overlapY / totalY < 0.2) continue;
 
     const gutterWidth = Math.max(0, minRightX1 - maxLeftX2);
-    // Prefer zero crossings, balanced columns, clean positive gutter, and slight preference for center when tied
-    const centerPenalty = Math.abs(splitX / pageWidth - 0.5) * 4;
-    const score =
-      (leftCount + rightCount) * 2.0 -
-      crossingBodyCount * 8.0 +
-      Math.min(gutterWidth / pageWidth, 0.08) * 60.0 -
-      centerPenalty;
-
-    if (score > bestScore) {
-      bestScore = score;
-      best = {
-        splitX: gutterWidth > 0 ? (maxLeftX2 + minRightX1) * 0.5 : splitX,
-        leftCount,
-        rightCount,
-        crossingBodyCount,
-        gutterWidth,
-      };
-    }
+    const centeredCut = gutterWidth > 0 ? (maxLeftX2 + minRightX1) * 0.5 : splitX;
+    validCuts.push({ splitX: centeredCut, crossingCount, gutterWidth });
   }
 
-  return best;
+  if (validCuts.length === 0) {
+    return [];
+  }
+
+  // Greedily pick non-overlapping vertical cuts separated by at least 18% of region width
+  validCuts.sort((a, b) => {
+    if (a.crossingCount !== b.crossingCount) return a.crossingCount - b.crossingCount;
+    return b.gutterWidth - a.gutterWidth;
+  });
+
+  const minColSpacing = regionW * 0.18;
+  const chosen: number[] = [];
+  for (const c of validCuts) {
+    if (chosen.every((x) => Math.abs(x - c.splitX) >= minColSpacing)) {
+      chosen.push(c.splitX);
+    }
+  }
+  chosen.sort((a, b) => a - b);
+
+  // Verify every resulting column partition has >= 2 blocks so we never over-slice
+  const counts = new Array<number>(chosen.length + 1).fill(0);
+  for (const blk of blocks) {
+    const cx = (blk.bbox[0] + blk.bbox[2]) * 0.5;
+    let col = 0;
+    while (col < chosen.length && cx >= (chosen[col] ?? Infinity)) {
+      col += 1;
+    }
+    counts[col] = (counts[col] ?? 0) + 1;
+  }
+  if (counts.some((c) => c < 2)) {
+    // Fall back to single strongest cut if multi-cut created a sparse slice
+    const best = validCuts[0];
+    return best ? [best.splitX] : [];
+  }
+
+  return chosen;
 }
 
 /**
- * Detects whether a page uses a symmetric or asymmetric two-column layout (guarding against
- * single-column pages with side-by-side A/B/C/D options) and assigns deterministic reading order.
+ * Splits a region horizontally into bands whenever wide/spanning body blocks separate
+ * different layout zones (e.g. a full-width top reading passage above a 2-col or 3-col grid).
+ */
+function findHorizontalBandSplits(
+  blocks: readonly AtomicBlock[],
+  regionW: number,
+): AtomicBlock[][] {
+  if (blocks.length < 3 || regionW <= 0) {
+    return [[...blocks]];
+  }
+  const sorted = [...blocks].sort((a, b) => a.bbox[1] - b.bbox[1]);
+  const wideThreshold = regionW * 0.65;
+
+  // Sweep Y intervals to find horizontal gaps where NO block crosses the Y line
+  const bands: AtomicBlock[][] = [];
+  let current: AtomicBlock[] = [];
+  let curMaxY = -Infinity;
+
+  for (const blk of sorted) {
+    if (current.length > 0 && blk.bbox[1] >= curMaxY + 2) {
+      bands.push(current);
+      current = [blk];
+      curMaxY = blk.bbox[3];
+    } else {
+      current.push(blk);
+      if (blk.bbox[3] > curMaxY) curMaxY = blk.bbox[3];
+    }
+  }
+  if (current.length > 0) bands.push(current);
+  if (bands.length <= 1) return [sorted];
+
+  // Merge consecutive non-wide bands together so standard multi-column columns stay intact,
+  // while keeping wide spanning bands isolated as separate horizontal regions!
+  const merged: AtomicBlock[][] = [];
+  for (const band of bands) {
+    const isWideBand = band.some((b) => b.bbox[2] - b.bbox[0] >= wideThreshold);
+    const prev = merged[merged.length - 1];
+    const prevIsWide = prev ? prev.some((b) => b.bbox[2] - b.bbox[0] >= wideThreshold) : true;
+    if (!isWideBand && prev && !prevIsWide) {
+      prev.push(...band);
+    } else {
+      merged.push([...band]);
+    }
+  }
+  return merged;
+}
+
+/**
+ * Recursive XY-Cut layout analyzer supporting arbitrary K-column (1, 2, 3, 4+),
+ * asymmetric (65/35, 35/65), and mixed-region (1-col top + multi-col bottom) pages.
  */
 export function assignColumnsAndOrder(
   blocks: readonly AtomicBlock[],
@@ -125,52 +179,148 @@ export function assignColumnsAndOrder(
     return [];
   }
 
-  const split = detectTwoColumnSplit(blocks, pageWidth);
-  const isTwoColumn = split !== null;
-  const splitX = split?.splitX ?? pageWidth * 0.5;
-  const fullWidthThreshold = pageWidth * 0.65;
+  const headers: AtomicBlock[] = [];
+  const footers: AtomicBlock[] = [];
+  const body: AtomicBlock[] = [];
 
-  const annotated = blocks.map((blk) => {
-    const w = blk.bbox[2] - blk.bbox[0];
-    let columnIndex = 0;
-    if (isTwoColumn) {
-      const crossesGutter =
-        blk.bbox[0] < splitX - pageWidth * 0.035 && blk.bbox[2] > splitX + pageWidth * 0.035;
-      const isSpanning = (w >= fullWidthThreshold && crossesGutter) || crossesGutter;
-      if (isSpanning) {
-        columnIndex = -1;
+  for (const b of blocks) {
+    if (b.blockType === "header") headers.push(b);
+    else if (b.blockType === "footer") footers.push(b);
+    else body.push(b);
+  }
+
+  const sortTopDown = (list: AtomicBlock[]): AtomicBlock[] =>
+    [...list].sort((a, b) => {
+      const yd = a.bbox[1] - b.bbox[1];
+      if (Math.abs(yd) > 6) return yd;
+      return a.bbox[0] - b.bbox[0];
+    });
+
+  const ordered: AtomicBlock[] = [];
+
+  // Headers first as spanning (-1)
+  for (const h of sortTopDown(headers)) {
+    ordered.push({ ...h, columnIndex: -1 });
+  }
+
+  // Recursive XY-Cut on body blocks
+  let nextColId = 0;
+
+  const processRegion = (regionBlocks: AtomicBlock[], depth: number): void => {
+    if (regionBlocks.length === 0) return;
+    if (regionBlocks.length <= 2 || depth >= 4) {
+      const colId = depth === 0 ? 0 : nextColId++;
+      for (const b of sortTopDown(regionBlocks)) {
+        ordered.push({ ...b, columnIndex: colId });
+      }
+      return;
+    }
+
+    const rMinX = Math.min(...regionBlocks.map((b) => b.bbox[0]));
+    const rMaxX = Math.max(...regionBlocks.map((b) => b.bbox[2]));
+    const rW = Math.max(rMaxX - rMinX, 1);
+
+    // 1. Try horizontal band separation around full-width spanning zones (e.g. 1-col passage over 2/3-col Qs)
+    const hBands = findHorizontalBandSplits(regionBlocks, rW);
+    if (hBands.length > 1) {
+      // Check if at least one band is multi-column and another is spanning/single-column
+      const hasMixedZones = hBands.some((band) => {
+        const bMinX = Math.min(...band.map((b) => b.bbox[0]));
+        const bMaxX = Math.max(...band.map((b) => b.bbox[2]));
+        return findVerticalCuts(band, bMinX, bMaxX).length > 0;
+      });
+      if (hasMixedZones) {
+        for (const band of hBands) {
+          const isWideSpan = band.some((b) => b.bbox[2] - b.bbox[0] >= rW * 0.65);
+          if (isWideSpan && band.length <= 4) {
+            for (const b of sortTopDown(band)) {
+              ordered.push({ ...b, columnIndex: -1 });
+            }
+          } else {
+            processRegion(band, depth + 1);
+          }
+        }
+        return;
+      }
+    }
+
+    // 2. Try vertical K-column cut across this region
+    const vCuts = findVerticalCuts(regionBlocks, rMinX, rMaxX);
+    if (vCuts.length === 0) {
+      const colId = depth === 0 ? 0 : nextColId++;
+      for (const b of sortTopDown(regionBlocks)) {
+        ordered.push({ ...b, columnIndex: colId });
+      }
+      return;
+    }
+
+    // Separate blocks that strictly cross any vertical cut (centered spanning titles/banners)
+    const crossTol = rW * 0.025;
+    const spanningTop: AtomicBlock[] = [];
+    const spanningBottom: AtomicBlock[] = [];
+    const buckets: AtomicBlock[][] = Array.from({ length: vCuts.length + 1 }, () => []);
+
+    const nonSpanning = regionBlocks.filter(
+      (blk) => !vCuts.some((cutX) => blk.bbox[0] < cutX - crossTol && blk.bbox[2] > cutX + crossTol),
+    );
+    const colMinY = nonSpanning.length > 0 ? Math.min(...nonSpanning.map((b) => b.bbox[1])) : 0;
+    const colMaxY =
+      nonSpanning.length > 0 ? Math.max(...nonSpanning.map((b) => b.bbox[3])) : Infinity;
+
+    for (const blk of regionBlocks) {
+      const crossesCut = vCuts.some(
+        (cutX) => blk.bbox[0] < cutX - crossTol && blk.bbox[2] > cutX + crossTol,
+      );
+      if (crossesCut) {
+        if (blk.bbox[3] <= colMinY + 18) {
+          spanningTop.push(blk);
+        } else if (blk.bbox[1] >= colMaxY - 18) {
+          spanningBottom.push(blk);
+        } else {
+          // Mid-page spanning banner -> place at top if in upper half, else nearest col
+          spanningTop.push(blk);
+        }
+        continue;
+      }
+      const cx = (blk.bbox[0] + blk.bbox[2]) * 0.5;
+      let colIdx = 0;
+      while (colIdx < vCuts.length && cx >= (vCuts[colIdx] ?? Infinity)) {
+        colIdx += 1;
+      }
+      buckets[colIdx]?.push(blk);
+    }
+
+    for (const b of sortTopDown(spanningTop)) {
+      ordered.push({ ...b, columnIndex: -1 });
+    }
+    for (const bucket of buckets) {
+      if (bucket.length === 0) continue;
+      // Recurse inside each column in case a column itself splits horizontally/vertically
+      const bMinX = Math.min(...bucket.map((b) => b.bbox[0]));
+      const bMaxX = Math.max(...bucket.map((b) => b.bbox[2]));
+      const subCuts = findVerticalCuts(bucket, bMinX, bMaxX);
+      if (subCuts.length > 0 && depth < 3) {
+        processRegion(bucket, depth + 1);
       } else {
-        const cx = (blk.bbox[0] + blk.bbox[2]) * 0.5;
-        columnIndex = cx < splitX ? 0 : 1;
+        const colId = nextColId++;
+        for (const b of sortTopDown(bucket)) {
+          ordered.push({ ...b, columnIndex: colId });
+        }
       }
     }
-    return { ...blk, columnIndex };
-  });
-
-  annotated.sort((a, b) => {
-    if (isTwoColumn) {
-      const aCol = a.columnIndex ?? 0;
-      const bCol = b.columnIndex ?? 0;
-      const aSpan = aCol < 0;
-      const bSpan = bCol < 0;
-      if (aSpan && !bSpan) {
-        if (a.bbox[3] <= b.bbox[1] + 12) return -1;
-        if (a.bbox[1] >= b.bbox[3] - 12) return 1;
-        return -1;
-      }
-      if (bSpan && !aSpan) {
-        if (b.bbox[3] <= a.bbox[1] + 12) return 1;
-        if (b.bbox[1] >= a.bbox[3] - 12) return -1;
-        return 1;
-      }
-      if (aCol !== bCol) return aCol - bCol;
+    for (const b of sortTopDown(spanningBottom)) {
+      ordered.push({ ...b, columnIndex: -1 });
     }
-    const yDiff = a.bbox[1] - b.bbox[1];
-    if (Math.abs(yDiff) > 6) return yDiff;
-    return a.bbox[0] - b.bbox[0];
-  });
+  };
 
-  return annotated.map((blk, idx) => ({
+  processRegion(body, 0);
+
+  // Footers last as spanning (-1)
+  for (const f of sortTopDown(footers)) {
+    ordered.push({ ...f, columnIndex: -1 });
+  }
+
+  return ordered.map((blk, idx) => ({
     ...blk,
     readingOrder: idx,
   }));

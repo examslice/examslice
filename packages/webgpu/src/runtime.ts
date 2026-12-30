@@ -626,13 +626,20 @@ export class ExamSliceRuntime {
         );
         const roleT = gOut["role_logits"];
         const attT = gOut["attach_logits"];
+        const ordT = gOut["order_logits"];
         const matT = gOut["mat_ref_logits"];
         if (
           roleT?.data instanceof Float32Array &&
           attT?.data instanceof Float32Array &&
           matT?.data instanceof Float32Array
         ) {
-          const decodedTree = decodeNeuralGroupTree(ordered, roleT.data, attT.data, matT.data);
+          const decodedTree = decodeNeuralGroupTree(
+            ordered,
+            roleT.data,
+            attT.data,
+            matT.data,
+            ordT?.data instanceof Float32Array ? ordT.data : undefined,
+          );
           nodes = decodedTree.nodes;
           ignoredBlockIds = decodedTree.ignoredBlockIds;
           stageTimings.push({

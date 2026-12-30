@@ -38,10 +38,19 @@ const BLOCK_TYPE_TO_ID = new Map<string, number>(
   GROUPER_BLOCK_TYPES.map((name, idx) => [name, idx]),
 );
 
+const ARABIC_Q_START_RE = /^\s*\d{1,3}\s*(?:[.、．)）]|[（(【\[])/;
+const SUBQ_START_RE = /^\s*(?:[（(]\s*\d{1,3}\s*[)）]|[①②③④⑤⑥⑦⑧⑨⑩])/;
+const CHOICE_OPT_START_RE = /^\s*[A-H]\s*[.、．)）](?!\s*\d{1,2}\s*[.、．])/;
+const CJK_HEADING_START_RE =
+  /^\s*(?:[一二三四五六七八九十]+[、.．]|第\s*[一二三四五六七八九十\d]+\s*[部分节大题]|Part\s+[IVX\d]+)/i;
+// Colons (`:` / `：`) are intentionally not terminal because introducer stems expect continuations.
+const TERMINAL_PUNCT_RE = /[.。?？!！)）;；…_—\s]$/;
+
 export interface GrouperVocabConfig {
   schemaVersion: string;
   maxCharLen: number;
   geomDim: number;
+  hasOrderHead?: boolean;
   blockTypes: readonly string[];
   roles: readonly string[];
   vocab: Record<string, number>;
@@ -59,6 +68,7 @@ export interface GrouperInputTensors {
 export interface NeuralGroupResult {
   nodes: QuestionNode[];
   ignoredBlockIds: string[];
+  orderedBlocks: AtomicBlock[];
 }
 
 export function parseGrouperVocab(jsonText: string): GrouperVocabConfig {
@@ -69,20 +79,9 @@ export function parseGrouperVocab(jsonText: string): GrouperVocabConfig {
   return parsed;
 }
 
-const ARABIC_Q_START_RE = /^\s*\d{1,3}\s*(?:[.、．)）]|[（(【\[])/;
-const SUBQ_START_RE = /^\s*(?:[（(]\s*\d{1,3}\s*[)）]|[①②③④⑤⑥⑦⑧⑨⑩])/;
-const CHOICE_OPT_START_RE = /^\s*[A-H]\s*[.、．)）](?!\s*\d{1,2}\s*[.、．])/;
-const CJK_HEADING_START_RE =
-  /^\s*(?:[一二三四五六七八九十]+[、.．]|第\s*[一二三四五六七八九十\d]+\s*[部分节大题]|Part\s+[IVX\d]+)/i;
-const TERMINAL_PUNCT_RE = /[.。?？!！)）;；:：…_—\s]$/;
-
-function isTextLikeBlock(bt: AtomicBlock["blockType"]): boolean {
-  return bt === "text" || bt === "title" || bt === "formula" || bt === "caption";
-}
-
 /**
- * Encodes ordered `AtomicBlock[]` into the exact `(block_types, geom, char_ids)` tensors
- * expected by `examslice_grouper_fp16.onnx`.
+ * Pure 2D, 100% permutation-invariant node featurizer (`geomDim = 16`, schema v0.2.0).
+ * Has ZERO dependency on input array order or `columnIndex` heuristics.
  */
 export function featurizeBlocksForGrouper(
   blocks: readonly AtomicBlock[],
@@ -91,7 +90,7 @@ export function featurizeBlocksForGrouper(
   vocabCfg: GrouperVocabConfig,
 ): GrouperInputTensors {
   const n = blocks.length;
-  const geomDim = vocabCfg.geomDim || 26;
+  const geomDim = vocabCfg.geomDim || 16;
   const maxCharLen = vocabCfg.maxCharLen || 32;
   const w = Math.max(pageWidth, 1);
   const h = Math.max(pageHeight, 1);
@@ -100,69 +99,30 @@ export function featurizeBlocksForGrouper(
   const geom = new Float32Array(n * geomDim);
   const charIds = new BigInt64Array(n * maxCharLen);
 
-  const normBoxes: Array<[number, number, number, number]> = blocks.map((b) => {
+  for (let i = 0; i < n; i += 1) {
+    const b = blocks[i];
+    if (!b) continue;
+
+    blockTypes[i] = BigInt(BLOCK_TYPE_TO_ID.get(b.blockType) ?? 0);
     const x1 = Math.max(0, Math.min(1, b.bbox[0] / w));
     const y1 = Math.max(0, Math.min(1, b.bbox[1] / h));
     const x2 = Math.max(x1 + 1e-4, Math.min(1, b.bbox[2] / w));
     const y2 = Math.max(y1 + 1e-4, Math.min(1, b.bbox[3] / h));
-    return [x1, y1, x2, y2];
-  });
 
-  const colMinX1 = new Map<number, number>();
-  for (let i = 0; i < n; i += 1) {
-    const b = blocks[i];
-    const nb = normBoxes[i];
-    if (!b || !nb || !isTextLikeBlock(b.blockType)) continue;
-    const col = b.columnIndex ?? 0;
-    const cur = colMinX1.get(col);
-    if (cur === undefined || nb[0] < cur) colMinX1.set(col, nb[0]);
-  }
-  const lastTextIdxByCol = new Map<number, number>();
-
-  for (let i = 0; i < n; i += 1) {
-    const b = blocks[i];
-    const nb = normBoxes[i];
-    if (!b || !nb) continue;
-
-    blockTypes[i] = BigInt(BLOCK_TYPE_TO_ID.get(b.blockType) ?? 0);
-    const [x1, y1, x2, y2] = nb;
     const bw = x2 - x1;
     const bh = y2 - y1;
     const cx = (x1 + x2) * 0.5;
     const cy = (y1 + y2) * 0.5;
-
-    const col = b.columnIndex ?? 0;
-    const colNorm = col >= 0 ? Math.min(col, 3) / 2.0 : -0.5;
-    const prevBlk = i > 0 ? blocks[i - 1] : undefined;
-    const nextBlk = i + 1 < n ? blocks[i + 1] : undefined;
-    const prevBox = i > 0 ? normBoxes[i - 1] : undefined;
-    const nextBox = i + 1 < n ? normBoxes[i + 1] : undefined;
-
-    const samePrev = prevBlk && (prevBlk.columnIndex ?? 0) === col ? 1.0 : 0.0;
-    const sameNext = nextBlk && (nextBlk.columnIndex ?? 0) === col ? 1.0 : 0.0;
-    const vgapPrev = prevBox ? Math.max(-0.5, Math.min(0.5, y1 - prevBox[3])) : 0.0;
-    const vgapNext = nextBox ? Math.max(-0.5, Math.min(0.5, nextBox[1] - y2)) : 0.0;
-    const dxPrev = prevBox ? Math.max(-0.5, Math.min(0.5, x1 - prevBox[0])) : 0.0;
-    const dxNext = nextBox ? Math.max(-0.5, Math.min(0.5, nextBox[0] - x1)) : 0.0;
     const logAspect = Math.log1p(bw / Math.max(bh, 1e-4)) / 4.0;
     const relArea = bw * bh;
     const textLenNorm = Math.min(b.text.length, 200) / 200.0;
 
-    const prevTi = lastTextIdxByCol.get(col);
-    const prevTextBox = prevTi !== undefined ? normBoxes[prevTi] : undefined;
-    const prevTextBlk = prevTi !== undefined ? blocks[prevTi] : undefined;
-    const vgapPrevText = prevTextBox ? Math.max(-0.5, Math.min(0.5, y1 - prevTextBox[3])) : 0.0;
-    const dxPrevText = prevTextBox ? Math.max(-0.5, Math.min(0.5, x1 - prevTextBox[0])) : 0.0;
-    const prevTrimmed = prevTextBlk ? prevTextBlk.text.trim() : "";
-    const prevTextOpenEnd =
-      prevTrimmed.length >= 4 && !TERMINAL_PUNCT_RE.test(prevTrimmed) ? 1.0 : 0.0;
-
-    const colLeftIndent = Math.max(-0.2, Math.min(0.5, x1 - (colMinX1.get(col) ?? x1)));
     const trimmed = b.text.trim();
     const startsArabic = ARABIC_Q_START_RE.test(trimmed) ? 1.0 : 0.0;
     const startsSubq = SUBQ_START_RE.test(trimmed) ? 1.0 : 0.0;
     const startsChoice = CHOICE_OPT_START_RE.test(trimmed) ? 1.0 : 0.0;
     const startsCjkHead = CJK_HEADING_START_RE.test(trimmed) ? 1.0 : 0.0;
+    const endsOpen = trimmed.length >= 4 && !TERMINAL_PUNCT_RE.test(trimmed) ? 1.0 : 0.0;
 
     const gOff = i * geomDim;
     geom[gOff] = x1;
@@ -173,29 +133,15 @@ export function featurizeBlocksForGrouper(
     geom[gOff + 5] = bh;
     geom[gOff + 6] = cx;
     geom[gOff + 7] = cy;
-    geom[gOff + 8] = colNorm;
-    geom[gOff + 9] = samePrev;
-    geom[gOff + 10] = sameNext;
-    geom[gOff + 11] = vgapPrev;
-    geom[gOff + 12] = vgapNext;
-    geom[gOff + 13] = dxPrev;
-    geom[gOff + 14] = dxNext;
-    geom[gOff + 15] = logAspect;
-    geom[gOff + 16] = relArea;
-    geom[gOff + 17] = textLenNorm;
-    if (geomDim >= 26) {
-      geom[gOff + 18] = vgapPrevText;
-      geom[gOff + 19] = dxPrevText;
-      geom[gOff + 20] = colLeftIndent;
-      geom[gOff + 21] = startsArabic;
-      geom[gOff + 22] = startsSubq;
-      geom[gOff + 23] = startsChoice;
-      geom[gOff + 24] = startsCjkHead;
-      geom[gOff + 25] = prevTextOpenEnd;
-    }
-
-    if (isTextLikeBlock(b.blockType)) {
-      lastTextIdxByCol.set(col, i);
+    geom[gOff + 8] = logAspect;
+    geom[gOff + 9] = relArea;
+    geom[gOff + 10] = textLenNorm;
+    if (geomDim >= 16) {
+      geom[gOff + 11] = startsArabic;
+      geom[gOff + 12] = startsSubq;
+      geom[gOff + 13] = startsChoice;
+      geom[gOff + 14] = startsCjkHead;
+      geom[gOff + 15] = endsOpen;
     }
 
     const cOff = i * maxCharLen;
@@ -211,21 +157,84 @@ export function featurizeBlocksForGrouper(
   return { blockTypes, geom, charIds, numBlocks: n, geomDim, maxCharLen };
 }
 
-function buildPerColumnBboxes(blocks: readonly AtomicBlock[]): BBox[] {
-  const byCol = new Map<number, BBox[]>();
-  for (const b of blocks) {
-    const col = b.columnIndex ?? 0;
-    const arr = byCol.get(col) ?? [];
-    arr.push(b.bbox);
-    byCol.set(col, arr);
+/**
+ * Pure 2D spatial column-cluster bbox builder: splits a node's boxes into separate
+ * per-column segments whenever horizontally disjoint column bands exist (works for
+ * 1, 2, 3, or N columns without relying on heuristic `columnIndex` alone).
+ */
+function buildPerColumnBboxes2D(blocks: readonly AtomicBlock[]): BBox[] {
+  if (blocks.length === 0) return [];
+  if (blocks.length === 1) {
+    const first = blocks[0];
+    return first ? [first.bbox] : [];
   }
-  const cols = [...byCol.keys()].sort((a, b) => a - b);
-  const out: BBox[] = [];
-  for (const col of cols) {
-    const u = unionBboxes(byCol.get(col) ?? []);
-    if (u) out.push(u);
+
+  // First group by explicit columnIndex when available & non-uniform
+  const distinctCols = new Set(blocks.map((b) => b.columnIndex ?? 0));
+  if (distinctCols.size > 1) {
+    const byCol = new Map<number, BBox[]>();
+    for (const b of blocks) {
+      const col = b.columnIndex ?? 0;
+      const arr = byCol.get(col) ?? [];
+      arr.push(b.bbox);
+      byCol.set(col, arr);
+    }
+    const cols = [...byCol.keys()].sort((a, b) => a - b);
+    const out: BBox[] = [];
+    for (const col of cols) {
+      const u = unionBboxes(byCol.get(col) ?? []);
+      if (u) out.push(u);
+    }
+    return out;
   }
-  return out;
+
+  // Pure 2D fallback: cluster boxes whose vertical spans overlap or whose horizontal intervals overlap
+  // so horizontally disjoint columns never merge into a giant cross-column box even when columnIndex is unset.
+  const sorted = [...blocks].sort((a, b) => a.bbox[0] - b.bbox[0]);
+  const clusters: { minX: number; maxX: number; boxes: BBox[] }[] = [];
+
+  for (const blk of sorted) {
+    const [x1, , x2] = blk.bbox;
+    const bw = Math.max(x2 - x1, 1);
+    let matched = false;
+    for (const cl of clusters) {
+      const inter = Math.min(cl.maxX, x2) - Math.max(cl.minX, x1);
+      const minW = Math.min(cl.maxX - cl.minX, bw);
+      if (inter > 0 || (minW > 0 && x1 - cl.maxX <= 28)) {
+        cl.minX = Math.min(cl.minX, x1);
+        cl.maxX = Math.max(cl.maxX, x2);
+        cl.boxes.push(blk.bbox);
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) {
+      clusters.push({ minX: x1, maxX: x2, boxes: [blk.bbox] });
+    }
+  }
+
+  // If clusters are actually side-by-side elements on the SAME row (e.g. A.15cm and B.16cm, or text + QR),
+  // merge clusters whose Y-spans overlap significantly.
+  const finalBoxes: BBox[] = [];
+  for (const cl of clusters) {
+    const u = unionBboxes(cl.boxes);
+    if (!u) continue;
+    const prev = finalBoxes[finalBoxes.length - 1];
+    if (prev) {
+      const yInter = Math.min(prev[3], u[3]) - Math.max(prev[1], u[1]);
+      const minH = Math.min(prev[3] - prev[1], u[3] - u[1]);
+      const sameRowSideBySide = minH > 0 && yInter / minH >= 0.45 && u[0] - prev[2] <= 240;
+      if (sameRowSideBySide) {
+        const merged = unionBboxes([prev, u]);
+        if (merged) {
+          finalBoxes[finalBoxes.length - 1] = merged;
+          continue;
+        }
+      }
+    }
+    finalBoxes.push(u);
+  }
+  return finalBoxes;
 }
 
 function deriveLabel(
@@ -254,6 +263,109 @@ function deriveLabel(
   return cleaned.slice(0, 24) || fallbackId;
 }
 
+/**
+ * Recovers a total 2D reading order permutation combining:
+ *  1) Exact 2D vertical dominance inside the same column band (`h_overlap >= 0.35` & strictly above),
+ *  2) Neural 2D pairwise tournament `orderLogits[i, j] = logit(P(i precedes j))` across columns/zones.
+ * 100% permutation-invariant to input array order and works for arbitrary 1/2/3/N-column & mixed pages.
+ */
+export function computeNeuralReadingOrder(
+  blocks: readonly AtomicBlock[],
+  orderLogits: Float32Array,
+): number[] {
+  const n = blocks.length;
+  const scores = new Float64Array(n);
+
+  for (let i = 0; i < n; i += 1) {
+    const bi = blocks[i];
+    if (!bi) continue;
+    const wi = Math.max(bi.bbox[2] - bi.bbox[0], 1);
+    let sum = 0;
+    const rowOff = i * n;
+
+    for (let j = 0; j < n; j += 1) {
+      if (i === j) continue;
+      const bj = blocks[j];
+      if (!bj) continue;
+      const wj = Math.max(bj.bbox[2] - bj.bbox[0], 1);
+      const xInter = Math.min(bi.bbox[2], bj.bbox[2]) - Math.max(bi.bbox[0], bj.bbox[0]);
+      const hOverlap = xInter > 0 ? xInter / Math.min(wi, wj) : 0;
+
+      if (hOverlap >= 0.35 && bi.bbox[3] <= bj.bbox[1] + 6) {
+        // Strictly above in the same vertical band -> mathematically precedes
+        sum += 1.0;
+      } else if (hOverlap >= 0.35 && bj.bbox[3] <= bi.bbox[1] + 6) {
+        // Strictly below in the same vertical band -> mathematically follows
+        sum += 0.0;
+      } else {
+        const v = orderLogits[rowOff + j] ?? 0;
+        sum += 1 / (1 + Math.exp(-Math.max(-20, Math.min(20, v))));
+      }
+    }
+    scores[i] = sum;
+  }
+
+  // Priority Kahn topological sort over strict same-band vertical dominance edges,
+  // using neural 2D tournament scores to order across independent columns/zones.
+  // Guarantees ZERO vertical inversions inside any column while preserving learned 2D multi-column order!
+  const inDeg = new Int32Array(n);
+  const adj: number[][] = Array.from({ length: n }, () => []);
+  for (let i = 0; i < n; i += 1) {
+    const bi = blocks[i];
+    if (!bi) continue;
+    const wi = Math.max(bi.bbox[2] - bi.bbox[0], 1);
+    for (let j = 0; j < n; j += 1) {
+      if (i === j) continue;
+      const bj = blocks[j];
+      if (!bj) continue;
+      const wj = Math.max(bj.bbox[2] - bj.bbox[0], 1);
+      const xInter = Math.min(bi.bbox[2], bj.bbox[2]) - Math.max(bi.bbox[0], bj.bbox[0]);
+      const hOverlap = xInter > 0 ? xInter / Math.min(wi, wj) : 0;
+      if (hOverlap >= 0.35 && bi.bbox[3] <= bj.bbox[1] + 6) {
+        adj[i]!.push(j);
+        inDeg[j] = (inDeg[j] ?? 0) + 1;
+      }
+    }
+  }
+
+  const visited = new Uint8Array(n);
+  const perm: number[] = [];
+  for (let step = 0; step < n; step += 1) {
+    let bestIdx = -1;
+    let bestScore = -Infinity;
+    for (let i = 0; i < n; i += 1) {
+      if (visited[i] || (inDeg[i] ?? 0) > 0) continue;
+      const sc = scores[i] ?? 0;
+      if (
+        sc > bestScore + 1e-6 ||
+        (Math.abs(sc - bestScore) <= 1e-6 &&
+          bestIdx >= 0 &&
+          (blocks[i]?.bbox[1] ?? 0) < (blocks[bestIdx]?.bbox[1] ?? 0))
+      ) {
+        bestScore = sc;
+        bestIdx = i;
+      }
+    }
+    // Cycle fallback (should never happen since bbox[3] <= bbox[1] + 6 is acyclic on non-overlapping boxes)
+    if (bestIdx < 0) {
+      for (let i = 0; i < n; i += 1) {
+        if (!visited[i] && (scores[i] ?? 0) > bestScore) {
+          bestScore = scores[i] ?? 0;
+          bestIdx = i;
+        }
+      }
+    }
+    if (bestIdx < 0) break;
+    visited[bestIdx] = 1;
+    perm.push(bestIdx);
+    for (const nxt of adj[bestIdx] ?? []) {
+      inDeg[nxt] = Math.max(0, (inDeg[nxt] ?? 0) - 1);
+    }
+  }
+
+  return perm;
+}
+
 function pickBestTarget(
   rowIdx: number,
   n: number,
@@ -277,19 +389,58 @@ function pickBestTarget(
 }
 
 /**
- * Pure model-driven hierarchical tree decoder converting `(role_logits, attach_logits, mat_ref_logits)`
- * into a 3-level `section` -> `material`/`question` -> `sub_question` tree with per-column bboxes.
+ * Pure 2D model-driven hierarchical tree decoder converting
+ * `(role_logits, attach_logits, mat_ref_logits, optional order_logits)`
+ * into a 3-level `section` -> `material`/`question` -> `sub_question` tree.
+ *
+ * When `orderLogits` is provided (v0.2.0 Layout-Graph model), reading order is recovered
+ * directly from the neural 2D pairwise tournament matrix, making decoding 100% invariant
+ * to input array order and arbitrary K-column layouts.
  */
 export function decodeNeuralGroupTree(
-  blocks: readonly AtomicBlock[],
-  roleLogits: Float32Array,
-  attachLogits: Float32Array,
-  matRefLogits: Float32Array,
+  rawBlocks: readonly AtomicBlock[],
+  rawRoleLogits: Float32Array,
+  rawAttachLogits: Float32Array,
+  rawMatRefLogits: Float32Array,
+  rawOrderLogits?: Float32Array,
 ): NeuralGroupResult {
-  const n = blocks.length;
+  const n = rawBlocks.length;
   const numRoles = GROUPER_ROLES.length;
   if (n === 0) {
-    return { nodes: [], ignoredBlockIds: [] };
+    return { nodes: [], ignoredBlockIds: [], orderedBlocks: [] };
+  }
+
+  // 0. Permute into neural 2D reading order when `orderLogits` is available
+  let blocks: AtomicBlock[];
+  let roleLogits: Float32Array;
+  let attachLogits: Float32Array;
+  let matRefLogits: Float32Array;
+
+  if (rawOrderLogits && rawOrderLogits.length >= n * n) {
+    const perm = computeNeuralReadingOrder(rawBlocks, rawOrderLogits);
+    blocks = perm.map((oldIdx, newIdx) => ({
+      ...rawBlocks[oldIdx]!,
+      readingOrder: newIdx,
+    }));
+    roleLogits = new Float32Array(n * numRoles);
+    attachLogits = new Float32Array(n * n);
+    matRefLogits = new Float32Array(n * n);
+    for (let ni = 0; ni < n; ni += 1) {
+      const oi = perm[ni]!;
+      for (let r = 0; r < numRoles; r += 1) {
+        roleLogits[ni * numRoles + r] = rawRoleLogits[oi * numRoles + r] ?? 0;
+      }
+      for (let nj = 0; nj < n; nj += 1) {
+        const oj = perm[nj]!;
+        attachLogits[ni * n + nj] = rawAttachLogits[oi * n + oj] ?? 0;
+        matRefLogits[ni * n + nj] = rawMatRefLogits[oi * n + oj] ?? 0;
+      }
+    }
+  } else {
+    blocks = rawBlocks.map((b, idx) => ({ ...b, readingOrder: idx }));
+    roleLogits = rawRoleLogits;
+    attachLogits = rawAttachLogits;
+    matRefLogits = rawMatRefLogits;
   }
 
   // 1. Argmax predicted role per block (header/footer page furniture is always IGNORE)
@@ -332,7 +483,6 @@ export function decodeNeuralGroupTree(
     }
   }
 
-  // Promote orphan `I_*` blocks if no anchor of that type exists on the page
   for (let i = 0; i < n; i += 1) {
     const r = predRoles[i];
     if (r === ROLE_I_QUESTION && questionAnchors.length === 0) {
@@ -349,7 +499,7 @@ export function decodeNeuralGroupTree(
     }
   }
 
-  // 3. Assign blocks to anchors via learned pairwise `attach_logits`
+  // 3. Assign blocks to anchors via 2D learned pointers + universal projective tree invariants
   const anchorMembers = new Map<number, number[]>();
   const initAnchor = (idx: number) => {
     if (!anchorMembers.has(idx)) anchorMembers.set(idx, [idx]);
@@ -358,7 +508,6 @@ export function decodeNeuralGroupTree(
     initAnchor(a);
   }
 
-  // Universal tree boundary helper: index of the most recent section anchor strictly before `i`
   const lastSectionBefore = (i: number): number => {
     let best = -1;
     for (const s of sectionAnchors) {
@@ -368,11 +517,16 @@ export function decodeNeuralGroupTree(
     return best;
   };
 
-  // Map each sub_question anchor -> parent question anchor via learned pointer
-  // Universal document-tree invariants:
-  // 1) Causal: sub-questions attach to a preceding question (`q < sq`)
-  // 2) Section barrier: never cross a `section` boundary (`q > lastSectionBefore(sq)`)
-  // 3) Projective/non-crossing: attach to the most recent active question before `sq`
+  const isSameRowBeside = (aIdx: number, bIdx: number): boolean => {
+    const a = blocks[aIdx];
+    const b = blocks[bIdx];
+    if (!a || !b) return false;
+    const cyA = (a.bbox[1] + a.bbox[3]) * 0.5;
+    const cyB = (b.bbox[1] + b.bbox[3]) * 0.5;
+    const hRef = Math.max(a.bbox[3] - a.bbox[1], b.bbox[3] - b.bbox[1], 24);
+    return Math.abs(cyA - cyB) <= hRef * 1.2 && (a.columnIndex ?? 0) === (b.columnIndex ?? 0);
+  };
+
   const subqParent = new Map<number, number>();
   const activeSubqAnchors: number[] = [];
   for (const sq of subqAnchors) {
@@ -382,29 +536,16 @@ export function decodeNeuralGroupTree(
     if (immediateQ !== undefined) {
       subqParent.set(sq, immediateQ);
       activeSubqAnchors.push(sq);
-    } else if (
-      secFloor >= 0 &&
-      blocks[sq] &&
-      blocks[secFloor] &&
-      (blocks[sq]?.columnIndex ?? 0) === (blocks[secFloor]?.columnIndex ?? 0) &&
-      Math.abs((blocks[sq]!.bbox[1] + blocks[sq]!.bbox[3]) * 0.5 - (blocks[secFloor]!.bbox[1] + blocks[secFloor]!.bbox[3]) * 0.5) <=
-        Math.max(blocks[secFloor]!.bbox[3] - blocks[secFloor]!.bbox[1], 24) * 1.2
-    ) {
-      // Same-row subtitle beside a section header before any question -> attach to section
+    } else if (secFloor >= 0 && isSameRowBeside(sq, secFloor)) {
       const members = anchorMembers.get(secFloor) ?? [secFloor];
       if (!members.includes(sq)) members.push(sq);
       anchorMembers.set(secFloor, members);
     } else {
-      // No parent question in scope -> promote sub_question to top-level question
       questionAnchors.push(sq);
       questionAnchors.sort((a, b) => a - b);
     }
   }
 
-  /**
-   * Projective + causal + section-barrier candidate filter so continuation blocks
-   * NEVER jump over an intervening sibling question/section to create overlapping giant boxes.
-   */
   const filterProjectiveCandidates = (
     i: number,
     anchors: readonly number[],
@@ -416,11 +557,9 @@ export function decodeNeuralGroupTree(
     const secFloor = kind === "section" ? -1 : lastSectionBefore(i);
 
     if (kind === "question") {
-      // Preceding questions in the same section scope
       const prevInSec = anchors.filter((a) => a < i && a > secFloor);
       const nearestPrev = prevInSec.length > 0 ? prevInSec[prevInSec.length - 1] : undefined;
       if (isFloatingVisual) {
-        // Floating figure/caption: only nearest preceding question OR immediately following same-col question
         const cands: number[] = [];
         if (nearestPrev !== undefined) cands.push(nearestPrev);
         const nextSameCol = anchors.find(
@@ -433,7 +572,6 @@ export function decodeNeuralGroupTree(
     }
 
     if (kind === "subq") {
-      // Must not cross any intervening question or section boundary
       const lastQ = questionAnchors.filter((q) => q < i).pop() ?? -1;
       const floor = Math.max(secFloor, lastQ);
       const prevSub = anchors.filter((a) => a < i && a > floor);
@@ -441,11 +579,9 @@ export function decodeNeuralGroupTree(
       return nearestSub !== undefined ? [nearestSub] : [];
     }
 
-    // section / material
     const prev = anchors.filter((a) => a < i && a > secFloor);
     const nearest = prev.length > 0 ? prev[prev.length - 1] : undefined;
     if (nearest !== undefined) {
-      // Never merge a column-local section heading into a page-wide spanning title (col=-1)
       if (kind === "section" && (blocks[nearest]?.columnIndex ?? 0) < 0 && blkCol >= 0) {
         return [];
       }
@@ -466,7 +602,6 @@ export function decodeNeuralGroupTree(
     if (r === ROLE_I_SECTION) {
       target = pickBestTarget(i, n, attachLogits, filterProjectiveCandidates(i, sectionAnchors, "section"));
       if (target === null) {
-        // Column-local section after a page-wide spanning title -> promote to its own section anchor
         sectionAnchors.push(i);
         sectionAnchors.sort((a, b) => a - b);
         initAnchor(i);
@@ -478,18 +613,9 @@ export function decodeNeuralGroupTree(
       target = pickBestTarget(i, n, attachLogits, filterProjectiveCandidates(i, questionAnchors, "question"));
       if (target === null) {
         const secFloor = lastSectionBefore(i);
-        const secBlk = secFloor >= 0 ? blocks[secFloor] : undefined;
-        const curBlk = blocks[i];
-        const sameRowAsSec =
-          secBlk &&
-          curBlk &&
-          (secBlk.columnIndex ?? 0) === (curBlk.columnIndex ?? 0) &&
-          Math.abs((curBlk.bbox[1] + curBlk.bbox[3]) * 0.5 - (secBlk.bbox[1] + secBlk.bbox[3]) * 0.5) <=
-            Math.max(secBlk.bbox[3] - secBlk.bbox[1], 24) * 1.2;
-        if (sameRowAsSec) {
+        if (secFloor >= 0 && isSameRowBeside(i, secFloor)) {
           target = secFloor;
         } else {
-          // Orphan continuation block (e.g. tail of previous page's question) -> start a question anchor
           questionAnchors.push(i);
           questionAnchors.sort((a, b) => a - b);
           initAnchor(i);
@@ -506,7 +632,6 @@ export function decodeNeuralGroupTree(
         /^\s*[①②③④⑤⑥⑦⑧⑨⑩]/.test(subAnchorBlk.text.trim()) &&
         !/[（(]\s*[)）]/.test(subAnchorBlk.text);
       if (isChoiceOption && subIsCircledStatement) {
-        // Choice options A/B/C/D following ①②③④ statements belong to the parent question, not bullet ④
         target = pickBestTarget(i, n, attachLogits, filterProjectiveCandidates(i, questionAnchors, "question"));
       } else {
         target = pickBestTarget(i, n, attachLogits, subCands);
@@ -522,7 +647,6 @@ export function decodeNeuralGroupTree(
     }
   }
 
-  // Helper to materialize a QuestionNode from sorted block indices
   const makeNode = (
     id: string,
     nodeType: QuestionNode["nodeType"],
@@ -542,7 +666,7 @@ export function decodeNeuralGroupTree(
       label: deriveLabel(nodeType, anchorBlk?.text ?? "", id),
       blockIds: blks.map((b) => b.id),
       sharedRefIds,
-      bboxes: buildPerColumnBboxes(blks),
+      bboxes: buildPerColumnBboxes2D(blks),
       figureBboxes: blks.filter((b) => b.blockType === "figure").map((b) => b.bbox),
       text: blks
         .map((b) => b.text.trim())
@@ -552,7 +676,7 @@ export function decodeNeuralGroupTree(
     };
   };
 
-  // 4. Build material nodes first so questions can reference their IDs
+  // 4. Build material nodes first
   const materialIdByAnchor = new Map<number, string>();
   const nodeByAnchor = new Map<number, QuestionNode>();
 
@@ -563,7 +687,7 @@ export function decodeNeuralGroupTree(
     nodeByAnchor.set(anchor, makeNode(id, "material", anchor, anchorMembers.get(anchor) ?? [anchor]));
   });
 
-  // 5. Build question nodes (nesting their predicted `sub_question` children and expanding parent bboxes)
+  // 5. Build question nodes (nesting sub_questions)
   questionAnchors.sort((a, b) => a - b);
   questionAnchors.forEach((qAnchor, qIdx) => {
     const qId = `Q${qIdx + 1}`;
@@ -618,5 +742,5 @@ export function decodeNeuralGroupTree(
     }
   }
 
-  return { nodes: rootNodes, ignoredBlockIds };
+  return { nodes: rootNodes, ignoredBlockIds, orderedBlocks: blocks };
 }

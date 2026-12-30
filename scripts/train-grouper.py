@@ -1,16 +1,23 @@
 #!/usr/bin/env python3
-"""Train ExamSlice's lightweight Layout-Tree Grouper Transformer and export FP16 ONNX for WebGPU.
+"""Train ExamSlice's pure 2D Permutation-Invariant Layout-Graph Transformer and export Weight-FP16 ONNX.
 
-Learns general hierarchical exam/workbook grouping (`section` -> `material` / `question` -> `sub_question`,
-cross-column continuations, figure attachment, and material references) purely from atomic block
-layout geometry + prefix characters — zero hardcoded keyword tables.
+Key architectural properties (schema v0.2.0):
+  - ZERO dependency on 1D sequence index (`pos_emb`), `columnIndex`, or `prev/next` heuristics.
+  - 100% permutation-invariant 2D Spatial Graph Transformer using 14-dim pairwise 2D edge features.
+  - Jointly predicts:
+      1) `role_logits`    [1, N, 9] : IGNORE / B|I_SECTION / B|I_MATERIAL / B|I_QUESTION / B|I_SUBQ
+      2) `attach_logits`  [1, N, N] : 2D parent/anchor pointer graph
+      3) `order_logits`   [1, N, N] : Antisymmetric 2D pairwise reading-order tournament `P(i precedes j)`
+      4) `mat_ref_logits` [1, N, N] : Question -> shared material pointer
+  - Trained with random node shuffling + synthetic 3-column, asymmetric (65/35, 35/65),
+    mixed (1-col top + 2/3-col bottom), and mid-sentence side-figure augmentations.
 
 Usage:
     python3 scripts/train-grouper.py \
         --train /path/to/train.jsonl \
         --val /path/to/val.jsonl \
         --out-dir ./models \
-        --epochs 70
+        --epochs 75
 """
 
 from __future__ import annotations
@@ -32,7 +39,6 @@ import onnxruntime as ort
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from onnxruntime.transformers import float16
 
 BLOCK_TYPES = [
     "text",
@@ -60,9 +66,11 @@ ROLES = [
 ]
 ROLE_TO_ID = {k: i for i, k in enumerate(ROLES)}
 
+SCHEMA_VERSION = "0.2.0"
 MAX_CHAR_LEN = 32
 VOCAB_SIZE = 2048
-GEOM_DIM = 26
+GEOM_DIM = 16
+PAIR_DIM = 14
 
 ARABIC_Q_START_RE = re.compile(r"^\s*\d{1,3}\s*(?:[.、．)）]|[（(【\[])")
 SUBQ_START_RE = re.compile(r"^\s*(?:[（(]\s*\d{1,3}\s*[)）]|[①②③④⑤⑥⑦⑧⑨⑩])")
@@ -71,8 +79,8 @@ CJK_HEADING_START_RE = re.compile(
     r"^\s*(?:[一二三四五六七八九十]+[、.．]|第\s*[一二三四五六七八九十\d]+\s*[部分节大题]|Part\s+[IVX\d]+)",
     re.IGNORECASE,
 )
-TERMINAL_PUNCT_RE = re.compile(r"[.。?？!！)）;；:：…_—\s]$")
-TEXT_LIKE_TYPES = {"text", "title", "formula", "caption"}
+# Note: colons (`:` / `：`) are intentionally NOT terminal because stems like `9.(综合与实践)联想与探索：` introduce continuations.
+TERMINAL_PUNCT_RE = re.compile(r"[.。?？!！)）;；…_—\s]$")
 
 # Format 1: `- B1 (text, col=0, bbox=[x1, y1, x2, y2]) [锚点:V1]: text`
 BLOCK_RE_DASH = re.compile(
@@ -124,6 +132,7 @@ class PageTrainingSample:
     roles: list[int]
     attach_targets: list[int]
     mat_ref_pairs: list[tuple[int, int]]
+    order_ranks: list[int]  # true 0..N-1 reading order rank of each block
 
 
 def parse_prompt_blocks(user_prompt: str) -> tuple[float, float, list[RawBlockSample]]:
@@ -180,7 +189,6 @@ def build_supervision(
 
         anchor: int | None = None
         if idxs:
-            # Prefer first non-figure block as semantic anchor if present, else first block
             non_fig = [i for i in idxs if blocks[i].block_type != "figure"]
             anchor = non_fig[0] if non_fig else idxs[0]
 
@@ -217,7 +225,6 @@ def build_supervision(
             if isinstance(child, dict):
                 assign_node(child, parent_q_anchor=next_parent_q)
 
-    # First pass for top-level materials so sharedRefIds resolve even if referenced earlier
     nodes = tree.get("nodes") or []
     for nd in nodes:
         if isinstance(nd, dict) and nd.get("nodeType") == "material":
@@ -233,7 +240,6 @@ def build_supervision(
         if isinstance(nd, dict):
             assign_node(nd, parent_q_anchor=None)
 
-    # Must have at least 1 non-ignore block
     if all(r == ROLE_TO_ID["IGNORE"] for r in roles):
         return None
     return roles, attach, mat_ref_pairs
@@ -281,6 +287,7 @@ def load_dataset(jsonl_path: Path) -> list[PageTrainingSample]:
                 roles=roles,
                 attach_targets=attach,
                 mat_ref_pairs=mat_refs,
+                order_ranks=list(range(len(blocks))),
             )
         )
     return samples
@@ -299,25 +306,183 @@ def build_char_vocab(samples: list[PageTrainingSample], vocab_size: int = VOCAB_
     return vocab
 
 
+def _extract_column_slices(sample: PageTrainingSample) -> list[PageTrainingSample]:
+    """Extract self-contained contiguous column/page slices for synthetic multi-column composition."""
+    by_col: dict[int, list[int]] = {}
+    for i, b in enumerate(sample.blocks):
+        if b.block_type in ("header", "footer") or b.col < 0:
+            continue
+        by_col.setdefault(b.col, []).append(i)
+
+    slices: list[PageTrainingSample] = []
+    for col_id in sorted(by_col.keys()):
+        idxs = by_col[col_id]
+        if len(idxs) < 2 or len(idxs) > 45:
+            continue
+        idx_set = set(idxs)
+        old_to_new = {old: new for new, old in enumerate(idxs)}
+        # Keep slice only if internal attachment links stay inside the slice
+        new_blocks: list[RawBlockSample] = []
+        new_roles: list[int] = []
+        new_attach: list[int] = []
+        xs1 = [sample.blocks[i].bbox[0] for i in idxs]
+        ys1 = [sample.blocks[i].bbox[1] for i in idxs]
+        xs2 = [sample.blocks[i].bbox[2] for i in idxs]
+        ys2 = [sample.blocks[i].bbox[3] for i in idxs]
+        min_x, max_x = min(xs1), max(xs2)
+        min_y, max_y = min(ys1), max(ys2)
+        sw = max(max_x - min_x, 1.0)
+        sh = max(max_y - min_y, 1.0)
+
+        valid = True
+        for new_i, old_i in enumerate(idxs):
+            b = sample.blocks[old_i]
+            r = sample.roles[old_i]
+            att = sample.attach_targets[old_i]
+            if att not in idx_set:
+                valid = False
+                break
+            new_blocks.append(
+                RawBlockSample(
+                    block_id=f"S{new_i}",
+                    block_type=b.block_type,
+                    col=0,
+                    bbox=(
+                        (b.bbox[0] - min_x) / sw,
+                        (b.bbox[1] - min_y) / sh,
+                        (b.bbox[2] - min_x) / sw,
+                        (b.bbox[3] - min_y) / sh,
+                    ),
+                    text=b.text,
+                )
+            )
+            new_roles.append(r)
+            new_attach.append(old_to_new[att])
+        if not valid:
+            continue
+        new_refs = [
+            (old_to_new[qi], old_to_new[mi])
+            for qi, mi in sample.mat_ref_pairs
+            if qi in idx_set and mi in idx_set
+        ]
+        slices.append(
+            PageTrainingSample(
+                page_id=f"{sample.page_id}_c{col_id}",
+                width=1.0,
+                height=1.0,
+                blocks=new_blocks,
+                roles=new_roles,
+                attach_targets=new_attach,
+                mat_ref_pairs=new_refs,
+                order_ranks=list(range(len(new_blocks))),
+            )
+        )
+    return slices
+
+
+def compose_multi_layout_page(
+    slice_pool: list[PageTrainingSample],
+    layout_mode: str,
+) -> PageTrainingSample | None:
+    """Synthesizes 3-column, asymmetric 2-column (65/35, 35/65), or mixed (1-col top + 2/3-col bottom) pages."""
+    if len(slice_pool) < 4:
+        return None
+
+    # Define target normalized (x1, y1, x2, y2) boxes for each zone in true reading order
+    if layout_mode == "three_col":
+        zones = [
+            (0.03, 0.06, 0.31, 0.94),
+            (0.35, 0.06, 0.64, 0.94),
+            (0.68, 0.06, 0.96, 0.94),
+        ]
+    elif layout_mode == "asym_65_35":
+        zones = [
+            (0.04, 0.06, 0.61, 0.94),
+            (0.65, 0.06, 0.96, 0.94),
+        ]
+    elif layout_mode == "asym_35_65":
+        zones = [
+            (0.04, 0.06, 0.34, 0.94),
+            (0.38, 0.06, 0.96, 0.94),
+        ]
+    elif layout_mode == "mixed_1_plus_2":
+        split_y = random.uniform(0.32, 0.44)
+        zones = [
+            (0.05, 0.05, 0.95, split_y),
+            (0.05, split_y + 0.04, 0.48, 0.95),
+            (0.52, split_y + 0.04, 0.95, 0.95),
+        ]
+    else:  # mixed_1_plus_3
+        split_y = random.uniform(0.28, 0.38)
+        zones = [
+            (0.04, 0.05, 0.96, split_y),
+            (0.04, split_y + 0.04, 0.32, 0.95),
+            (0.36, split_y + 0.04, 0.64, 0.95),
+            (0.68, split_y + 0.04, 0.96, 0.95),
+        ]
+
+    picked = random.sample(slice_pool, k=len(zones))
+    all_blocks: list[RawBlockSample] = []
+    all_roles: list[int] = []
+    all_attach: list[int] = []
+    all_refs: list[tuple[int, int]] = []
+
+    for z_idx, (sl, (zx1, zy1, zx2, zy2)) in enumerate(zip(picked, zones, strict=True)):
+        zw = zx2 - zx1
+        zh = zy2 - zy1
+        offset = len(all_blocks)
+        if offset + len(sl.blocks) > 120:
+            break
+        for bi, b in enumerate(sl.blocks):
+            all_blocks.append(
+                RawBlockSample(
+                    block_id=f"M{offset + bi}",
+                    block_type=b.block_type,
+                    col=z_idx,
+                    bbox=(
+                        zx1 + b.bbox[0] * zw,
+                        zy1 + b.bbox[1] * zh,
+                        zx1 + b.bbox[2] * zw,
+                        zy1 + b.bbox[3] * zh,
+                    ),
+                    text=b.text,
+                )
+            )
+            all_roles.append(sl.roles[bi])
+            all_attach.append(offset + sl.attach_targets[bi])
+        for qi, mi in sl.mat_ref_pairs:
+            all_refs.append((offset + qi, offset + mi))
+
+    if len(all_blocks) < 4:
+        return None
+    return PageTrainingSample(
+        page_id=f"synth_{layout_mode}",
+        width=1.0,
+        height=1.0,
+        blocks=all_blocks,
+        roles=all_roles,
+        attach_targets=all_attach,
+        mat_ref_pairs=all_refs,
+        order_ranks=list(range(len(all_blocks))),
+    )
+
+
 def maybe_augment_split_blocks(sample: PageTrainingSample) -> PageTrainingSample:
-    """Synthetically splits a mid-sentence question block (optionally with a side-by-side figure)
-    so the model learns to keep wrapped stems united when DocLayout breaks a paragraph around a QR/figure.
-    """
-    if len(sample.blocks) > 220 or random.random() > 0.35:
+    """Synthetically splits a mid-sentence question block (optionally with a side-by-side figure)."""
+    if len(sample.blocks) > 160 or random.random() > 0.30:
         return sample
 
     old_blocks = sample.blocks
     old_roles = sample.roles
     old_attach = sample.attach_targets
 
-    # Pick 1 or 2 long B_QUESTION text blocks to split mid-sentence
     cands = [
         i
         for i, (b, r) in enumerate(zip(old_blocks, old_roles, strict=True))
         if r == ROLE_TO_ID["B_QUESTION"]
         and b.block_type == "text"
         and len(b.text.strip()) >= 16
-        and (b.bbox[3] - b.bbox[1]) >= 24
+        and (b.bbox[3] - b.bbox[1]) >= sample.height * 0.015
     ]
     if not cands:
         return sample
@@ -333,7 +498,7 @@ def maybe_augment_split_blocks(sample: PageTrainingSample) -> PageTrainingSample
             old_to_new[i] = len(new_blocks)
             new_blocks.append(b)
             new_roles.append(old_roles[i])
-            raw_new_attach.append(old_attach[i])  # remapped below
+            raw_new_attach.append(old_attach[i])
             continue
 
         txt = b.text.strip()
@@ -351,7 +516,7 @@ def maybe_augment_split_blocks(sample: PageTrainingSample) -> PageTrainingSample
         bw = x2 - x1
         bh = y2 - y1
         split_y = y1 + bh * random.uniform(0.55, 0.72)
-        with_side_fig = random.random() < 0.65 and bw >= 80
+        with_side_fig = random.random() < 0.65 and bw >= sample.width * 0.12
         head_x2 = x1 + bw * 0.74 if with_side_fig else x2
 
         anchor_new_idx = len(new_blocks)
@@ -366,10 +531,10 @@ def maybe_augment_split_blocks(sample: PageTrainingSample) -> PageTrainingSample
             )
         )
         new_roles.append(ROLE_TO_ID["B_QUESTION"])
-        raw_new_attach.append(-1 - anchor_new_idx)  # negative encodes already-mapped new idx
+        raw_new_attach.append(-1 - anchor_new_idx)
 
         if with_side_fig:
-            fig_x1 = head_x2 + max(4.0, bw * 0.03)
+            fig_x1 = head_x2 + max(sample.width * 0.004, bw * 0.03)
             new_blocks.append(
                 RawBlockSample(
                     block_id=f"{b.block_id}_sf",
@@ -382,13 +547,13 @@ def maybe_augment_split_blocks(sample: PageTrainingSample) -> PageTrainingSample
             new_roles.append(ROLE_TO_ID["I_QUESTION"])
             raw_new_attach.append(-1 - anchor_new_idx)
 
-        indent = min(bw * 0.08, random.uniform(6.0, 22.0))
+        indent = min(bw * 0.08, sample.width * random.uniform(0.006, 0.018))
         new_blocks.append(
             RawBlockSample(
                 block_id=f"{b.block_id}_cont",
                 block_type="text",
                 col=b.col,
-                bbox=(x1 + indent, split_y + 4.0, x2, y2),
+                bbox=(x1 + indent, split_y + sample.height * 0.003, x2, y2),
                 text=tail_txt,
             )
         )
@@ -412,15 +577,35 @@ def maybe_augment_split_blocks(sample: PageTrainingSample) -> PageTrainingSample
         roles=new_roles,
         attach_targets=final_attach,
         mat_ref_pairs=final_mat_refs,
+        order_ranks=list(range(len(new_blocks))),
     )
 
 
-def featurize_page(
+def permute_sample(sample: PageTrainingSample, rng: random.Random | None = None) -> PageTrainingSample:
+    """Randomly permutes node order while preserving exact 2D targets & true reading order ranks."""
+    n = len(sample.blocks)
+    perm = list(range(n))
+    (rng or random).shuffle(perm)
+    old_to_new = {old: new for new, old in enumerate(perm)}
+    return PageTrainingSample(
+        page_id=sample.page_id,
+        width=sample.width,
+        height=sample.height,
+        blocks=[sample.blocks[old] for old in perm],
+        roles=[sample.roles[old] for old in perm],
+        attach_targets=[old_to_new[sample.attach_targets[old]] for old in perm],
+        mat_ref_pairs=[(old_to_new[qi], old_to_new[mi]) for qi, mi in sample.mat_ref_pairs],
+        order_ranks=[sample.order_ranks[old] for old in perm],
+    )
+
+
+def featurize_page_2d(
     sample: PageTrainingSample,
     vocab: dict[str, int],
     *,
     augment: bool = False,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Pure 2D, 100% permutation-invariant per-node featurization (GEOM_DIM = 16)."""
     blocks = sample.blocks
     n = len(blocks)
     w = sample.width
@@ -430,68 +615,30 @@ def featurize_page(
     geom = np.zeros((n, GEOM_DIM), dtype=np.float32)
     char_ids = np.zeros((n, MAX_CHAR_LEN), dtype=np.int64)
 
-    # Mild page-level scale/shift augmentation for layout generalization
     sx = random.uniform(0.94, 1.06) if augment else 1.0
     sy = random.uniform(0.94, 1.06) if augment else 1.0
     ox = random.uniform(-0.03, 0.03) if augment else 0.0
     oy = random.uniform(-0.03, 0.03) if augment else 0.0
 
-    norm_boxes: list[tuple[float, float, float, float]] = []
-    for b in blocks:
-        jx = random.uniform(-0.008, 0.008) if augment else 0.0
-        jy = random.uniform(-0.008, 0.008) if augment else 0.0
+    for i, b in enumerate(blocks):
+        block_types[i] = BLOCK_TYPE_TO_ID.get(b.block_type, BLOCK_TYPE_TO_ID["text"])
+        jx = random.uniform(-0.006, 0.006) if augment else 0.0
+        jy = random.uniform(-0.006, 0.006) if augment else 0.0
         x1 = max(0.0, min(1.0, (b.bbox[0] / w) * sx + ox + jx))
         y1 = max(0.0, min(1.0, (b.bbox[1] / h) * sy + oy + jy))
         x2 = max(x1 + 1e-4, min(1.0, (b.bbox[2] / w) * sx + ox + jx))
         y2 = max(y1 + 1e-4, min(1.0, (b.bbox[3] / h) * sy + oy + jy))
-        norm_boxes.append((x1, y1, x2, y2))
 
-    # Column left-margin reference (min x1 among text-like blocks per column)
-    col_min_x1: dict[int, float] = {}
-    for i, b in enumerate(blocks):
-        if b.block_type in TEXT_LIKE_TYPES:
-            x1 = norm_boxes[i][0]
-            if b.col not in col_min_x1 or x1 < col_min_x1[b.col]:
-                col_min_x1[b.col] = x1
-
-    last_text_idx_by_col: dict[int, int] = {}
-
-    for i, b in enumerate(blocks):
-        block_types[i] = BLOCK_TYPE_TO_ID.get(b.block_type, BLOCK_TYPE_TO_ID["text"])
-        x1, y1, x2, y2 = norm_boxes[i]
         bw = x2 - x1
         bh = y2 - y1
         cx = (x1 + x2) * 0.5
         cy = (y1 + y2) * 0.5
-
-        col_norm = (min(b.col, 3) / 2.0) if b.col >= 0 else -0.5
-        same_prev = 1.0 if (i > 0 and blocks[i - 1].col == b.col) else 0.0
-        same_next = 1.0 if (i + 1 < n and blocks[i + 1].col == b.col) else 0.0
-        vgap_prev = max(-0.5, min(0.5, y1 - norm_boxes[i - 1][3])) if i > 0 else 0.0
-        vgap_next = max(-0.5, min(0.5, norm_boxes[i + 1][1] - y2)) if i + 1 < n else 0.0
-        dx_prev = max(-0.5, min(0.5, x1 - norm_boxes[i - 1][0])) if i > 0 else 0.0
-        dx_next = max(-0.5, min(0.5, norm_boxes[i + 1][0] - x1)) if i + 1 < n else 0.0
         log_aspect = math.log1p(bw / max(bh, 1e-4)) / 4.0
         rel_area = bw * bh
         text_len_norm = min(len(b.text), 200) / 200.0
 
-        # Nearest preceding text-like block in the same column (immune to side-by-side QR/figures)
-        prev_ti = last_text_idx_by_col.get(b.col)
-        if prev_ti is not None:
-            vgap_prev_text = max(-0.5, min(0.5, y1 - norm_boxes[prev_ti][3]))
-            dx_prev_text = max(-0.5, min(0.5, x1 - norm_boxes[prev_ti][0]))
-            prev_txt = blocks[prev_ti].text.strip()
-            prev_text_open_end = 1.0 if (len(prev_txt) >= 4 and not TERMINAL_PUNCT_RE.search(prev_txt)) else 0.0
-        else:
-            vgap_prev_text = 0.0
-            dx_prev_text = 0.0
-            prev_text_open_end = 0.0
-
-        col_left_indent = max(-0.2, min(0.5, x1 - col_min_x1.get(b.col, x1)))
-
         txt = b.text
         if augment and len(txt) >= 3 and random.random() < 0.12:
-            # Simulate OCR dropping punctuation like `.` or `、` after leading digits
             txt = re.sub(r"^(\d{1,3})[.、．]", r"\1", txt, count=1)
 
         trimmed = txt.strip()
@@ -499,33 +646,27 @@ def featurize_page(
         starts_subq = 1.0 if SUBQ_START_RE.match(trimmed) else 0.0
         starts_choice = 1.0 if CHOICE_OPT_START_RE.match(trimmed) else 0.0
         starts_cjk_head = 1.0 if CJK_HEADING_START_RE.match(trimmed) else 0.0
+        ends_open = 1.0 if (len(trimmed) >= 4 and not TERMINAL_PUNCT_RE.search(trimmed)) else 0.0
 
         geom[i] = [
             x1, y1, x2, y2, bw, bh, cx, cy,
-            col_norm, same_prev, same_next,
-            vgap_prev, vgap_next, dx_prev, dx_next,
             log_aspect, rel_area, text_len_norm,
-            vgap_prev_text, dx_prev_text, col_left_indent,
-            starts_arabic, starts_subq, starts_choice, starts_cjk_head,
-            prev_text_open_end,
+            starts_arabic, starts_subq, starts_choice, starts_cjk_head, ends_open,
         ]
 
-        if b.block_type in TEXT_LIKE_TYPES:
-            last_text_idx_by_col[b.col] = i
-
-        for ci, ch in enumerate(txt[:MAX_CHAR_LEN]):
+        for ci, ch in enumerate(trimmed[:MAX_CHAR_LEN]):
             if augment and random.random() < 0.04:
-                char_ids[i, ci] = 1  # UNK dropout
+                char_ids[i, ci] = 1
             else:
                 char_ids[i, ci] = vocab.get(ch, 1)
 
     return block_types, geom, char_ids
 
 
-class SpatialTransformerBlock(nn.Module):
-    """WebGPU-native pre-norm Transformer block with pairwise 2D spatial attention bias and fully dynamic N."""
+class SpatialGraphTransformerBlock(nn.Module):
+    """WebGPU-native pre-norm 2D Graph Transformer block with fully dynamic N."""
 
-    def __init__(self, d_model: int, nhead: int, dim_ff: int, dropout: float = 0.1) -> None:
+    def __init__(self, d_model: int, nhead: int, dim_ff: int, dropout: float = 0.15) -> None:
         super().__init__()
         assert d_model % nhead == 0
         self.d_model = d_model
@@ -548,12 +689,10 @@ class SpatialTransformerBlock(nn.Module):
         )
 
     def forward(self, x: torch.Tensor, pair_bias: torch.Tensor) -> torch.Tensor:
-        # x: [B, N, D], pair_bias: [B, H, N, N]
         h = self.norm1(x)
         qkv = self.qkv(h)
         q, k, v = torch.chunk(qkv, 3, dim=-1)
-        # Use -1 for dynamic N so ONNX Reshape never bakes a constant seq_len
-        q = q.reshape(1, -1, self.nhead, self.head_dim).transpose(1, 2)  # [1, H, N, Dh]
+        q = q.reshape(1, -1, self.nhead, self.head_dim).transpose(1, 2)
         k = k.reshape(1, -1, self.nhead, self.head_dim).transpose(1, 2)
         v = v.reshape(1, -1, self.nhead, self.head_dim).transpose(1, 2)
 
@@ -566,8 +705,8 @@ class SpatialTransformerBlock(nn.Module):
         return x
 
 
-class ExamSliceLayoutGrouper(nn.Module):
-    """Compact, 100% WebGPU-native 2D-Spatial Transformer predicting block roles, parent links & material refs."""
+class ExamSliceLayoutGraph(nn.Module):
+    """Pure 2D, 100% permutation-invariant Layout-Graph Transformer for arbitrary K-column pages."""
 
     def __init__(
         self,
@@ -589,7 +728,6 @@ class ExamSliceLayoutGrouper(nn.Module):
             nn.GELU(),
             nn.Linear(64, 64),
         )
-        # Lightweight 1D Conv + Mean/Max Char Encoder (100% WebGPU-safe ops)
         self.char_emb = nn.Embedding(vocab_size, 64, padding_idx=0)
         self.char_conv = nn.Conv1d(64, 96, kernel_size=3, padding=1)
         self.char_proj = nn.Linear(96 * 2, 96)
@@ -599,107 +737,140 @@ class ExamSliceLayoutGrouper(nn.Module):
             nn.LayerNorm(d_model),
             nn.GELU(),
         )
-        self.pos_emb = nn.Embedding(256, d_model)
 
-        # Pairwise 2D spatial + reading-order bias encoder (8 pairwise features -> nhead + 1 attach bias)
+        # Pure 2D pairwise spatial edge encoder: PAIR_DIM(14) -> nhead attn biases + attach bias + order bias
         self.pair_mlp = nn.Sequential(
-            nn.Linear(8, 32),
+            nn.Linear(PAIR_DIM, 48),
             nn.GELU(),
-            nn.Linear(32, nhead + 1),
+            nn.Linear(48, 48),
+            nn.GELU(),
+            nn.Linear(48, nhead + 2),
         )
 
         self.layers = nn.ModuleList(
-            [SpatialTransformerBlock(d_model, nhead, dim_ff, dropout) for _ in range(num_layers)]
+            [SpatialGraphTransformerBlock(d_model, nhead, dim_ff, dropout) for _ in range(num_layers)]
         )
         self.out_norm = nn.LayerNorm(d_model)
 
-        # Head 1: Block Role Classification
+        # Head 1: Node Role [1, N, 9]
         self.role_head = nn.Linear(d_model, num_roles)
-        # Head 2: Bilinear Attachment / Parent Pointer [1, N, N] + 2D spatial pair bias
+        # Head 2: 2D Parent / Anchor Pointer [1, N, N]
         self.attach_q = nn.Linear(d_model, d_model)
         self.attach_k = nn.Linear(d_model, d_model)
-        # Head 3: Material Reference Pointer [1, N, N]
+        # Head 3: 2D Pairwise Reading Order Tournament `P(i precedes j)` [1, N, N]
+        self.order_q = nn.Linear(d_model, 64)
+        self.order_k = nn.Linear(d_model, 64)
+        # Head 4: Material Reference Pointer [1, N, N]
         self.mat_q = nn.Linear(d_model, 64)
         self.mat_k = nn.Linear(d_model, 64)
 
-    def _build_pair_features(self, geom: torch.Tensor) -> torch.Tensor:
-        # geom: [1, N, 18] where [0:4] = x1,y1,x2,y2, [6:8] = cx,cy, [8] = col_norm
+    def _build_2d_pair_features(self, geom: torch.Tensor) -> torch.Tensor:
+        # geom: [1, N, 16] -> x1, y1, x2, y2, bw, bh, cx, cy
         x1 = geom[:, :, 0]
         y1 = geom[:, :, 1]
         x2 = geom[:, :, 2]
         y2 = geom[:, :, 3]
+        bw = torch.clamp(geom[:, :, 4], min=1e-3)
+        bh = torch.clamp(geom[:, :, 5], min=1e-3)
         cx = geom[:, :, 6]
         cy = geom[:, :, 7]
-        col = geom[:, :, 8]
 
         n_blocks = geom.shape[1]
         idx = torch.arange(n_blocks, device=geom.device, dtype=geom.dtype)
-        rel_idx = torch.clamp((idx.unsqueeze(0) - idx.unsqueeze(1)) / 16.0, -1.0, 1.0).unsqueeze(0)
 
+        # Pair (i, j): source i on dim 1, target j on dim 2
         dx_left = torch.clamp(x1.unsqueeze(1) - x1.unsqueeze(2), -1.0, 1.0)
         dx_center = torch.clamp(cx.unsqueeze(1) - cx.unsqueeze(2), -1.0, 1.0)
+        dy_top = torch.clamp(y1.unsqueeze(1) - y1.unsqueeze(2), -1.0, 1.0)
         dy_center = torch.clamp(cy.unsqueeze(1) - cy.unsqueeze(2), -1.0, 1.0)
-        # Vertical gap from target j's bottom to source i's top
+
+        # Vertical gap from j's bottom to i's top; horizontal gap from j's right to i's left
         vgap = torch.clamp(y1.unsqueeze(2) - y2.unsqueeze(1), -1.0, 1.0)
-        # Horizontal overlap ratio relative to min width
+        hgap = torch.clamp(x1.unsqueeze(2) - x2.unsqueeze(1), -1.0, 1.0)
+
         inter_x = torch.clamp(
             torch.minimum(x2.unsqueeze(2), x2.unsqueeze(1)) - torch.maximum(x1.unsqueeze(2), x1.unsqueeze(1)),
             min=0.0,
         )
-        bw = x2 - x1
         min_w = torch.clamp(torch.minimum(bw.unsqueeze(2), bw.unsqueeze(1)), min=1e-3)
         h_overlap = torch.clamp(inter_x / min_w, 0.0, 1.0)
-        same_col = (torch.abs(col.unsqueeze(2) - col.unsqueeze(1)) < 0.05).to(geom.dtype)
+
+        inter_y = torch.clamp(
+            torch.minimum(y2.unsqueeze(2), y2.unsqueeze(1)) - torch.maximum(y1.unsqueeze(2), y1.unsqueeze(1)),
+            min=0.0,
+        )
+        min_h = torch.clamp(torch.minimum(bh.unsqueeze(2), bh.unsqueeze(1)), min=1e-3)
+        v_overlap = torch.clamp(inter_y / min_h, 0.0, 1.0)
+
+        euclid = torch.sqrt(dx_center * dx_center + dy_center * dy_center + 1e-6)
+        log_w_ratio = torch.clamp(torch.log(bw.unsqueeze(2) / bw.unsqueeze(1)) / 3.0, -1.0, 1.0)
+        log_h_ratio = torch.clamp(torch.log(bh.unsqueeze(2) / bh.unsqueeze(1)) / 3.0, -1.0, 1.0)
+
+        # Pure 2D spatial relations (no sequence index!)
+        below_same_band = ((h_overlap > 0.25) & (cy.unsqueeze(2) > cy.unsqueeze(1))).to(geom.dtype)
+        right_of = (x1.unsqueeze(2) > (x2.unsqueeze(1) - 0.015)).to(geom.dtype)
         is_self = (torch.abs(idx.unsqueeze(1) - idx.unsqueeze(0)) < 0.5).to(geom.dtype).unsqueeze(0)
 
         return torch.stack(
-            [rel_idx, dx_left, dx_center, dy_center, vgap, h_overlap, same_col, is_self],
+            [
+                dx_left, dx_center, dy_top, dy_center,
+                vgap, hgap, h_overlap, v_overlap,
+                euclid, log_w_ratio, log_h_ratio,
+                below_same_band, right_of, is_self,
+            ],
             dim=-1,
-        )  # [1, N, N, 8]
+        )  # [1, N, N, 14]
 
     def forward(
         self,
         block_types: torch.Tensor,
         geom: torch.Tensor,
         char_ids: torch.Tensor,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        n_blocks = block_types.shape[1]
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         t_feat = self.type_emb(block_types)  # [1, N, 32]
         g_feat = self.geom_proj(geom)  # [1, N, 64]
 
-        # Encode text prefix chars: [-1, 64, 32]
         c = self.char_emb(char_ids).reshape(-1, MAX_CHAR_LEN, 64).transpose(1, 2)
-        c = F.gelu(self.char_conv(c))  # [-1, 96, 32]
+        c = F.gelu(self.char_conv(c))
         c_mean = c.mean(dim=2)
         c_max = c.amax(dim=2)
         c_feat = self.char_proj(torch.cat([c_mean, c_max], dim=-1)).reshape(1, -1, 96)
 
+        # Pure 2D node representation — NO 1D positional embedding!
         h = self.in_proj(torch.cat([t_feat, g_feat, c_feat], dim=-1))
-        pos_idx = torch.arange(n_blocks, device=h.device, dtype=torch.long).clamp(max=255)
-        h = h + self.pos_emb(pos_idx).unsqueeze(0)
 
-        pair_all = self.pair_mlp(self._build_pair_features(geom))  # [1, N, N, H+1]
+        pair_all = self.pair_mlp(self._build_2d_pair_features(geom))  # [1, N, N, H+2]
         attn_bias = pair_all[:, :, :, : self.nhead].permute(0, 3, 1, 2)  # [1, H, N, N]
         attach_pair_bias = pair_all[:, :, :, self.nhead]  # [1, N, N]
+        order_pair_bias = pair_all[:, :, :, self.nhead + 1]  # [1, N, N]
 
         for layer in self.layers:
             h = layer(h, attn_bias)
         h = self.out_norm(h)
 
         role_logits = self.role_head(h)  # [1, N, 9]
+
         q_att = self.attach_q(h)
         k_att = self.attach_k(h)
         attach_logits = torch.matmul(q_att, k_att.transpose(1, 2)) / math.sqrt(self.d_model) + attach_pair_bias
 
+        # Antisymmetric pairwise reading-order tournament: order_logits[i, j] = -order_logits[j, i]
+        q_ord = self.order_q(h)
+        k_ord = self.order_k(h)
+        ord_raw = torch.matmul(q_ord, k_ord.transpose(1, 2)) / 8.0 + order_pair_bias
+        order_logits = ord_raw - ord_raw.transpose(1, 2)
+
         q_mat = self.mat_q(h)
         k_mat = self.mat_k(h)
         mat_ref_logits = torch.matmul(q_mat, k_mat.transpose(1, 2)) / 8.0
-        return role_logits, attach_logits, mat_ref_logits
+
+        return role_logits, attach_logits, order_logits, mat_ref_logits
 
 
 def compute_loss(
     role_logits: torch.Tensor,
     attach_logits: torch.Tensor,
+    order_logits: torch.Tensor,
     mat_ref_logits: torch.Tensor,
     sample: PageTrainingSample,
     role_weights: torch.Tensor,
@@ -712,6 +883,15 @@ def compute_loss(
     loss_role = F.cross_entropy(role_logits[0], y_role, weight=role_weights, label_smoothing=0.04)
     loss_att = F.cross_entropy(attach_logits[0], y_att, label_smoothing=0.02)
 
+    # Pairwise 2D reading order BCE over all off-diagonal pairs (i != j)
+    ranks = torch.tensor(sample.order_ranks, dtype=torch.long, device=device)
+    y_ord = (ranks.unsqueeze(1) < ranks.unsqueeze(0)).to(torch.float32)  # [N, N]
+    off_diag = ~torch.eye(n, dtype=torch.bool, device=device)
+    if off_diag.any():
+        loss_ord = F.binary_cross_entropy_with_logits(order_logits[0][off_diag], y_ord[off_diag])
+    else:
+        loss_ord = torch.tensor(0.0, device=device)
+
     y_mat = torch.zeros((n, n), dtype=torch.float32, device=device)
     for qi, mi in sample.mat_ref_pairs:
         if 0 <= qi < n and 0 <= mi < n:
@@ -719,33 +899,44 @@ def compute_loss(
     pos_weight = torch.tensor([12.0], device=device)
     loss_mat = F.binary_cross_entropy_with_logits(mat_ref_logits[0], y_mat, pos_weight=pos_weight)
 
-    return loss_role + 1.2 * loss_att + 0.35 * loss_mat
+    return loss_role + 1.2 * loss_att + 0.85 * loss_ord + 0.30 * loss_mat
 
 
 @torch.no_grad()
 def evaluate_split(
-    model: ExamSliceLayoutGrouper,
+    model: ExamSliceLayoutGraph,
     samples: list[PageTrainingSample],
     vocab: dict[str, int],
     device: torch.device,
 ) -> dict[str, float]:
     model.eval()
-    role_correct = 0
-    role_total = 0
-    att_correct = 0
-    att_non_self_correct = 0
-    att_non_self_total = 0
+    rng = random.Random(1234)
+    role_correct = role_total = 0
+    att_correct = att_non_self_correct = att_non_self_total = 0
+    ord_correct = ord_total = 0
     bq_tp = bq_fp = bq_fn = 0
 
-    for s in samples:
-        bt, gm, ch = featurize_page(s, vocab, augment=False)
-        rl, al, _ = model(
+    for raw_s in samples:
+        # Evaluate on randomly SHUFFLED node order to prove true 2D permutation invariance!
+        s = permute_sample(raw_s, rng=rng)
+        bt, gm, ch = featurize_page_2d(s, vocab, augment=False)
+        rl, al, ol, _ = model(
             torch.from_numpy(bt).unsqueeze(0).to(device),
             torch.from_numpy(gm).unsqueeze(0).to(device),
             torch.from_numpy(ch).unsqueeze(0).to(device),
         )
         pred_r = rl[0].argmax(dim=-1).cpu().tolist()
         pred_a = al[0].argmax(dim=-1).cpu().tolist()
+        ord_mat = ol[0].cpu().numpy()
+
+        n = len(s.blocks)
+        for i in range(n):
+            for j in range(i + 1, n):
+                gt_before = s.order_ranks[i] < s.order_ranks[j]
+                pred_before = float(ord_mat[i, j]) > 0.0
+                ord_total += 1
+                if gt_before == pred_before:
+                    ord_correct += 1
 
         for i, (pr, tr, pa, ta) in enumerate(zip(pred_r, s.roles, pred_a, s.attach_targets, strict=True)):
             role_total += 1
@@ -771,16 +962,16 @@ def evaluate_split(
         "roleAcc": round(role_correct / max(role_total, 1), 4),
         "attachAcc": round(att_correct / max(role_total, 1), 4),
         "nonSelfAttachAcc": round(att_non_self_correct / max(att_non_self_total, 1), 4),
+        "orderAcc": round(ord_correct / max(ord_total, 1), 4),
         "bQuestionF1": round(bq_f1, 4),
     }
 
 
 def convert_weights_to_fp16_cast_fp32(model: onnx.ModelProto, min_elems: int = 64) -> onnx.ModelProto:
-    """Store large FP32 initializers as FP16 with a Cast(FP32) node (50% size, near-zero numerical error)."""
+    """Store large FP32 initializers as FP16 with a Cast(FP32) node (~50% size, near-zero drift)."""
     from onnx import TensorProto, helper, numpy_helper
 
     graph = model.graph
-    fp16_names: dict[str, str] = {}
     new_inits: list[onnx.TensorProto] = []
     cast_nodes: list[onnx.NodeProto] = []
 
@@ -800,7 +991,6 @@ def convert_weights_to_fp16_cast_fp32(model: onnx.ModelProto, min_elems: int = 6
                         name=f"Cast_fp16_{len(cast_nodes)}",
                     )
                 )
-                fp16_names[init.name] = fp16_name
                 continue
         new_inits.append(init)
 
@@ -812,7 +1002,7 @@ def convert_weights_to_fp16_cast_fp32(model: onnx.ModelProto, min_elems: int = 6
 
 
 def export_onnx_fp16(
-    model: ExamSliceLayoutGrouper,
+    model: ExamSliceLayoutGraph,
     out_dir: Path,
     vocab: dict[str, int],
 ) -> dict[str, Any]:
@@ -832,13 +1022,14 @@ def export_onnx_fp16(
         (dummy_bt, dummy_gm, dummy_ch),
         str(fp32_path),
         input_names=["block_types", "geom", "char_ids"],
-        output_names=["role_logits", "attach_logits", "mat_ref_logits"],
+        output_names=["role_logits", "attach_logits", "order_logits", "mat_ref_logits"],
         dynamic_axes={
             "block_types": {1: "num_blocks"},
             "geom": {1: "num_blocks"},
             "char_ids": {1: "num_blocks"},
             "role_logits": {1: "num_blocks"},
             "attach_logits": {1: "num_blocks", 2: "num_blocks"},
+            "order_logits": {1: "num_blocks", 2: "num_blocks"},
             "mat_ref_logits": {1: "num_blocks", 2: "num_blocks"},
         },
         opset_version=17,
@@ -846,13 +1037,12 @@ def export_onnx_fp16(
         dynamo=False,
     )
 
-    # Weight-only FP16: ~50% smaller (~3.4 MB) with FP32 compute (near-zero numerical drift)
     m_fp32 = onnx.load(str(fp32_path))
     m_fp16 = convert_weights_to_fp16_cast_fp32(m_fp32, min_elems=64)
     onnx.save(m_fp16, str(fp16_path))
     fp32_path.unlink(missing_ok=True)
 
-    # Verify numerical parity across multiple dynamic N values (1, 17, 43)
+    # Verify numerical parity across multiple dynamic N (1, 17, 43) AND permutation invariance!
     sess = ort.InferenceSession(str(fp16_path), providers=["CPUExecutionProvider"])
     max_diff = 0.0
     for test_n in (1, 17, 43):
@@ -872,10 +1062,24 @@ def export_onnx_fp16(
         )
         max_diff = max(max_diff, diff)
 
+    # Explicitly assert permutation invariance on N=15
+    t_bt = np.random.randint(0, len(BLOCK_TYPES), size=(1, 15), dtype=np.int64)
+    t_gm = np.random.uniform(0, 1, size=(1, 15, GEOM_DIM)).astype(np.float32)
+    t_ch = np.random.randint(0, len(vocab), size=(1, 15, MAX_CHAR_LEN), dtype=np.int64)
+    perm = np.random.permutation(15)
+    out_a = sess.run(None, {"block_types": t_bt, "geom": t_gm, "char_ids": t_ch})
+    out_b = sess.run(
+        None,
+        {"block_types": t_bt[:, perm], "geom": t_gm[:, perm, :], "char_ids": t_ch[:, perm, :]},
+    )
+    perm_diff = float(np.abs(np.asarray(out_a[0])[:, perm, :] - np.asarray(out_b[0])).max())
+    assert perm_diff < 1e-4, f"Permutation invariance broken: {perm_diff}"
+
     vocab_payload = {
-        "schemaVersion": "0.1.0",
+        "schemaVersion": SCHEMA_VERSION,
         "maxCharLen": MAX_CHAR_LEN,
         "geomDim": GEOM_DIM,
+        "hasOrderHead": True,
         "blockTypes": BLOCK_TYPES,
         "roles": ROLES,
         "vocab": vocab,
@@ -891,6 +1095,7 @@ def export_onnx_fp16(
             "sizeMB": round(fp16_path.stat().st_size / (1024 * 1024), 2),
             "sha256": fp16_sha,
             "maxAbsDiffVsTorch": round(max_diff, 5),
+            "permutationMaxDiff": round(perm_diff, 6),
         },
         "vocab": {
             "filename": vocab_path.name,
@@ -906,7 +1111,7 @@ def main() -> None:
     parser.add_argument("--train", type=Path, required=True)
     parser.add_argument("--val", type=Path, required=True)
     parser.add_argument("--out-dir", type=Path, default=Path("models"))
-    parser.add_argument("--epochs", type=int, default=65)
+    parser.add_argument("--epochs", type=int, default=75)
     parser.add_argument("--lr", type=float, default=1.2e-3)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
@@ -917,13 +1122,28 @@ def main() -> None:
 
     train_samples = load_dataset(args.train)
     val_samples = load_dataset(args.val)
-    print(f"Loaded train={len(train_samples)} pages, val={len(val_samples)} pages")
+    slice_pool = [sl for s in train_samples for sl in _extract_column_slices(s)]
+    print(f"Loaded train={len(train_samples)} pages, val={len(val_samples)} pages, slice_pool={len(slice_pool)}")
+
+    # Build a synthetic multi-layout validation suite (3-col, asym 65/35, mixed 1+2, mixed 1+3)
+    synth_val_pool = [sl for s in val_samples for sl in _extract_column_slices(s)]
+    rng_val = random.Random(999)
+    saved_state = random.getstate()
+    random.seed(999)
+    synth_val_samples: list[PageTrainingSample] = []
+    for mode in ("three_col", "asym_65_35", "asym_35_65", "mixed_1_plus_2", "mixed_1_plus_3"):
+        for _ in range(6):
+            comp = compose_multi_layout_page(synth_val_pool, mode)
+            if comp is not None:
+                synth_val_samples.append(comp)
+    random.setstate(saved_state)
+    del rng_val
+    print(f"Built synth multi-layout val={len(synth_val_samples)} pages (3-col / asym / mixed)")
 
     vocab = build_char_vocab(train_samples, VOCAB_SIZE)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    print(f"Training on device={device}, vocab_size={len(vocab)}")
+    print(f"Training pure-2D Layout-Graph on device={device}, vocab_size={len(vocab)}")
 
-    # Compute gently dampened inverse-frequency class weights to avoid over-predicting rare/anchor classes
     role_counts = Counter(r for s in train_samples for r in s.roles)
     total_r = sum(role_counts.values())
     weights = [
@@ -931,15 +1151,15 @@ def main() -> None:
         for i in range(len(ROLES))
     ]
     role_weights = torch.tensor(weights, dtype=torch.float32, device=device)
-    print("Role distribution:", {ROLES[i]: role_counts[i] for i in range(len(ROLES))})
 
-    model = ExamSliceLayoutGrouper(vocab_size=len(vocab)).to(device)
+    model = ExamSliceLayoutGraph(vocab_size=len(vocab)).to(device)
     n_params = sum(p.numel() for p in model.parameters())
     print(f"Model parameters: {n_params / 1e6:.2f}M")
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=2e-2)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs, eta_min=3e-5)
 
+    layout_modes = ("three_col", "asym_65_35", "asym_35_65", "mixed_1_plus_2", "mixed_1_plus_3")
     best_score = -1.0
     best_state: dict[str, torch.Tensor] | None = None
 
@@ -950,19 +1170,30 @@ def main() -> None:
         accum = 4
         optimizer.zero_grad()
 
-        for step, raw_s in enumerate(train_samples, start=1):
+        # Train on real pages + ~35% synthetic multi-column / mixed-layout pages every epoch
+        step_items: list[PageTrainingSample] = list(train_samples)
+        n_synth = int(len(train_samples) * 0.35)
+        for _ in range(n_synth):
+            comp = compose_multi_layout_page(slice_pool, random.choice(layout_modes))
+            if comp is not None:
+                step_items.append(comp)
+        random.shuffle(step_items)
+
+        for step, raw_s in enumerate(step_items, start=1):
             s = maybe_augment_split_blocks(raw_s)
-            bt, gm, ch = featurize_page(s, vocab, augment=True)
-            rl, al, ml = model(
+            # Always shuffle input node order so model is 100% pure 2D permutation-invariant
+            s = permute_sample(s)
+            bt, gm, ch = featurize_page_2d(s, vocab, augment=True)
+            rl, al, ol, ml = model(
                 torch.from_numpy(bt).unsqueeze(0).to(device),
                 torch.from_numpy(gm).unsqueeze(0).to(device),
                 torch.from_numpy(ch).unsqueeze(0).to(device),
             )
-            loss = compute_loss(rl, al, ml, s, role_weights, device) / accum
+            loss = compute_loss(rl, al, ol, ml, s, role_weights, device) / accum
             loss.backward()
             running_loss += float(loss.item()) * accum
 
-            if step % accum == 0 or step == len(train_samples):
+            if step % accum == 0 or step == len(step_items):
                 nn.utils.clip_grad_norm_(model.parameters(), 1.0)
                 optimizer.step()
                 optimizer.zero_grad()
@@ -971,11 +1202,19 @@ def main() -> None:
 
         if epoch % 5 == 0 or epoch == args.epochs:
             metrics = evaluate_split(model, val_samples, vocab, device)
-            combo = 0.45 * metrics["roleAcc"] + 0.35 * metrics["attachAcc"] + 0.20 * metrics["bQuestionF1"]
+            synth_m = evaluate_split(model, synth_val_samples, vocab, device) if synth_val_samples else metrics
+            combo = (
+                0.35 * metrics["roleAcc"]
+                + 0.30 * metrics["attachAcc"]
+                + 0.15 * metrics["orderAcc"]
+                + 0.10 * metrics["bQuestionF1"]
+                + 0.10 * synth_m["orderAcc"]
+            )
             print(
-                f"Epoch {epoch:02d}/{args.epochs} | loss={running_loss / len(train_samples):.4f} "
-                f"| val roleAcc={metrics['roleAcc']:.4f} attachAcc={metrics['attachAcc']:.4f} "
-                f"nonSelfAtt={metrics['nonSelfAttachAcc']:.4f} bQ_F1={metrics['bQuestionF1']:.4f}"
+                f"Epoch {epoch:02d}/{args.epochs} | loss={running_loss / len(step_items):.4f} "
+                f"| val role={metrics['roleAcc']:.4f} att={metrics['attachAcc']:.4f} "
+                f"nonSelf={metrics['nonSelfAttachAcc']:.4f} ord={metrics['orderAcc']:.4f} bQ={metrics['bQuestionF1']:.4f} "
+                f"| multiCol ord={synth_m['orderAcc']:.4f} role={synth_m['roleAcc']:.4f}"
             )
             if combo > best_score:
                 best_score = combo
@@ -984,7 +1223,9 @@ def main() -> None:
     assert best_state is not None
     model.load_state_dict(best_state)
     final_val = evaluate_split(model, val_samples, vocab, device)
-    print("\nBest Val Metrics:", final_val)
+    final_synth = evaluate_split(model, synth_val_samples, vocab, device) if synth_val_samples else {}
+    print("\nBest Val Metrics (shuffled 2D):", final_val)
+    print("Best Multi-Layout Synth Val (3-col / asym / mixed):", final_synth)
 
     export_info = export_onnx_fp16(model, args.out_dir, vocab)
     print("Exported:", json.dumps(export_info, indent=2))

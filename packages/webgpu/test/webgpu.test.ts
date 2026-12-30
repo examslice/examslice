@@ -238,16 +238,17 @@ describe("@examslice/webgpu", () => {
       { id: "B6", blockType: "text" as const, bbox: [40, 470, 440, 520] as const, text: "(1) Sub-question", confidence: 0.97, columnIndex: 0 },
     ];
     const vocabCfg = {
-      schemaVersion: "0.1.0",
+      schemaVersion: "0.2.0",
       maxCharLen: 32,
-      geomDim: 18,
+      geomDim: 16,
+      hasOrderHead: true,
       blockTypes: ["text", "title", "figure", "table", "formula", "caption", "header", "footer", "other"],
       roles: ["IGNORE", "B_SECTION", "I_SECTION", "B_MATERIAL", "I_MATERIAL", "B_QUESTION", "I_QUESTION", "B_SUBQ", "I_SUBQ"],
       vocab: { "<PAD>": 0, "<UNK>": 1, "1": 2 },
     };
     const feats = featurizeBlocksForGrouper(blocks, 1000, 1400, vocabCfg);
     expect(feats.numBlocks).toBe(6);
-    expect(feats.geom.length).toBe(6 * 18);
+    expect(feats.geom.length).toBe(6 * 16);
     expect(feats.charIds.length).toBe(6 * 32);
 
     const n = blocks.length;
@@ -342,5 +343,34 @@ describe("@examslice/webgpu", () => {
     expect(sec2?.blockIds).toEqual(["B3", "B4"]);
     expect(sec2?.children[0]?.blockIds).toEqual(["B5"]);
     expect(sec2?.children[1]?.blockIds).toEqual(["B6", "B7"]);
+  });
+
+  it("recovers 2D reading order from neural order_logits even when input blocks are shuffled", () => {
+    // Pass blocks in intentionally scrambled order (col 2, col 0, col 1)
+    const shuffled = [
+      { id: "C3", blockType: "text" as const, bbox: [820, 100, 1140, 220] as const, text: "3. Third col", confidence: 0.99 },
+      { id: "C1", blockType: "text" as const, bbox: [40, 100, 340, 220] as const, text: "1. First col", confidence: 0.99 },
+      { id: "C2", blockType: "text" as const, bbox: [420, 100, 740, 220] as const, text: "2. Second col", confidence: 0.99 },
+    ];
+    const n = 3;
+    const roleLogits = new Float32Array(n * 9).fill(-5);
+    for (let i = 0; i < n; i += 1) roleLogits[i * 9 + ROLE_B_QUESTION] = 5;
+    const attachLogits = new Float32Array(n * n).fill(-5);
+    for (let i = 0; i < n; i += 1) attachLogits[i * n + i] = 5;
+    const matLogits = new Float32Array(n * n).fill(-5);
+
+    // True reading order: C1 (idx 1) < C2 (idx 2) < C3 (idx 0)
+    const orderLogits = new Float32Array(n * n);
+    const setBefore = (a: number, b: number) => {
+      orderLogits[a * n + b] = 6;
+      orderLogits[b * n + a] = -6;
+    };
+    setBefore(1, 2);
+    setBefore(1, 0);
+    setBefore(2, 0);
+
+    const decoded = decodeNeuralGroupTree(shuffled, roleLogits, attachLogits, matLogits, orderLogits);
+    expect(decoded.orderedBlocks.map((b) => b.id)).toEqual(["C1", "C2", "C3"]);
+    expect(decoded.nodes.map((nd) => nd.label)).toEqual(["第1题", "第2题", "第3题"]);
   });
 });
