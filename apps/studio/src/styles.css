@@ -203,3 +203,50 @@
 .slice-box-figure-tag:hover {
   background: #be123c;
 }
+
+/* Smooth Hero Showcase Motion Animations */
+@keyframes es-scanline {
+  0% {
+    transform: translateY(-8%);
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  86% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(108%);
+    opacity: 0;
+  }
+}
+
+@keyframes es-flow-dash {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+
+@keyframes es-soft-float {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+.animate-es-scanline {
+  animation: es-scanline 4.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.animate-es-flow {
+  stroke-dasharray: 5 5;
+  animation: es-flow-dash 1.4s linear infinite;
+}
+
+.animate-es-float {
+  animation: es-soft-float 3.6s ease-in-out infinite;
+}

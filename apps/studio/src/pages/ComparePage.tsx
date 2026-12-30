@@ -1,6 +1,5 @@
-import { useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowRight, Check, Copy as CopyIcon, Sparkles, X } from "lucide-react";
+import { ArrowRight, Check, Sparkles, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -12,6 +11,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { CodeBlock } from "../components/CodeBlock.js";
 import { useStudio } from "../context/StudioContext.js";
 
 type CellValue = boolean | { zh: string; en: string };
@@ -153,7 +153,6 @@ function MatrixCell({
 
 export function ComparePage() {
   const { locale, copy } = useStudio();
-  const [copied, setCopied] = useState(false);
 
   return (
     <div className="mx-auto max-w-[1040px] px-4 py-10 sm:px-6 space-y-8">
@@ -322,41 +321,11 @@ export function ComparePage() {
       </Card>
 
       {/* Minimal 1-Line Upgrade Snippet */}
-      <Card className="overflow-hidden">
-        <div className="flex items-center justify-between border-b border-border bg-muted/40 px-4 py-2 text-xs">
-          <span className="font-medium text-foreground">
-            {locale === "zh" ? "一行代码切换商用高精度版" : "1-line switch to Commercial Pro"}
-          </span>
-          <Button
-            variant="outline"
-            size="xs"
-            onClick={async () => {
-              try {
-                await navigator.clipboard.writeText(UPGRADE_SNIPPET);
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1800);
-              } catch {
-                // ignore
-              }
-            }}
-          >
-            {copied ? (
-              <>
-                <Check className="size-3 text-emerald-600" />
-                {copy.copied}
-              </>
-            ) : (
-              <>
-                <CopyIcon className="size-3" />
-                {copy.copyCode}
-              </>
-            )}
-          </Button>
-        </div>
-        <pre className="overflow-x-auto bg-slate-950 p-4 text-xs leading-relaxed text-slate-100 font-mono">
-          <code>{UPGRADE_SNIPPET}</code>
-        </pre>
-      </Card>
+      <CodeBlock
+        code={UPGRADE_SNIPPET}
+        language="typescript"
+        filename={locale === "zh" ? "pro-upgrade.ts（一行切换商用版）" : "pro-upgrade.ts"}
+      />
     </div>
   );
 }

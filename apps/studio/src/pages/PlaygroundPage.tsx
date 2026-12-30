@@ -22,10 +22,8 @@ import {
   type SliceProgressEvent,
 } from "examslice";
 import {
-  Check,
   ChevronLeft,
   ChevronRight,
-  Copy as CopyIcon,
   Download,
   FileJson,
   FileUp,
@@ -48,6 +46,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { CodeBlock } from "../components/CodeBlock.js";
 import { useStudio } from "../context/StudioContext.js";
 import { downloadBlob, exportQuestionCropPng } from "../cropUtils.js";
 import { buildDemoSamplePage, type DemoSampleId } from "../demoSamples.js";
@@ -165,7 +164,6 @@ export function PlaygroundPage() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
-  const [copiedJson, setCopiedJson] = useState<boolean>(false);
   const [isDraggingFile, setIsDraggingFile] = useState<boolean>(false);
 
   const [dragState, setDragState] = useState<{
@@ -1124,54 +1122,28 @@ export function PlaygroundPage() {
           </div>
         </>
       ) : (
-        <div className="flex flex-1 min-h-0 flex-col">
-          <div className="flex items-center justify-between gap-2 border-b border-border bg-background px-4 py-2 text-xs text-muted-foreground">
-            <span className="font-mono">
-              {docName} · {stats.questions} Questions / {stats.subQuestions} Sub-Q / {stats.figures}{" "}
-              Figures
-            </span>
-            <div className="flex items-center gap-2">
+        <div className="flex flex-1 min-h-0 flex-col bg-[#0b1120]">
+          <CodeBlock
+            code={structureJsonString}
+            language="json"
+            filename={`${docName || "exam"}.examslice.json · ${stats.questions}Q / ${stats.subQuestions}Sub / ${stats.figures}Fig`}
+            framed={false}
+            className="flex flex-1 min-h-0 flex-col"
+            preClassName="flex-1 overflow-auto"
+            headerRight={
               <Button
                 type="button"
-                variant="outline"
-                size="xs"
-                onClick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(structureJsonString);
-                    setCopiedJson(true);
-                    setTimeout(() => setCopiedJson(false), 1800);
-                  } catch {
-                    // ignore
-                  }
-                }}
-              >
-                {copiedJson ? (
-                  <>
-                    <Check className="size-3 text-emerald-600" />
-                    {copy.copied}
-                  </>
-                ) : (
-                  <>
-                    <CopyIcon className="size-3" />
-                    {copy.copyCode}
-                  </>
-                )}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
+                variant="ghost"
                 size="xs"
                 disabled={activeNodes.length === 0}
                 onClick={handleExportJson}
+                className="h-6 px-2 text-[11px] text-slate-300 hover:bg-slate-800 hover:text-white"
               >
                 <Download className="size-3" />
                 {copy.exportJson}
               </Button>
-            </div>
-          </div>
-          <pre className="flex-1 overflow-auto bg-slate-950 p-5 text-xs leading-relaxed text-slate-100 font-mono">
-            <code>{structureJsonString}</code>
-          </pre>
+            }
+          />
         </div>
       )}
     </div>

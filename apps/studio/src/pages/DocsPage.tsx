@@ -3,8 +3,6 @@ import { Link } from "react-router-dom";
 import {
   ArrowLeft,
   ArrowRight,
-  Check,
-  Copy as CopyIcon,
   Cpu,
   Edit3,
   GitBranch,
@@ -24,6 +22,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+import { CodeBlock } from "../components/CodeBlock.js";
 import { useStudio } from "../context/StudioContext.js";
 
 type DocSectionId = "quickstart" | "worker" | "schema" | "editing" | "architecture" | "faq";
@@ -122,7 +121,6 @@ const ARTIFACTS = [
 export function DocsPage() {
   const { locale, copy } = useStudio();
   const [activeId, setActiveId] = useState<DocSectionId>("quickstart");
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const sections: ReadonlyArray<{
     id: DocSectionId;
@@ -141,40 +139,6 @@ export function DocsPage() {
   const activeIndex = sections.findIndex((s) => s.id === activeId);
   const prevSec = activeIndex > 0 ? sections[activeIndex - 1] : null;
   const nextSec = activeIndex < sections.length - 1 ? sections[activeIndex + 1] : null;
-
-  const copyBlock = async (key: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedKey(key);
-      setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1800);
-    } catch {
-      // ignore
-    }
-  };
-
-  const renderCodeBox = (key: string, title: string, code: string) => (
-    <Card className="overflow-hidden">
-      <div className="flex items-center justify-between border-b border-border bg-muted/50 px-4 py-2 text-xs">
-        <span className="font-mono font-medium text-foreground">{title}</span>
-        <Button variant="outline" size="xs" onClick={() => void copyBlock(key, code)}>
-          {copiedKey === key ? (
-            <>
-              <Check className="size-3 text-emerald-600" />
-              {copy.copied}
-            </>
-          ) : (
-            <>
-              <CopyIcon className="size-3" />
-              {copy.copyCode}
-            </>
-          )}
-        </Button>
-      </div>
-      <pre className="overflow-x-auto bg-slate-950 p-4 text-xs leading-relaxed text-slate-100 font-mono">
-        <code>{code}</code>
-      </pre>
-    </Card>
-  );
 
   return (
     <div className="mx-auto max-w-[1200px] px-4 py-10 sm:px-6">
@@ -243,8 +207,13 @@ export function DocsPage() {
                 </p>
               </div>
 
-              {renderCodeBox("install", "Terminal", "pnpm add examslice")}
-              {renderCodeBox("qs", "index.ts", CODE_QUICKSTART)}
+              <CodeBlock
+                code="pnpm add examslice"
+                language="bash"
+                filename="Terminal"
+                showLineNumbers={false}
+              />
+              <CodeBlock code={CODE_QUICKSTART} language="typescript" filename="index.ts" />
 
               <Card>
                 <CardContent className="p-0">
@@ -300,7 +269,7 @@ export function DocsPage() {
                     : "Run ONNX inference off the main thread with zero-copy ArrayBuffer transfer."}
                 </p>
               </div>
-              {renderCodeBox("worker", "slicer.worker.ts & main.ts", CODE_WORKER)}
+              <CodeBlock code={CODE_WORKER} language="typescript" filename="slicer.worker.ts" />
             </>
           ) : null}
 
@@ -320,7 +289,7 @@ export function DocsPage() {
                 </p>
               </div>
 
-              {renderCodeBox("schema", "types.ts", CODE_SCHEMA)}
+              <CodeBlock code={CODE_SCHEMA} language="typescript" filename="types.ts" />
 
               <Card>
                 <CardContent className="divide-y divide-border p-0">
@@ -361,7 +330,7 @@ export function DocsPage() {
                     : "Zero-dependency immutable helpers for moving, merging, deleting, and adding boxes."}
                 </p>
               </div>
-              {renderCodeBox("editing", "editor.ts", CODE_EDITING)}
+              <CodeBlock code={CODE_EDITING} language="typescript" filename="editor.ts" />
             </>
           ) : null}
 
@@ -410,7 +379,7 @@ export function DocsPage() {
                 </CardContent>
               </Card>
 
-              {renderCodeBox("selfhost", "custom-cdn.ts", CODE_SELFHOST)}
+              <CodeBlock code={CODE_SELFHOST} language="typescript" filename="custom-cdn.ts" />
             </>
           ) : null}
 

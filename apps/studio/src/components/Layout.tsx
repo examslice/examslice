@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useStudio } from "../context/StudioContext.js";
+import { BrandLogo } from "./BrandLogo.js";
 
 export function Layout() {
   const { locale, toggleLocale, copy, capability } = useStudio();
@@ -30,19 +31,14 @@ export function Layout() {
             )}
           >
             <div className="flex items-center gap-6">
-              <Link to="/" className="flex items-center gap-2.5">
-                <span className="inline-flex size-7 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-xs">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                    <path
-                      d="M5 7H19M5 12H12M5 17H14M15.5 11.5L18.5 14.5L15.5 17.5"
-                      stroke="currentColor"
-                      strokeWidth="2.2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
+              <Link to="/" className="group flex items-center gap-2.5">
+                <BrandLogo
+                  size={28}
+                  className="shadow-xs transition-transform duration-200 group-hover:scale-105"
+                />
+                <span className="text-[15.5px] font-bold tracking-tight">
+                  Exam<span className="text-primary">Slice</span>
                 </span>
-                <span className="text-[15px] font-bold tracking-tight">ExamSlice</span>
                 <Badge variant="muted" className="hidden lg:inline-flex font-mono text-[10.5px]">
                   {copy.brandTag}
                 </Badge>
@@ -122,10 +118,10 @@ export function Layout() {
               <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="space-y-2.5 lg:col-span-2">
                   <div className="flex items-center gap-2">
-                    <span className="inline-flex size-6 items-center justify-center rounded-md bg-primary text-primary-foreground text-xs font-bold">
-                      E
+                    <BrandLogo size={22} />
+                    <span className="text-sm font-bold tracking-tight">
+                      Exam<span className="text-primary">Slice</span>
                     </span>
-                    <span className="text-sm font-bold">ExamSlice</span>
                     <Badge variant="muted" className="font-mono text-[10px]">
                       Apache-2.0
                     </Badge>
