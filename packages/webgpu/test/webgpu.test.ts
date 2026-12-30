@@ -373,4 +373,41 @@ describe("@examslice/webgpu", () => {
     expect(decoded.orderedBlocks.map((b) => b.id)).toEqual(["C1", "C2", "C3"]);
     expect(decoded.nodes.map((nd) => nd.label)).toEqual(["第1题", "第2题", "第3题"]);
   });
+
+  it("attaches a bottom-of-column figure to the question directly above it rather than top of next column", () => {
+    const blocks = [
+      { id: "Q11", blockType: "text" as const, bbox: [120, 960, 620, 1280] as const, text: "11. Left bottom question", confidence: 0.99, columnIndex: 0 },
+      { id: "FIG11", blockType: "figure" as const, bbox: [440, 1300, 610, 1520] as const, text: "", confidence: 0.96, columnIndex: 0 },
+      { id: "Q12", blockType: "text" as const, bbox: [660, 80, 1160, 360] as const, text: "12. Right top question", confidence: 0.99, columnIndex: 1 },
+    ];
+    const n = 3;
+    const roleLogits = new Float32Array(n * 9).fill(-5);
+    roleLogits[0 * 9 + ROLE_B_QUESTION] = 5;
+    roleLogits[1 * 9 + ROLE_I_QUESTION] = 5;
+    roleLogits[2 * 9 + ROLE_B_QUESTION] = 5;
+
+    // Even if noisy order_logits ranks top-right Q12 slightly ahead of bottom-left FIG11,
+    // locality-preserving Kahn order + 2D horizontal band guard keeps FIG11 attached to Q11!
+    const orderLogits = new Float32Array(n * n);
+    orderLogits[0 * n + 1] = 4; orderLogits[1 * n + 0] = -4;
+    orderLogits[0 * n + 2] = 4; orderLogits[2 * n + 0] = -4;
+    orderLogits[2 * n + 1] = 1; orderLogits[1 * n + 2] = -1; // noisy: Q12 before FIG11
+
+    const attachLogits = new Float32Array(n * n).fill(-5);
+    attachLogits[1 * n + 2] = 4; // noisy: FIG11 -> Q12
+    attachLogits[1 * n + 0] = 2; // FIG11 -> Q11
+
+    const decoded = decodeNeuralGroupTree(
+      blocks,
+      roleLogits,
+      attachLogits,
+      new Float32Array(n * n).fill(-5),
+      orderLogits,
+    );
+    expect(decoded.orderedBlocks.map((b) => b.id)).toEqual(["Q11", "FIG11", "Q12"]);
+    expect(decoded.nodes).toHaveLength(2);
+    expect(decoded.nodes[0]?.blockIds).toEqual(["Q11", "FIG11"]);
+    expect(decoded.nodes[0]?.figureBboxes).toHaveLength(1);
+    expect(decoded.nodes[1]?.blockIds).toEqual(["Q12"]);
+  });
 });
