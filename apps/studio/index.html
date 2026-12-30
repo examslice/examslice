@@ -2,13 +2,71 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>ExamSlice — 浏览器本地 WebGPU 试卷切题与嵌套结构引擎</title>
+    <meta name="theme-color" content="#274fee" />
+    <meta name="robots" content="index, follow" />
+
+    <title>ExamSlice — 浏览器本地 WebGPU / CPU (WASM) 试卷切题与嵌套引擎</title>
     <meta
       name="description"
-      content="纯前端 WebGPU / WASM 试卷切题与多级嵌套引擎：零后端、零上传，支持大题 → 主题 → 小问 → 附图嵌套分割，兼容双栏、三栏与 65/35 教辅。"
+      content="纯前端 WebGPU 与纯 CPU (WASM) 试卷切题及多级嵌套引擎：零后端、零上传，支持大题 → 主题 → 小问 → 附图分割，适配双栏、A3 三栏、65/35 教辅与上单下双混排。"
     />
+    <meta
+      name="keywords"
+      content="ExamSlice, 试卷切题, 试题分割, WebGPU, WASM, ONNX, 多级嵌套, 双栏切题, 三栏试卷, 教辅切题, 本地推理, exam paper splitting, document layout"
+    />
+
+    <!-- Canonical & Multilingual hreflang Alternates -->
+    <link rel="canonical" href="https://examslice.github.io/examslice/" />
+    <link rel="alternate" hreflang="zh-CN" href="https://examslice.github.io/examslice/?lang=zh" />
+    <link rel="alternate" hreflang="en" href="https://examslice.github.io/examslice/?lang=en" />
+    <link rel="alternate" hreflang="x-default" href="https://examslice.github.io/examslice/" />
+
+    <!-- Open Graph / Social Sharing -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="ExamSlice" />
+    <meta property="og:locale" content="zh_CN" />
+    <meta property="og:locale:alternate" content="en_US" />
+    <meta property="og:url" content="https://examslice.github.io/examslice/" />
+    <meta property="og:title" content="ExamSlice — 浏览器本地 WebGPU / CPU (WASM) 试卷切题与嵌套引擎" />
+    <meta
+      property="og:description"
+      content="纯前端 WebGPU 与纯 CPU (WASM) 试卷切题与多级嵌套引擎：零后端、零上传，支持双栏、A3 三栏、65/35 教辅与多级嵌套。"
+    />
+    <meta property="og:image" content="https://examslice.github.io/examslice/og-cover.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="ExamSlice — In-Browser WebGPU & CPU (WASM) Exam Splitting Engine" />
+    <meta
+      name="twitter:description"
+      content="Local-first WebGPU & CPU (WASM) exam-paper splitting and Section → Question → Sub-Question → Figure nesting engine. Zero backend, zero upload."
+    />
+    <meta name="twitter:image" content="https://examslice.github.io/examslice/og-cover.png" />
+
+    <!-- Structured Data (JSON-LD) -->
+    <script id="examslice-jsonld" type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "ExamSlice",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Web Browser (WebGPU, WebAssembly CPU)",
+        "softwareVersion": "0.1.0",
+        "license": "https://www.apache.org/licenses/LICENSE-2.0",
+        "url": "https://examslice.github.io/examslice/",
+        "inLanguage": ["zh-CN", "en"],
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "description": "Local-first WebGPU & CPU (WASM) exam-paper splitting and multi-level nesting engine for the browser."
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

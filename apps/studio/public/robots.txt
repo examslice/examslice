@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://examslice.github.io/examslice/sitemap.xml

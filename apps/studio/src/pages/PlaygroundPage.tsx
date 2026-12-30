@@ -146,14 +146,16 @@ const VALID_SAMPLES: readonly DemoSampleId[] = [
 ];
 
 export function PlaygroundPage() {
-  const { copy } = useStudio();
+  const { locale, copy } = useStudio();
   const [searchParams] = useSearchParams();
   const workerRef = useRef<StudioWorkerClient | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [viewMode, setViewMode] = useState<ViewMode>("live");
-  const [modelSource, setModelSource] = useState<ModelSource>("local");
+  const [modelSource, setModelSource] = useState<ModelSource>(() =>
+    import.meta.env.DEV ? "local" : locale === "zh" ? "modelscope" : "huggingface",
+  );
   const [preferredBackend, setPreferredBackend] = useState<PreferredBackend>("auto");
 
   const [showSections, setShowSections] = useState<boolean>(true);

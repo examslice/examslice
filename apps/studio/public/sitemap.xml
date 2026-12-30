@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset
+  xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+  xmlns:xhtml="http://www.w3.org/1999/xhtml"
+>
+  <url>
+    <loc>https://examslice.github.io/examslice/</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://examslice.github.io/examslice/?lang=zh" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://examslice.github.io/examslice/?lang=en" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://examslice.github.io/examslice/" />
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+  </url>
+  <url>
+    <loc>https://examslice.github.io/examslice/playground</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://examslice.github.io/examslice/playground?lang=zh" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://examslice.github.io/examslice/playground?lang=en" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://examslice.github.io/examslice/playground" />
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+  </url>
+  <url>
+    <loc>https://examslice.github.io/examslice/docs</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://examslice.github.io/examslice/docs?lang=zh" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://examslice.github.io/examslice/docs?lang=en" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://examslice.github.io/examslice/docs" />
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://examslice.github.io/examslice/compare</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://examslice.github.io/examslice/compare?lang=zh" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://examslice.github.io/examslice/compare?lang=en" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://examslice.github.io/examslice/compare" />
+    <changefreq>monthly</changefreq>
+    <priority>0.7</priority>
+  </url>
+</urlset>

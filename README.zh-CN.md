@@ -1,78 +1,127 @@
-# ExamSlice
-
 <p align="center">
-  <strong>面向浏览器的本地优先 WebGPU 试卷切题与多级嵌套引擎</strong><br/>
-  零后端部署 · 100% 本地隐私推理 · 纯 2D 版面图网络 · WebGPU → WASM 自动降级
+  <a href="https://examslice.github.io/examslice/">
+    <img src="./docs/assets/banner.svg" alt="ExamSlice — 浏览器本地 WebGPU 与 CPU (WASM) 试卷切题与嵌套引擎" width="100%" />
+  </a>
 </p>
 
 <p align="center">
-  <img alt="License: Apache-2.0" src="https://img.shields.io/badge/License-Apache--2.0-274fee.svg" />
-  <img alt="TypeScript Strict" src="https://img.shields.io/badge/TypeScript-Strict-3178c6.svg" />
-  <img alt="Runtime: WebGPU / CPU (WASM)" src="https://img.shields.io/badge/Runtime-WebGPU%20%2B%20CPU%20(WASM)-10b981.svg" />
-  <img alt="PRs Welcome" src="https://img.shields.io/badge/PRs-welcome-16a34a.svg" />
+  <a href="https://github.com/examslice/examslice/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/examslice/examslice/ci.yml?branch=main&style=flat-square&label=CI" /></a>
+  <a href="./LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/License-Apache--2.0-274fee?style=flat-square" /></a>
+  <img alt="Runtime" src="https://img.shields.io/badge/Runtime-WebGPU%20%2B%20CPU%20(WASM)-10b981?style=flat-square" />
+  <img alt="Model" src="https://img.shields.io/badge/Pure--2D%20Grouper-3.35%20MB-6366f1?style=flat-square" />
+  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-Strict-3178c6?style=flat-square" />
 </p>
 
 <p align="center">
-  <a href="./README.md">English</a> ·
+  <a href="./README.md"><strong>English</strong></a> ·
   <a href="./docs/sdk-guide.md">SDK 与架构文档</a> ·
-  <a href="./docs/editions-comparison.md">开源版 vs 商用版对比</a> ·
+  <a href="./docs/editions-comparison.md">开源版 vs 商用版</a> ·
   <a href="./docs/m1-benchmark-report.md">精度评测报告</a> ·
   <a href="./CHANGELOG.md">更新日志</a>
 </p>
 
 ---
 
-## 核心特性
+## ✨ 核心亮点
 
-- **聚焦纯视觉分割与多级嵌套**：直接输出 `大题分节（section）→ 材料/主试题（material / question）→ 嵌套小问（sub_question）→ 关联附图（figureBboxes）` 多级树结构，远离冗杂 OCR 文本干扰。
-- **纯 2D 版面图神经网络（`3.35 MB` FP16）**：内置置换不变的 2D Layout-Graph Transformer 与无参 **递归 XY-Cut**，零 1/2 栏硬编码假设，原生支持单栏、双栏、A3 三栏、65/35 非对称教辅与跨栏续接。
-- **100% 浏览器本地 WebGPU / WASM**：基于 `onnxruntime-web` 在 Web Worker 内离线执行，试卷图片与多页 PDF 全程不离开用户设备；权重经 SHA-256 校验后持久化缓存在浏览器 OPFS。
-- **多页面 Studio 演示站（`apps/studio`）**：基于 React + React Router + Tailwind CSS v4 + shadcn/ui 构建（`/` 主页 · `/playground` 全屏切题工作台 · `/docs` 结构化文档 · `/compare` 版本对比），内置 3 套一键演示卷、拖拽/缩放/合并/删框及单题 PNG / JSON 导出。
+- **纯 2D 版面图网络（`3.35 MB`）** — 置换不变 2D 空间图网络 + **递归 XY-Cut**，无固定 1/2 栏假设，原生适配单栏、双栏、A3 三栏、65/35 教辅与上单下双混排。
+- **多级嵌套结构树** — 直接输出 `大题 → 材料/主试题 → 嵌套小问 → 关联附图`（`QuestionNode[]`），跨栏自动分框，附图独立裁切。
+- **支持 WebGPU 与纯 CPU（WASM）** — 有显卡走 WebGPU 加速（`~1.1–1.6s/页`），无独显设备自动降级多线程 CPU WASM SIMD，开箱即用。
+- **100% 本地离线隐私** — 全程运行在浏览器 Web Worker 中；权重经 SHA-256 校验后缓存在本地 **OPFS**，试卷与 PDF 零上传。
+- **多页面 Studio 工作台（`apps/studio`）** — 基于 React + shadcn/ui 构建（`/` · `/playground` · `/docs` · `/compare`），内置 5 套演示卷、多页 PDF 渲染、交互改框及 PNG/JSON 导出。
 
 ---
 
-## 流水线架构
+## 🎬 动图演示与真实工作台实拍
 
-```text
-试卷图片 / PDF 渲染画布（RGBA ImageData）
-  │
-  ▼  Stage 1：PP-DocLayout-Plus-L（FP16 ONNX，62.4 MB）
-原子版面检测块（文本 / 标题 / 公式 / 表格 / 插图 / 图注）
-  │
-  ▼  Stage 2：内部行级题号线索防黏连拆分
-拆分后的独立原子块（界面保持纯视觉分割，无 OCR 噪声堆砌）
-  │
-  ▼  Stage 3：纯 2D 版面图神经网络（examslice_grouper_fp16.onnx，3.35 MB）
-联合预测 2D 节点角色 + 2D 父子归属边 + 反对称 2D 两两阅读顺序
-  │
-  ▼  Stage 4：递归 XY-Cut + 2D Kahn 拓扑树解码（@examslice/core）
-多级嵌套 QuestionNode[] 树（大题 → 主试题 → 小问 → 附图 + 跨栏多段 bboxes）
+<p align="center">
+  <img src="./docs/assets/demo.gif" alt="ExamSlice 多版式切题与嵌套动态演示（双栏、A3 三栏、65/35 教辅、上单下双混排）" width="100%" />
+</p>
+
+<details open>
+<summary><strong>🖼️ 浏览器本地工作台实拍（真实 ONNX 推理 + 嵌套树实时裁图）</strong></summary>
+
+<p align="center">
+  <img src="./docs/assets/studio-playground.png" alt="ExamSlice Studio 浏览器本地真实切题与嵌套结构树" width="100%" />
+</p>
+
+</details>
+
+<p align="center">
+  <img src="./docs/assets/layouts-showcase.svg" alt="多版面支持：双栏跨栏卷、A3 三栏卷、65/35 教辅、上单下双混排" width="100%" />
+</p>
+
+---
+
+## 🏗️ 端侧推理架构
+
+<p align="center">
+  <img src="./docs/assets/architecture.svg" alt="ExamSlice 四阶段端侧推理架构" width="100%" />
+</p>
+
+---
+
+## 🚀 快速上手
+
+```bash
+pnpm add examslice
 ```
 
+```ts
+import { createExamSlicer } from "examslice";
+
+const slicer = createExamSlicer({
+  mode: "local",
+  mirror: "modelscope",     // 国内推荐 modelscope，海外推荐 huggingface
+  preferredBackend: "auto", // 自动 WebGPU -> CPU (WASM) 无感降级
+});
+
+const result = await slicer.sliceImage(imageData, {
+  enableAntiMergeSplit: true,
+  enableNeuralGrouper: true,
+});
+
+console.log(result.nodes); // 大题 -> 主试题 -> 小问 -> 附图
+```
+
+<details>
+<summary><strong>🧵 Web Worker 与纯 CPU（WASM）模式配置</strong></summary>
+
+```ts
+// slicer.worker.ts
+import "examslice/worker";
+
+// 强制纯 CPU（WASM）模式（无显卡设备同样可用）
+const cpuSlicer = createExamSlicer({
+  preferredBackend: "wasm",
+  wasmNumThreads: 4, // 开启 COOP/COEP 响应头可启用多线程 SIMD
+});
+```
+
+完整 Worker 协议、`QuestionNode` 结构定义、改框 API 与模型自建 CDN 托管指南详见 [docs/sdk-guide.md](./docs/sdk-guide.md)。
+
+</details>
+
 ---
 
-## 开源版（ExamSlice）vs. 商用高精度版（Spilt）
+## 📊 实测精度与版本对比
 
-完整能力与部署选型对比详见 [docs/editions-comparison.md](./docs/editions-comparison.md)。
+基于同一 12 页多学科真值验证集（`ccace/chinese-exam-question-regions`，64 道真值题）：
 
-### 1. 同集真值实测精度对比（12 页多学科 / 64 题）
-
-基于同一验证集 `ccace/chinese-exam-question-regions`（覆盖数学、物理、生物、语文、英语共 12 页 64 道真值题）：
-
-| 版本 / 引擎 | 综合 F1@50 | 严格框精度 F1@70 | 查准率 P@50 | 召回率 R@50 | 边界 mIoU | 漏题率 |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **ExamSlice 开源版（`mode: "local"`，零 VLM）** | **88.2%** | **77.9%** | 83.3% | 93.8% | 0.870 | 6.2% |
-| **Spilt 商用高精度版（`mode: "pro"`）** | **97.7%** | **96.2%** | **95.5%** | **100.0%** | **0.930** | **0.0%** |
-
-> 说明：开源版在常规印刷理化生/英语卷上开箱即有很高召回率，但在严格框贴合度（`F1@70` 差距 **18.3 个百分点**）、零漏题保障以及语文长阅读/异形教辅上，商用高精度版具备决定性的生产级优势。
-
-### 2. 功能对比
+| 指标 | ExamSlice 开源版（零 VLM） | Spilt 商用高精度版 |
+| :--- | :---: | :---: |
+| **综合 F1@50** | 88.2% | **97.7%** |
+| **严格框精度 F1@70** | 77.9% | **96.2%** |
+| **查准率 P@50** | 83.3% | **95.5%** |
+| **召回率 R@50** | 93.8% | **100.0%** |
+| **边界 mIoU** | 0.870 | **0.930** |
+| **漏题率** | 6.2% | **0.0%** |
 
 | 功能项 | ExamSlice 开源版 | Spilt 商用高精度版 |
 | :--- | :---: | :---: |
-| 浏览器本地 WebGPU / WASM（零上传） | ✓ | 云端 / 私有化 |
+| 浏览器本地 WebGPU & CPU（WASM），零上传 | ✓ | 云端 / 私有化 |
 | 大题 → 主题 → 小问 → 附图多级嵌套 | ✓ | ✓ |
-| 双栏 / 三栏 / 65-35 非对称教辅 | ✓ | ✓ |
+| 双栏 / 三栏 / 65-35 / 上单下双混排 | ✓ | ✓ |
 | 跨栏多段 `bboxes` 与独立附图裁切 | ✓ | ✓ |
 | 交互式改框与 PNG / JSON 导出 | ✓ | ✓ |
 | 8B SoM LoRA VLM + 强视觉模型复核 | ✕ | ✓ |
@@ -85,44 +134,30 @@
 
 ---
 
-## 快速上手（SDK）
+## 📦 仓库包结构
 
-```bash
-pnpm add examslice
-```
-
-```ts
-import { createExamSlicer } from "examslice";
-
-// 1. 默认：100% 浏览器本地 WebGPU / WASM（免费、零上传）
-const slicer = createExamSlicer({
-  mode: "local",
-  mirror: "modelscope", // 国内推荐 modelscope，海外推荐 huggingface，或传入 modelBaseUrl 自建镜像
-  preferredBackend: "auto",
-});
-
-// 2. 传入任意 <canvas>、图片或 pdfjs-dist 渲染的 RGBA ImageData
-const result = await slicer.sliceImage(imageData, {
-  enableAntiMergeSplit: true,
-  enableNeuralGrouper: true,
-  onProgress: (ev) => console.log(ev.stage, ev.message),
-});
-
-// 3. 遍历大题 -> 主试题 -> 小问 -> 附图多级嵌套树
-for (const node of result.nodes) {
-  console.log(node.nodeType, node.label, {
-    segments: node.bboxes,
-    figures: node.figureBboxes,
-    children: node.children,
-  });
-}
-```
-
-更完整的 Web Worker 接入、交互式改框 API、模型私有化托管与 `QuestionNode` 协议说明，请参阅 [docs/sdk-guide.md](./docs/sdk-guide.md)。
+| 包名 | 说明 |
+| :--- | :--- |
+| [`examslice`](./packages/examslice) | 统一浏览器 SDK 入口（`examslice` + `examslice/worker`） |
+| [`@examslice/core`](./packages/core) | 零依赖 TS 几何、递归 XY-Cut、防黏连与交互改框树编辑器 |
+| [`@examslice/webgpu`](./packages/webgpu) | `onnxruntime-web` WebGPU/CPU WASM 运行时、OPFS 缓存与 SHA-256 校验 |
+| [`@examslice/studio`](./apps/studio) | 多页面 React + shadcn/ui 演示站（`/` · `/playground` · `/docs` · `/compare`） |
 
 ---
 
-## 本地开发与运行 Studio
+## 🗺️ 路线图
+
+- [x] 纯 2D 置换不变版面图神经网络（`3.35 MB` FP16 ONNX）
+- [x] 递归 XY-Cut 任意多栏与混排版面支持
+- [x] 浏览器 WebGPU + 纯 CPU（WASM）运行时、OPFS 缓存与 Web Worker
+- [x] 多页面 shadcn/ui 演示站与 5 套内置多版式样例
+- [ ] 极速轻量权重包（`~50 MB` 总下载体积，进一步加快首次加载）
+- [ ] Studio 浏览器端多页跨页续题辅助预览
+- [ ] Node.js ONNX Runtime 服务端适配与 CLI 工具
+
+---
+
+## 🛠️ 本地开发
 
 ```bash
 pnpm install
@@ -132,10 +167,10 @@ pnpm build
 pnpm dev
 ```
 
-浏览器访问 `http://localhost:4173`（或直接进入 `/playground`）即可启动 **ExamSlice Studio**。本地开发模式下，Vite 会自动将 `./models/` 目录挂载到 `/models/*` 并配置 `COOP/COEP` 响应头。
+浏览器打开 `http://localhost:4173` 即可启动 **ExamSlice Studio**。本地开发时 Vite 自动挂载 `./models/*` 并开启 `COOP/COEP` 响应头。
 
-## 社区、安全与开源协议
+## 🤝 社区与协议
 
-- 欢迎贡献代码与反馈！请参阅 [CONTRIBUTING.md](./CONTRIBUTING.md) 与 [行为准则](./CODE_OF_CONDUCT.md)。
-- 安全漏洞请按 [SECURITY.md](./SECURITY.md) 指引私密反馈。
-- 本项目采用 [Apache License 2.0](./LICENSE) 开源协议，第三方模型与运行时版权声明详见 [NOTICE](./NOTICE)。
+- 欢迎提交 Issue 与 PR！请参阅 [CONTRIBUTING.md](./CONTRIBUTING.md) 与 [行为准则](./CODE_OF_CONDUCT.md)。
+- 安全问题请通过 [SECURITY.md](./SECURITY.md) 私密上报。
+- 采用 [Apache-2.0](./LICENSE) 开源协议，第三方致谢详见 [NOTICE](./NOTICE)。
