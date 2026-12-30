@@ -100,22 +100,22 @@ export function HeroSliceShowcase({ locale }: HeroSliceShowcaseProps) {
       onMouseLeave={() => setIsPaused(false)}
     >
       {/* Window Header + 4 Multi-Layout Preset Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border bg-muted/50 px-4 py-2.5">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="hidden sm:flex items-center gap-1.5" aria-hidden="true">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/50 px-3 py-2.5 sm:px-4">
+        <div className="flex min-w-0 max-w-full flex-1 items-center gap-2.5 sm:flex-initial">
+          <div className="hidden sm:flex shrink-0 items-center gap-1.5" aria-hidden="true">
             <span className="size-2.5 rounded-full bg-rose-400/80" />
             <span className="size-2.5 rounded-full bg-amber-400/80" />
             <span className="size-2.5 rounded-full bg-emerald-400/80" />
           </div>
 
-          <div className="inline-flex flex-wrap rounded-lg bg-muted p-0.5 text-[11px] font-medium">
+          <div className="no-scrollbar inline-flex max-w-full flex-nowrap overflow-x-auto rounded-lg bg-muted p-0.5 text-[11px] font-medium">
             {PRESETS.map((p) => (
               <button
                 key={p.id}
                 type="button"
                 onClick={() => setPresetId(p.id)}
                 className={cn(
-                  "rounded-md px-2.5 py-1 transition-all cursor-pointer",
+                  "shrink-0 whitespace-nowrap rounded-md px-2.5 py-1 transition-all cursor-pointer",
                   presetId === p.id
                     ? "bg-background text-foreground shadow-2xs"
                     : "text-muted-foreground hover:text-foreground",
@@ -127,7 +127,7 @@ export function HeroSliceShowcase({ locale }: HeroSliceShowcaseProps) {
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex shrink-0 items-center gap-2.5">
           <span className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 font-mono text-[10.5px] font-medium text-emerald-700">
             <span className="relative flex size-1.5">
               <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
@@ -137,7 +137,7 @@ export function HeroSliceShowcase({ locale }: HeroSliceShowcaseProps) {
           </span>
           <Link
             to={localizedPath(`/playground?sample=${meta.sampleId}`)}
-            className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-2.5 py-1 text-[11.5px] font-semibold text-primary transition-colors hover:bg-primary/15"
+            className="inline-flex shrink-0 items-center gap-1 rounded-md bg-primary/10 px-2.5 py-1 text-[11.5px] font-semibold text-primary transition-colors hover:bg-primary/15"
           >
             {locale === "zh" ? "在工作台实测" : "Run in Playground"}
             <ArrowUpRight className="size-3.5" />
@@ -148,8 +148,8 @@ export function HeroSliceShowcase({ locale }: HeroSliceShowcaseProps) {
       {/* Main Balanced Split: Left Tightly-Proportioned Sheet + Right Synced Tree */}
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.55fr)_330px]">
         {/* LEFT: Exam Paper Canvas */}
-        <div className="canvas-dot-grid flex items-center justify-center p-4 sm:p-5">
-          <div className="relative w-full overflow-hidden rounded-lg border border-slate-200/90 bg-white p-3.5 sm:p-4 shadow-md select-none">
+        <div className="canvas-dot-grid overflow-x-auto p-3 sm:p-5">
+          <div className="relative mx-auto min-w-[460px] w-full overflow-hidden rounded-lg border border-slate-200/90 bg-white p-3.5 sm:min-w-0 sm:p-4 shadow-md select-none">
             {/* Subtle Continuous Scanline Beam */}
             <div
               className="pointer-events-none absolute inset-x-0 top-0 z-20 h-12 animate-es-scanline bg-gradient-to-b from-transparent via-primary/12 to-transparent"

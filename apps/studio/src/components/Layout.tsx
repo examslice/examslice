@@ -1,5 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
+import { Menu, X } from "lucide-react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { buildLocalizedPath, stripLocalePrefix, useStudio } from "../context/StudioContext.js";
@@ -21,6 +22,8 @@ function GitHubMark({ className }: { className?: string }) {
 export function Layout() {
   const { locale, localizedPath, copy } = useStudio();
   const location = useLocation();
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
   const baseRoute = stripLocalePrefix(location.pathname);
   const isPlayground = baseRoute === "/playground";
   const enRoute = buildLocalizedPath(`${baseRoute}${location.search}`, "en");
@@ -29,6 +32,11 @@ export function Layout() {
   useEffect(() => {
     applyDocumentSeo(location.pathname, locale);
   }, [location.pathname, locale]);
+
+  // Close mobile drawer on any navigation
+  useEffect(() => {
+    setMobileMenuOpen(false);
+  }, [location.pathname, location.search]);
 
   const navItems = [
     { to: localizedPath("/"), label: copy.navHome, end: true },
@@ -40,16 +48,16 @@ export function Layout() {
   return (
     <TooltipProvider delayDuration={250}>
       <div className="flex min-h-screen flex-col bg-background text-foreground">
-        {/* Sticky 3-Column Header matching oxpage.cc */}
-        <header className="sticky top-0 z-40 h-14 border-b border-border/80 bg-background/95 backdrop-blur-md">
+        {/* Sticky Responsive Header (oxpage 3-col on desktop, clean hamburger drawer on mobile) */}
+        <header className="sticky top-0 z-40 border-b border-border/80 bg-background/95 backdrop-blur-md">
           <div
             className={cn(
-              "mx-auto grid h-full grid-cols-[auto_1fr_auto] items-center gap-3 px-4 sm:px-6",
+              "mx-auto flex h-14 items-center justify-between gap-2 px-3.5 sm:px-6 md:grid md:grid-cols-[auto_1fr_auto] md:gap-3",
               isPlayground ? "max-w-none" : "max-w-[1200px]",
             )}
           >
             {/* Left: Brand + compact runtime pill */}
-            <Link to={localizedPath("/")} className="group flex items-center gap-2">
+            <Link to={localizedPath("/")} className="group flex shrink-0 items-center gap-2">
               <BrandLogo
                 size={26}
                 className="shadow-xs transition-transform duration-200 group-hover:scale-105"
@@ -57,13 +65,16 @@ export function Layout() {
               <span className="text-[15.5px] font-bold tracking-tight">
                 Exam<span className="text-primary">Slice</span>
               </span>
-              <span className="hidden md:inline-flex items-center rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">
+              <span className="hidden lg:inline-flex items-center rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">
                 WebGPU · CPU
               </span>
             </Link>
 
-            {/* Center: Clean centered navigation */}
-            <nav className="flex items-center justify-center gap-1" aria-label="Primary">
+            {/* Center: Desktop centered navigation */}
+            <nav
+              className="hidden items-center justify-center gap-1 md:flex"
+              aria-label="Primary"
+            >
               {navItems.map((item) => (
                 <NavLink
                   key={item.to}
@@ -71,7 +82,7 @@ export function Layout() {
                   end={item.end}
                   className={({ isActive }) =>
                     cn(
-                      "inline-flex items-center rounded-full px-3 py-1.5 text-xs sm:text-[13.5px] font-medium transition-colors",
+                      "inline-flex items-center whitespace-nowrap rounded-full px-3 py-1.5 text-[13.5px] font-medium transition-colors",
                       isActive
                         ? "bg-muted font-semibold text-foreground"
                         : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
@@ -83,12 +94,12 @@ export function Layout() {
               ))}
             </nav>
 
-            {/* Right: oxpage-style [ EN | 中文 ] segmented pill + circular GitHub mark */}
-            <div className="flex items-center gap-2">
+            {/* Right: [ EN | 中文 ] segmented pill + circular GitHub mark + mobile menu toggle */}
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
               <div
                 role="tablist"
                 aria-label="Language"
-                className="inline-flex items-center rounded-full bg-muted/85 p-0.5 text-xs font-medium"
+                className="inline-flex items-center rounded-full bg-muted/85 p-0.5 text-[11.5px] sm:text-xs font-medium"
               >
                 <Link
                   to={enRoute}
@@ -96,7 +107,7 @@ export function Layout() {
                   aria-selected={locale === "en"}
                   hrefLang="en"
                   className={cn(
-                    "rounded-full px-2.5 py-1 transition-all",
+                    "rounded-full px-2 py-1 sm:px-2.5 transition-all",
                     locale === "en"
                       ? "bg-background font-semibold text-foreground shadow-2xs"
                       : "text-muted-foreground hover:text-foreground",
@@ -110,7 +121,7 @@ export function Layout() {
                   aria-selected={locale === "zh"}
                   hrefLang="zh-CN"
                   className={cn(
-                    "rounded-full px-2.5 py-1 transition-all",
+                    "rounded-full px-2 py-1 sm:px-2.5 transition-all",
                     locale === "zh"
                       ? "bg-background font-semibold text-foreground shadow-2xs"
                       : "text-muted-foreground hover:text-foreground",
@@ -130,12 +141,50 @@ export function Layout() {
               >
                 <GitHubMark className="size-4" />
               </a>
+
+              <button
+                type="button"
+                aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
+                aria-expanded={mobileMenuOpen}
+                onClick={() => setMobileMenuOpen((v) => !v)}
+                className="inline-flex size-8 items-center justify-center rounded-full border border-border/80 bg-background text-foreground/85 transition-colors hover:bg-muted/70 md:hidden cursor-pointer"
+              >
+                {mobileMenuOpen ? <X className="size-4" /> : <Menu className="size-4" />}
+              </button>
             </div>
           </div>
+
+          {/* Mobile Dropdown Nav */}
+          {mobileMenuOpen ? (
+            <nav
+              aria-label="Mobile navigation"
+              className="border-t border-border/70 bg-background px-3.5 py-2.5 shadow-sm md:hidden"
+            >
+              <div className="grid grid-cols-2 gap-1.5">
+                {navItems.map((item) => (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    end={item.end}
+                    className={({ isActive }) =>
+                      cn(
+                        "flex items-center justify-center rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                        isActive
+                          ? "bg-primary/10 font-semibold text-primary"
+                          : "bg-muted/50 text-foreground/80 hover:bg-muted",
+                      )
+                    }
+                  >
+                    {item.label}
+                  </NavLink>
+                ))}
+              </div>
+            </nav>
+          ) : null}
         </header>
 
         {/* Page Body */}
-        <div className="flex-1">
+        <div className="flex-1 min-w-0">
           <Outlet />
         </div>
 
@@ -150,7 +199,7 @@ export function Layout() {
                 <span>Apache-2.0</span>
               </div>
 
-              <div className="flex flex-wrap items-center gap-4">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                 <Link to={localizedPath("/playground")} className="hover:text-foreground">
                   {copy.navPlayground}
                 </Link>

@@ -292,7 +292,8 @@ export function ComparePage() {
 
       {/* Clean ✓ / ✕ Feature Comparison Matrix */}
       <Card className="overflow-hidden">
-        <Table>
+        <div className="overflow-x-auto">
+          <Table className="min-w-[340px]">
           <TableHeader className="bg-muted/50">
             <TableRow className="hover:bg-transparent">
               <TableHead className="w-[54%] text-foreground">
@@ -321,7 +322,8 @@ export function ComparePage() {
               </TableRow>
             ))}
           </TableBody>
-        </Table>
+          </Table>
+        </div>
       </Card>
 
       {/* Contact & Commercial Deployment Card (exact oxpage.cc layout + WeChat QR) */}
@@ -344,23 +346,25 @@ export function ComparePage() {
               </p>
             </div>
 
-            <div className="inline-flex flex-wrap items-center gap-3 rounded-xl border border-border/80 bg-background px-3.5 py-2.5 shadow-2xs">
-              <div className="flex size-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                <Mail className="size-4" />
-              </div>
-              <div className="pr-2">
-                <div className="text-[11px] text-muted-foreground">
-                  {locale === "zh" ? "研发对接邮箱" : "Engineering Email"}
+            <div className="flex w-full flex-col gap-3 rounded-xl border border-border/80 bg-background px-3.5 py-3 shadow-2xs sm:inline-flex sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:py-2.5">
+              <div className="flex items-center gap-3">
+                <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                  <Mail className="size-4" />
                 </div>
-                <a
-                  href="mailto:ooxpage@gmail.com"
-                  className="font-mono text-sm font-semibold text-foreground hover:text-primary"
-                >
-                  ooxpage@gmail.com
-                </a>
+                <div className="min-w-0 pr-1">
+                  <div className="text-[11px] text-muted-foreground">
+                    {locale === "zh" ? "研发对接邮箱" : "Engineering Email"}
+                  </div>
+                  <a
+                    href="mailto:ooxpage@gmail.com"
+                    className="block truncate font-mono text-sm font-semibold text-foreground hover:text-primary"
+                  >
+                    ooxpage@gmail.com
+                  </a>
+                </div>
               </div>
               <div className="flex items-center gap-1.5">
-                <Button size="xs" asChild className="h-7 rounded-full px-3">
+                <Button size="xs" asChild className="h-7 flex-1 rounded-full px-3 sm:flex-initial">
                   <a href="mailto:ooxpage@gmail.com?subject=ExamSlice%20Pro%20Inquiry">
                     <Mail className="size-3" />
                     {locale === "zh" ? "发邮件" : "Email"}
@@ -371,7 +375,7 @@ export function ComparePage() {
                   size="xs"
                   variant="outline"
                   onClick={() => void handleCopyEmail()}
-                  className="h-7 rounded-full px-3"
+                  className="h-7 flex-1 rounded-full px-3 sm:flex-initial"
                 >
                   {emailCopied ? (
                     <>
@@ -390,7 +394,7 @@ export function ComparePage() {
           </div>
 
           {/* Right WeChat QR Card */}
-          <div className="flex shrink-0 flex-col items-center rounded-2xl border border-border/80 bg-background px-5 py-4 text-center shadow-xs">
+          <div className="mx-auto flex w-full max-w-[220px] shrink-0 flex-col items-center rounded-2xl border border-border/80 bg-background px-5 py-4 text-center shadow-xs md:mx-0 md:w-auto">
             <div className="mb-2.5 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
               <MessageCircle className="size-3.5 fill-emerald-500/15 text-emerald-600" />
               {locale === "zh" ? "微信技术对接" : "WeChat Tech Support"}

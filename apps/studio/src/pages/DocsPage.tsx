@@ -167,14 +167,14 @@ export function DocsPage() {
   const nextSec = activeIndex < sections.length - 1 ? sections[activeIndex + 1] : null;
 
   return (
-    <div className="mx-auto max-w-[1200px] px-4 py-10 sm:px-6">
-      <div className="grid grid-cols-1 gap-8 lg:grid-cols-[220px_minmax(0,1fr)]">
-        {/* Left Sidebar */}
-        <aside className="lg:sticky lg:top-20 lg:self-start">
-          <div className="mb-2.5 px-2.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+    <div className="mx-auto max-w-[1200px] px-4 py-6 sm:px-6 sm:py-10">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-8">
+        {/* Left Sidebar (horizontal scroll strip on mobile, sticky rail on desktop) */}
+        <aside className="min-w-0 lg:sticky lg:top-20 lg:self-start">
+          <div className="mb-2 hidden px-2.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground lg:block">
             {locale === "zh" ? "文档" : "Docs"}
           </div>
-          <nav className="flex flex-wrap gap-1 lg:flex-col">
+          <nav className="no-scrollbar -mx-1 flex flex-nowrap gap-1.5 overflow-x-auto px-1 pb-1 lg:mx-0 lg:flex-col lg:overflow-visible lg:px-0 lg:pb-0">
             {sections.map((sec) => {
               const Icon = sec.icon;
               const active = sec.id === activeId;
@@ -184,13 +184,13 @@ export function DocsPage() {
                   type="button"
                   onClick={() => setActiveId(sec.id)}
                   className={cn(
-                    "inline-flex items-center gap-2 rounded-lg px-3 py-2 text-left text-xs sm:text-sm font-medium transition-colors cursor-pointer",
+                    "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-left text-xs font-medium transition-colors cursor-pointer sm:text-sm lg:py-2",
                     active
                       ? "bg-primary/10 text-primary"
-                      : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                      : "bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground lg:bg-transparent",
                   )}
                 >
-                  <Icon className="size-4 shrink-0" />
+                  <Icon className="size-3.5 shrink-0 sm:size-4" />
                   {locale === "zh" ? sec.labelZh : sec.labelEn}
                 </button>
               );
@@ -241,7 +241,7 @@ export function DocsPage() {
               />
               <CodeBlock code={CODE_QUICKSTART} language="typescript" filename="index.ts" />
 
-              <Card>
+              <Card className="overflow-hidden">
                 <CardContent className="p-0">
                   <Table>
                     <TableHeader>
@@ -300,45 +300,45 @@ export function DocsPage() {
 
               <Card className="overflow-hidden">
                 <CardContent className="p-0">
-                  <Table>
+                  <Table className="min-w-[540px]">
                     <TableHeader>
                       <TableRow>
-                        <TableHead>{locale === "zh" ? "后端模式" : "Backend"}</TableHead>
+                        <TableHead className="whitespace-nowrap">{locale === "zh" ? "后端模式" : "Backend"}</TableHead>
                         <TableHead>{locale === "zh" ? "硬件要求" : "Hardware"}</TableHead>
-                        <TableHead>{locale === "zh" ? "参考耗时/页" : "Latency / Page"}</TableHead>
-                        <TableHead>{locale === "zh" ? "Pure-2D 分组" : "2D Grouper"}</TableHead>
+                        <TableHead className="whitespace-nowrap">{locale === "zh" ? "参考耗时/页" : "Latency / Page"}</TableHead>
+                        <TableHead className="whitespace-nowrap">{locale === "zh" ? "Pure-2D 分组" : "2D Grouper"}</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       <TableRow>
-                        <TableCell className="font-mono text-xs font-semibold text-primary">
+                        <TableCell className="whitespace-nowrap font-mono text-xs font-semibold text-primary">
                           webgpu
                         </TableCell>
                         <TableCell className="text-xs text-muted-foreground">
                           {locale === "zh" ? "Chrome/Edge 113+ 集显或独显" : "WebGPU-capable iGPU / dGPU"}
                         </TableCell>
-                        <TableCell className="font-mono text-xs">~1.1 – 1.6 s</TableCell>
-                        <TableCell className="font-mono text-xs">~35 – 60 ms</TableCell>
+                        <TableCell className="whitespace-nowrap font-mono text-xs">~1.1 – 1.6 s</TableCell>
+                        <TableCell className="whitespace-nowrap font-mono text-xs">~35 – 60 ms</TableCell>
                       </TableRow>
                       <TableRow>
-                        <TableCell className="font-mono text-xs font-semibold text-foreground">
+                        <TableCell className="whitespace-nowrap font-mono text-xs font-semibold text-foreground">
                           wasm (多线程 CPU)
                         </TableCell>
                         <TableCell className="text-xs text-muted-foreground">
                           {locale === "zh" ? "任意现代 CPU（需开启 COOP/COEP）" : "Any CPU (COOP/COEP enabled)"}
                         </TableCell>
-                        <TableCell className="font-mono text-xs">~3 – 6 s</TableCell>
-                        <TableCell className="font-mono text-xs">~8.4 ms</TableCell>
+                        <TableCell className="whitespace-nowrap font-mono text-xs">~3 – 6 s</TableCell>
+                        <TableCell className="whitespace-nowrap font-mono text-xs">~8.4 ms</TableCell>
                       </TableRow>
                       <TableRow>
-                        <TableCell className="font-mono text-xs font-semibold text-foreground">
+                        <TableCell className="whitespace-nowrap font-mono text-xs font-semibold text-foreground">
                           wasm (单线程 CPU)
                         </TableCell>
                         <TableCell className="text-xs text-muted-foreground">
                           {locale === "zh" ? "任意浏览器（零响应头要求）" : "Any browser (no headers needed)"}
                         </TableCell>
-                        <TableCell className="font-mono text-xs">~8 – 12 s</TableCell>
-                        <TableCell className="font-mono text-xs">~12 ms</TableCell>
+                        <TableCell className="whitespace-nowrap font-mono text-xs">~8 – 12 s</TableCell>
+                        <TableCell className="whitespace-nowrap font-mono text-xs">~12 ms</TableCell>
                       </TableRow>
                     </TableBody>
                   </Table>
@@ -451,24 +451,24 @@ export function DocsPage() {
 
               <Card className="overflow-hidden">
                 <CardContent className="p-0">
-                  <Table>
+                  <Table className="min-w-[540px]">
                     <TableHeader>
                       <TableRow>
-                        <TableHead>ID</TableHead>
-                        <TableHead>Filename</TableHead>
-                        <TableHead>Size</TableHead>
-                        <TableHead>{locale === "zh" ? "用途" : "Role"}</TableHead>
+                        <TableHead className="whitespace-nowrap">ID</TableHead>
+                        <TableHead className="whitespace-nowrap">Filename</TableHead>
+                        <TableHead className="whitespace-nowrap">Size</TableHead>
+                        <TableHead className="whitespace-nowrap">{locale === "zh" ? "用途" : "Role"}</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       {ARTIFACTS.map((a) => (
                         <TableRow key={a.id}>
-                          <TableCell className="font-mono text-xs">{a.id}</TableCell>
-                          <TableCell className="font-mono text-xs text-muted-foreground">
+                          <TableCell className="whitespace-nowrap font-mono text-xs">{a.id}</TableCell>
+                          <TableCell className="whitespace-nowrap font-mono text-xs text-muted-foreground">
                             {a.file}
                           </TableCell>
-                          <TableCell className="font-mono text-xs">{a.size}</TableCell>
-                          <TableCell className="text-xs text-muted-foreground">
+                          <TableCell className="whitespace-nowrap font-mono text-xs">{a.size}</TableCell>
+                          <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
                             {locale === "zh" ? a.roleZh : a.roleEn}
                           </TableCell>
                         </TableRow>
@@ -532,7 +532,7 @@ export function DocsPage() {
           ) : null}
 
           {/* Prev / Next Navigation */}
-          <div className="flex items-center justify-between border-t border-border pt-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-5">
             {prevSec ? (
               <Button variant="outline" size="sm" onClick={() => setActiveId(prevSec.id)}>
                 <ArrowLeft className="size-3.5" />

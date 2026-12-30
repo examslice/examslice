@@ -55,7 +55,7 @@ export function HomePage() {
     <div className="bg-background">
       {/* Hero + Live Animated Visual Showcase */}
       <section className="border-b border-border/70 bg-gradient-to-b from-blue-50/65 via-background to-background">
-        <div className="mx-auto max-w-[1080px] px-4 pt-12 pb-16 text-center sm:px-6 sm:pt-16 sm:pb-20">
+        <div className="mx-auto max-w-[1080px] px-4 pt-9 pb-12 text-center sm:px-6 sm:pt-16 sm:pb-20">
           <Badge variant="blue" className="gap-1.5 px-3 py-1 text-xs">
             <Zap className="size-3.5" />
             {copy.heroBadge}
@@ -118,7 +118,7 @@ export function HomePage() {
       <section className="border-y border-border/70 bg-muted/30">
         <div className="mx-auto max-w-[1040px] px-4 py-12 sm:px-6">
           <div className="grid grid-cols-1 items-center gap-6 lg:grid-cols-12">
-            <div className="space-y-2.5 lg:col-span-5">
+            <div className="min-w-0 space-y-2.5 lg:col-span-5">
               <h2 className="text-lg font-bold tracking-tight text-foreground">
                 {locale === "zh" ? "四阶段端侧推理" : "4-Stage On-Device Pipeline"}
               </h2>
@@ -138,7 +138,7 @@ export function HomePage() {
               ))}
             </div>
 
-            <div className="lg:col-span-7">
+            <div className="min-w-0 lg:col-span-7">
               <CodeBlock
                 code={MINI_SNIPPET}
                 language="typescript"
@@ -165,7 +165,7 @@ export function HomePage() {
       {/* Compact Editions Teaser */}
       <section className="mx-auto max-w-[1040px] px-4 py-12 sm:px-6">
         <Card className="border-primary/25 bg-gradient-to-r from-blue-50/55 via-background to-background">
-          <div className="flex flex-col items-start justify-between gap-4 p-6 sm:flex-row sm:items-center">
+          <div className="flex flex-col items-start justify-between gap-4 p-5 sm:flex-row sm:items-center sm:p-6">
             <div className="space-y-1">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-primary">
                 <Sparkles className="size-3.5" />
@@ -178,7 +178,7 @@ export function HomePage() {
               </h3>
             </div>
 
-            <div className="flex shrink-0 gap-2">
+            <div className="flex flex-wrap shrink-0 gap-2">
               <Button variant="outline" size="sm" asChild>
                 <Link to={localizedPath("/compare")}>
                   {locale === "zh" ? "功能对比" : "Compare"}

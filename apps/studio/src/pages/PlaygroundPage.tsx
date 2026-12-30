@@ -604,45 +604,48 @@ export function PlaygroundPage() {
         onChange={handleFileChange}
       />
 
-      {/* Row 1: Compact Primary Workspace Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border bg-muted/40 px-4 py-2">
+      {/* Row 1: Compact Primary Workspace Bar (single-row mobile scroll for samples, pinned file button) */}
+      <div className="flex flex-col gap-2 border-b border-border bg-muted/40 px-3 py-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-4">
         {/* Left: Built-in Sample Switcher + Open Local File */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="hidden xl:inline text-xs font-medium text-muted-foreground">
-            {copy.samplesLabel}
-          </span>
-          {(
-            [
-              ["math-2col", copy.sampleMath2Col],
-              ["a3-three-col", copy.sampleThreeCol],
-              ["asymmetric-65-35", copy.sampleAsymmetric],
-              ["mixed-1plus2", copy.sampleMixed],
-              ["comprehensive-nested", copy.sampleComprehensive],
-            ] as const
-          ).map(([id, label]) => (
-            <Button
-              key={id}
-              type="button"
-              size="xs"
-              variant={activeSample === id ? "secondary" : "ghost"}
-              disabled={running}
-              onClick={() => loadSample(id, true)}
-              className={cn(
-                activeSample === id &&
-                  "bg-primary/10 text-primary hover:bg-primary/15 border border-primary/25",
-              )}
-            >
-              {label}
-            </Button>
-          ))}
+        <div className="flex min-w-0 items-center gap-1.5 sm:flex-wrap">
+          <div className="no-scrollbar flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 sm:flex-none sm:flex-wrap sm:overflow-visible sm:pb-0">
+            <span className="hidden xl:inline text-xs font-medium text-muted-foreground">
+              {copy.samplesLabel}
+            </span>
+            {(
+              [
+                ["math-2col", copy.sampleMath2Col],
+                ["a3-three-col", copy.sampleThreeCol],
+                ["asymmetric-65-35", copy.sampleAsymmetric],
+                ["mixed-1plus2", copy.sampleMixed],
+                ["comprehensive-nested", copy.sampleComprehensive],
+              ] as const
+            ).map(([id, label]) => (
+              <Button
+                key={id}
+                type="button"
+                size="xs"
+                variant={activeSample === id ? "secondary" : "ghost"}
+                disabled={running}
+                onClick={() => loadSample(id, true)}
+                className={cn(
+                  "shrink-0 whitespace-nowrap",
+                  activeSample === id &&
+                    "bg-primary/10 text-primary hover:bg-primary/15 border border-primary/25",
+                )}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
 
-          <Separator orientation="vertical" className="mx-1 hidden h-4 sm:block" />
+          <Separator orientation="vertical" className="mx-0.5 h-4 shrink-0 sm:mx-1" />
 
           <Button
             type="button"
             variant="outline"
             size="xs"
-            className="bg-background"
+            className="shrink-0 bg-background"
             disabled={running}
             onClick={() => fileInputRef.current?.click()}
           >
@@ -714,7 +717,7 @@ export function PlaygroundPage() {
         </div>
 
         {/* Right: View Mode + Local Model Popover + Slice CTA */}
-        <div className="flex items-center gap-2">
+        <div className="flex w-full flex-wrap items-center justify-between gap-1.5 sm:w-auto sm:flex-nowrap sm:justify-end sm:gap-2">
           <Tabs value={viewMode} onValueChange={(v) => setViewMode(v as ViewMode)}>
             <TabsList className="h-7">
               <TabsTrigger value="live" className="h-6 px-2 text-[11.5px]">
@@ -753,7 +756,7 @@ export function PlaygroundPage() {
                 <SlidersHorizontal className="size-3 text-muted-foreground" />
               </Button>
             </PopoverTrigger>
-            <PopoverContent align="end" className="w-76 space-y-3.5">
+            <PopoverContent align="end" className="w-[min(19rem,calc(100vw-2rem))] space-y-3.5">
               <div className="space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <h4 className="text-sm font-semibold text-foreground">{copy.runtimeTitle}</h4>
@@ -878,15 +881,15 @@ export function PlaygroundPage() {
       {viewMode === "live" ? (
         <>
           {/* Row 2: Slim Layer & Box Editing Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-background px-4 py-1.5">
-            <div className="flex flex-wrap items-center gap-1.5">
+          <div className="no-scrollbar flex flex-nowrap items-center justify-between gap-2 overflow-x-auto border-b border-border bg-background px-3 py-1.5 sm:flex-wrap sm:overflow-visible sm:px-4">
+            <div className="flex shrink-0 items-center gap-1.5">
               {layerItems.map((layer) => (
                 <button
                   key={layer.key}
                   type="button"
                   onClick={layer.toggle}
                   className={cn(
-                    "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11.5px] font-medium transition-all cursor-pointer",
+                    "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11.5px] font-medium transition-all cursor-pointer",
                     layer.active
                       ? layer.activeClass
                       : "border-border bg-background text-muted-foreground opacity-55 hover:opacity-100",
@@ -903,7 +906,7 @@ export function PlaygroundPage() {
               ))}
             </div>
 
-            <div className="flex flex-wrap items-center gap-1">
+            <div className="flex shrink-0 items-center gap-1">
               <span className="mr-1.5 hidden xl:inline text-[11px] text-muted-foreground">
                 {copy.editHint}
               </span>
@@ -965,7 +968,7 @@ export function PlaygroundPage() {
           {/* Full Remaining Height Split Grid */}
           <div className="grid flex-1 min-h-0 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_420px] xl:grid-cols-[minmax(0,1fr)_460px]">
             {/* Left Canvas */}
-            <div className="canvas-dot-grid flex items-start justify-center overflow-auto p-4 sm:p-6">
+            <div className="canvas-dot-grid flex items-start justify-center overflow-auto p-2.5 sm:p-6">
               {activeSlot ? (
                 <div
                   ref={overlayRef}
@@ -976,7 +979,7 @@ export function PlaygroundPage() {
                   onClick={() => setSelectedIds([])}
                 >
                   <img
-                    className="block max-h-[calc(100vh-11.5rem)] w-auto max-w-full"
+                    className="block max-h-[58vh] w-auto max-w-full lg:max-h-[calc(100vh-11.5rem)]"
                     src={activeSlot.asset.previewUrl}
                     alt={docName}
                     draggable={false}
@@ -1079,7 +1082,7 @@ export function PlaygroundPage() {
 
             {/* Right Hierarchy Tree Inspector */}
             <aside className="flex min-h-[420px] flex-col border-t border-border bg-background lg:min-h-0 lg:border-t-0 lg:border-l">
-              <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2.5 sm:px-4">
                 <div className="flex items-center gap-2">
                   <h2 className="text-sm font-semibold text-foreground">{copy.hierarchyTitle}</h2>
                   {activeResult ? (
