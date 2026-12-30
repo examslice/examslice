@@ -5,6 +5,7 @@ import {
   ArrowRight,
   Cpu,
   Edit3,
+  Gauge,
   GitBranch,
   HelpCircle,
   Layers,
@@ -25,7 +26,31 @@ import { cn } from "@/lib/utils";
 import { CodeBlock } from "../components/CodeBlock.js";
 import { useStudio } from "../context/StudioContext.js";
 
-type DocSectionId = "quickstart" | "worker" | "schema" | "editing" | "architecture" | "faq";
+type DocSectionId =
+  | "quickstart"
+  | "runtime"
+  | "worker"
+  | "schema"
+  | "editing"
+  | "architecture"
+  | "faq";
+
+const CODE_RUNTIME = `import { createExamSlicer } from "examslice";
+
+// 1. Default: auto-pick WebGPU, seamlessly fall back to CPU (WASM)
+const autoSlicer = createExamSlicer({
+  preferredBackend: "auto",
+});
+
+// 2. Force pure CPU (WASM) mode — works on machines without a GPU
+const cpuSlicer = createExamSlicer({
+  preferredBackend: "wasm",
+  wasmNumThreads: 4,              // multi-threaded WASM SIMD (requires COOP/COEP)
+  wasmPaths: "/ort-wasm/",        // optional self-hosted onnxruntime-web .wasm files
+});
+
+const cap = await autoSlicer.probeCapability();
+console.log(cap.webgpuSupported, cap.recommendedBackend); // "webgpu" | "wasm"`;
 
 const CODE_QUICKSTART = `import { createExamSlicer } from "examslice";
 
@@ -129,6 +154,7 @@ export function DocsPage() {
     icon: typeof Terminal;
   }> = [
     { id: "quickstart", labelZh: "快速开始", labelEn: "Quick Start", icon: Terminal },
+    { id: "runtime", labelZh: "GPU 与 CPU (WASM)", labelEn: "GPU & CPU (WASM)", icon: Gauge },
     { id: "worker", labelZh: "Web Worker", labelEn: "Web Worker", icon: Layers },
     { id: "schema", labelZh: "数据结构", labelEn: "Schema", icon: GitBranch },
     { id: "editing", labelZh: "改框 API", labelEn: "Editing API", icon: Edit3 },
@@ -253,6 +279,79 @@ export function DocsPage() {
                   </Table>
                 </CardContent>
               </Card>
+            </>
+          ) : null}
+
+          {activeId === "runtime" ? (
+            <>
+              <div className="space-y-1.5">
+                <Badge variant="blue" className="font-mono text-[11px]">
+                  WebGPU · CPU WASM
+                </Badge>
+                <h1 className="text-2xl font-bold tracking-tight">
+                  {locale === "zh" ? "GPU（WebGPU）与纯 CPU（WASM）后端" : "GPU (WebGPU) & CPU (WASM) Backends"}
+                </h1>
+                <p className="text-sm text-muted-foreground">
+                  {locale === "zh"
+                    ? "无显卡设备同样开箱即用：默认优先 WebGPU，不支持或算子异常时自动无感降级至 CPU WebAssembly。"
+                    : "Works with or without a GPU: auto-selects WebGPU and transparently falls back to CPU WebAssembly."}
+                </p>
+              </div>
+
+              <Card className="overflow-hidden">
+                <CardContent className="p-0">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>{locale === "zh" ? "后端模式" : "Backend"}</TableHead>
+                        <TableHead>{locale === "zh" ? "硬件要求" : "Hardware"}</TableHead>
+                        <TableHead>{locale === "zh" ? "参考耗时/页" : "Latency / Page"}</TableHead>
+                        <TableHead>{locale === "zh" ? "Pure-2D 分组" : "2D Grouper"}</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      <TableRow>
+                        <TableCell className="font-mono text-xs font-semibold text-primary">
+                          webgpu
+                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          {locale === "zh" ? "Chrome/Edge 113+ 集显或独显" : "WebGPU-capable iGPU / dGPU"}
+                        </TableCell>
+                        <TableCell className="font-mono text-xs">~1.1 – 1.6 s</TableCell>
+                        <TableCell className="font-mono text-xs">~35 – 60 ms</TableCell>
+                      </TableRow>
+                      <TableRow>
+                        <TableCell className="font-mono text-xs font-semibold text-foreground">
+                          wasm (多线程 CPU)
+                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          {locale === "zh" ? "任意现代 CPU（需开启 COOP/COEP）" : "Any CPU (COOP/COEP enabled)"}
+                        </TableCell>
+                        <TableCell className="font-mono text-xs">~3 – 6 s</TableCell>
+                        <TableCell className="font-mono text-xs">~8.4 ms</TableCell>
+                      </TableRow>
+                      <TableRow>
+                        <TableCell className="font-mono text-xs font-semibold text-foreground">
+                          wasm (单线程 CPU)
+                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          {locale === "zh" ? "任意浏览器（零响应头要求）" : "Any browser (no headers needed)"}
+                        </TableCell>
+                        <TableCell className="font-mono text-xs">~8 – 12 s</TableCell>
+                        <TableCell className="font-mono text-xs">~12 ms</TableCell>
+                      </TableRow>
+                    </TableBody>
+                  </Table>
+                </CardContent>
+              </Card>
+
+              <CodeBlock code={CODE_RUNTIME} language="typescript" filename="backend-config.ts" />
+              <CodeBlock
+                code={`# 启用多线程 CPU WASM SIMD 所需的 HTTP 响应头（Vite / Nginx）\nCross-Origin-Opener-Policy: same-origin\nCross-Origin-Embedder-Policy: require-corp`}
+                language="bash"
+                filename="headers.conf"
+                showLineNumbers={false}
+              />
             </>
           ) : null}
 

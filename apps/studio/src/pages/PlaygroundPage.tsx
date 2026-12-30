@@ -46,6 +46,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { useSearchParams } from "react-router-dom";
 import { CodeBlock } from "../components/CodeBlock.js";
 import { useStudio } from "../context/StudioContext.js";
 import { downloadBlob, exportQuestionCropPng } from "../cropUtils.js";
@@ -136,8 +137,17 @@ async function decodeImageFile(file: File): Promise<RenderedPageAsset> {
   };
 }
 
+const VALID_SAMPLES: readonly DemoSampleId[] = [
+  "math-2col",
+  "a3-three-col",
+  "asymmetric-65-35",
+  "mixed-1plus2",
+  "comprehensive-nested",
+];
+
 export function PlaygroundPage() {
   const { copy } = useStudio();
+  const [searchParams] = useSearchParams();
   const workerRef = useRef<StudioWorkerClient | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -178,8 +188,11 @@ export function PlaygroundPage() {
   const activeSlot = pages[activePageIdx] ?? null;
 
   useEffect(() => {
-    const { docName: name, asset } = buildDemoSamplePage("math-2col");
-    setActiveSample("math-2col");
+    const requested = searchParams.get("sample") as DemoSampleId | null;
+    const initialSample: DemoSampleId =
+      requested && VALID_SAMPLES.includes(requested) ? requested : "math-2col";
+    const { docName: name, asset } = buildDemoSamplePage(initialSample);
+    setActiveSample(initialSample);
     setDocName(name);
     setPages([{ asset, result: null, nodes: [] }]);
     setActivePageIdx(0);
@@ -187,7 +200,7 @@ export function PlaygroundPage() {
       workerRef.current?.dispose();
       workerRef.current = null;
     };
-  }, []);
+  }, [searchParams]);
 
   const updateActiveNodes = (updater: (prev: QuestionNode[]) => QuestionNode[]) => {
     setPages((prevPages) =>
@@ -564,7 +577,9 @@ export function PlaygroundPage() {
           {(
             [
               ["math-2col", copy.sampleMath2Col],
+              ["a3-three-col", copy.sampleThreeCol],
               ["asymmetric-65-35", copy.sampleAsymmetric],
+              ["mixed-1plus2", copy.sampleMixed],
               ["comprehensive-nested", copy.sampleComprehensive],
             ] as const
           ).map(([id, label]) => (

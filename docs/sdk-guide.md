@@ -196,8 +196,23 @@ const slicer = createExamSlicer({
 });
 ```
 
-### Recommended HTTP Headers (Multi-Threaded WASM Fallback)
-WebGPU works without special headers, while multi-threaded WASM SIMD (`SharedArrayBuffer`) requires cross-origin isolation:
+### Recommended HTTP Headers (Multi-Threaded CPU WASM)
+WebGPU works without special headers. For **pure CPU (`wasm`)** devices, ExamSlice supports both single-threaded WASM (zero header requirements) and multi-threaded **WASM SIMD** (`SharedArrayBuffer`, ~2–3× faster on CPU):
+
+| Backend | Hardware Requirement | Typical Latency / Page | Pure-2D Grouper |
+| :--- | :--- | :---: | :---: |
+| `webgpu` | Chrome/Edge 113+ with iGPU/dGPU | ~1.1 – 1.6 s | ~35 – 60 ms |
+| `wasm` *(multi-thread CPU)* | Any modern CPU + COOP/COEP headers | ~3 – 6 s | **~8.4 ms** |
+| `wasm` *(single-thread CPU)* | Any browser, zero header setup | ~8 – 12 s | ~12 ms |
+
+```ts
+// Explicitly force pure CPU (WASM) execution
+const cpuSlicer = createExamSlicer({
+  preferredBackend: "wasm",
+  wasmNumThreads: 4,
+  wasmPaths: "/ort-wasm/", // optional self-hosted onnxruntime-web WASM binaries
+});
+```
 
 ```http
 Cross-Origin-Opener-Policy: same-origin
