@@ -130,10 +130,10 @@ export function Layout() {
                       Apache-2.0
                     </Badge>
                   </div>
-                  <p className="max-w-md text-xs leading-relaxed text-muted-foreground">
+                  <p className="max-w-sm text-xs text-muted-foreground">
                     {locale === "zh"
-                      ? "面向浏览器的本地优先 WebGPU 试卷切题与多级嵌套结构引擎。零后端部署、100% 本地隐私推理，由 3.35 MB Pure-2D 版面图网络驱动。"
-                      : "Local-first WebGPU exam splitting and multi-level hierarchy engine for the browser. Zero backend, 100% private inference powered by a 3.35 MB Pure-2D Layout-Graph Transformer."}
+                      ? "浏览器本地 WebGPU 试卷切题与多级嵌套引擎，零后端、零上传。"
+                      : "Local-first WebGPU exam splitting & hierarchy engine for the browser."}
                   </p>
                 </div>
 

@@ -88,9 +88,9 @@ export const COPY: Record<Locale, Copy> = {
     wasmReady: "WASM 沙箱就绪",
     probingGpu: "检测算力...",
     heroBadge: "100% 浏览器本地 WebGPU / WASM · 零后端 · 零上传",
-    heroTitle: "面向浏览器的试卷切题与多级嵌套引擎",
+    heroTitle: "浏览器本地试卷切题与嵌套引擎",
     heroSubtitle:
-      "专注试题版面分割与多级层级嵌套（大题分节 → 主试题 → 嵌套小问 → 关联附图）。基于 3.35 MB 纯 2D 版面图网络与递归 XY-Cut，原生支持双栏、三栏与 65/35 非对称教辅，试卷全程离线停留在浏览器本地。",
+      "纯前端 WebGPU / WASM 实现大题 → 主题 → 小问 → 附图多级分割，零后端、零上传。",
     heroCtaPrimary: "打开在线工作台",
     heroCtaDocs: "阅读开发文档",
     pillArch: "Pure-2D 版面图神经网络",
@@ -163,9 +163,9 @@ export const COPY: Record<Locale, Copy> = {
     wasmReady: "WASM Ready",
     probingGpu: "Probing GPU...",
     heroBadge: "100% Client-Side WebGPU / WASM · Zero Backend · Zero Upload",
-    heroTitle: "Exam Splitting & Multi-Level Nesting Engine for the Browser",
+    heroTitle: "In-Browser Exam Splitting & Nesting Engine",
     heroSubtitle:
-      "Purpose-built for visual question segmentation and hierarchy nesting (Section → Question → Sub-Question → Figure). Powered by a 3.35 MB Pure-2D Layout-Graph Transformer and Recursive XY-Cut supporting 2/3-col and 65/35 workbooks locally.",
+      "Client-side WebGPU / WASM segmentation into Section → Question → Sub-Question → Figure trees. Zero backend, zero upload.",
     heroCtaPrimary: "Launch Playground",
     heroCtaDocs: "Read Docs",
     pillArch: "Pure-2D Layout-Graph NN",
