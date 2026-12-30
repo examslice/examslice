@@ -2,7 +2,44 @@ import { clampBbox, unionBboxes } from "./geometry.js";
 import type { BBox, QuestionNode } from "./types.js";
 
 /**
- * Immutable helper to update a question node's primary bounding box (clamped to page bounds).
+ * Collects all nodes in depth-first pre-order across nested `section -> question -> sub_question` trees.
+ */
+export function flattenNodes(nodes: readonly QuestionNode[]): QuestionNode[] {
+  const out: QuestionNode[] = [];
+  const walk = (list: readonly QuestionNode[]) => {
+    for (const n of list) {
+      out.push(n);
+      if (n.children.length > 0) {
+        walk(n.children);
+      }
+    }
+  };
+  walk(nodes);
+  return out;
+}
+
+/**
+ * Counts top-level `question` nodes across a nested tree.
+ */
+export function countQuestions(nodes: readonly QuestionNode[]): number {
+  let count = 0;
+  const walk = (list: readonly QuestionNode[]) => {
+    for (const n of list) {
+      if (n.nodeType === "question") {
+        count += 1;
+        continue;
+      }
+      if (n.children.length > 0) {
+        walk(n.children);
+      }
+    }
+  };
+  walk(nodes);
+  return count;
+}
+
+/**
+ * Recursively updates one bounding box fragment (`boxIndex`, default 0) of a node in a nested tree.
  */
 export function updateNodeBbox(
   nodes: readonly QuestionNode[],
@@ -10,20 +47,30 @@ export function updateNodeBbox(
   nextBbox: BBox,
   pageWidth: number,
   pageHeight: number,
+  boxIndex = 0,
 ): QuestionNode[] {
   const clamped = clampBbox(nextBbox, pageWidth, pageHeight);
-  return nodes.map((node) =>
-    node.id === nodeId
-      ? {
-          ...node,
-          bboxes: [clamped],
-        }
-      : node,
-  );
+  return nodes.map((node) => {
+    if (node.id === nodeId) {
+      const nextBoxes = [...node.bboxes];
+      nextBoxes[boxIndex] = clamped;
+      return {
+        ...node,
+        bboxes: nextBoxes,
+      };
+    }
+    if (node.children.length > 0) {
+      return {
+        ...node,
+        children: updateNodeBbox(node.children, nodeId, nextBbox, pageWidth, pageHeight, boxIndex),
+      };
+    }
+    return node;
+  });
 }
 
 /**
- * Merges two or more selected nodes into a single combined question node.
+ * Merges two or more selected nodes (anywhere in the tree) into a single combined question node.
  */
 export function mergeQuestionNodes(
   nodes: readonly QuestionNode[],
@@ -33,7 +80,9 @@ export function mergeQuestionNodes(
   if (idSet.size < 2) {
     return [...nodes];
   }
-  const targets = nodes.filter((n) => idSet.has(n.id));
+
+  const all = flattenNodes(nodes);
+  const targets = all.filter((n) => idSet.has(n.id));
   const first = targets[0];
   if (!first || targets.length < 2) {
     return [...nodes];
@@ -52,30 +101,47 @@ export function mergeQuestionNodes(
       .map((n) => n.text.trim())
       .filter(Boolean)
       .join("\n"),
-    children: targets.flatMap((n) => n.children),
+    children: targets.flatMap((n) => n.children.filter((c) => !idSet.has(c.id))),
   };
 
   let inserted = false;
-  const result: QuestionNode[] = [];
-  for (const node of nodes) {
-    if (!idSet.has(node.id)) {
-      result.push(node);
-    } else if (!inserted) {
-      result.push(combined);
-      inserted = true;
+  const transform = (list: readonly QuestionNode[]): QuestionNode[] => {
+    const out: QuestionNode[] = [];
+    for (const node of list) {
+      if (idSet.has(node.id)) {
+        if (!inserted) {
+          out.push(combined);
+          inserted = true;
+        }
+        continue;
+      }
+      out.push(
+        node.children.length > 0 ? { ...node, children: transform(node.children) } : node,
+      );
     }
-  }
-  return result;
+    return out;
+  };
+
+  return transform(nodes);
 }
 
 /**
- * Deletes a node by ID.
+ * Recursively deletes a node by ID from a nested tree.
  */
 export function deleteQuestionNode(
   nodes: readonly QuestionNode[],
   nodeId: string,
 ): QuestionNode[] {
-  return nodes.filter((n) => n.id !== nodeId);
+  const out: QuestionNode[] = [];
+  for (const node of nodes) {
+    if (node.id === nodeId) continue;
+    out.push(
+      node.children.length > 0
+        ? { ...node, children: deleteQuestionNode(node.children, nodeId) }
+        : node,
+    );
+  }
+  return out;
 }
 
 /**
@@ -87,7 +153,7 @@ export function addManualQuestionNode(
   pageWidth: number,
   pageHeight: number,
 ): QuestionNode[] {
-  const nextNum = nodes.filter((n) => n.nodeType === "question").length + 1;
+  const nextNum = countQuestions(nodes) + 1;
   const id = `Q_manual_${Date.now().toString(36)}_${nextNum}`;
   const clamped = clampBbox(bbox, pageWidth, pageHeight);
   return [
