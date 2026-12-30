@@ -330,12 +330,27 @@ export function computeNeuralReadingOrder(
 
   const visited = new Uint8Array(n);
   const perm: number[] = [];
+  let prevEmitted = -1;
+
   for (let step = 0; step < n; step += 1) {
     let bestIdx = -1;
     let bestScore = -Infinity;
+    const prevBlk = prevEmitted >= 0 ? blocks[prevEmitted] : undefined;
+
     for (let i = 0; i < n; i += 1) {
       if (visited[i] || (inDeg[i] ?? 0) > 0) continue;
-      const sc = scores[i] ?? 0;
+      let sc = scores[i] ?? 0;
+      // Column-continuation locality: when a ready block sits directly below the just-emitted
+      // block in the same 2D vertical band (e.g. a question's figure right below its stem),
+      // prefer finishing that column before jumping across the gutter to another column.
+      if (prevBlk && blocks[i] && adj[prevEmitted]?.includes(i)) {
+        const curBlk = blocks[i]!;
+        const vGap = curBlk.bbox[1] - prevBlk.bbox[3];
+        const refH = Math.max(prevBlk.bbox[3] - prevBlk.bbox[1], curBlk.bbox[3] - curBlk.bbox[1], 32);
+        if (vGap <= refH * 2.5) {
+          sc += 2.0;
+        }
+      }
       if (
         sc > bestScore + 1e-6 ||
         (Math.abs(sc - bestScore) <= 1e-6 &&
@@ -346,7 +361,6 @@ export function computeNeuralReadingOrder(
         bestIdx = i;
       }
     }
-    // Cycle fallback (should never happen since bbox[3] <= bbox[1] + 6 is acyclic on non-overlapping boxes)
     if (bestIdx < 0) {
       for (let i = 0; i < n; i += 1) {
         if (!visited[i] && (scores[i] ?? 0) > bestScore) {
@@ -358,6 +372,7 @@ export function computeNeuralReadingOrder(
     if (bestIdx < 0) break;
     visited[bestIdx] = 1;
     perm.push(bestIdx);
+    prevEmitted = bestIdx;
     for (const nxt of adj[bestIdx] ?? []) {
       inDeg[nxt] = Math.max(0, (inDeg[nxt] ?? 0) - 1);
     }
@@ -559,8 +574,35 @@ export function decodeNeuralGroupTree(
     if (kind === "question") {
       const prevInSec = anchors.filter((a) => a < i && a > secFloor);
       const nearestPrev = prevInSec.length > 0 ? prevInSec[prevInSec.length - 1] : undefined;
-      if (isFloatingVisual) {
+      if (isFloatingVisual && blk) {
+        // Pure 2D spatial band guard: a figure/caption prefers anchors overlapping its
+        // horizontal column band (or sitting right beside it in the same column) over
+        // anchors in a completely disjoint column across the page.
+        const bw = Math.max(blk.bbox[2] - blk.bbox[0], 1);
+        const sharesBand = (aIdx: number): boolean => {
+          const ab = blocks[aIdx];
+          if (!ab) return false;
+          const aw = Math.max(ab.bbox[2] - ab.bbox[0], 1);
+          const xInter = Math.min(blk.bbox[2], ab.bbox[2]) - Math.max(blk.bbox[0], ab.bbox[0]);
+          if (xInter > 0 && xInter / Math.min(bw, aw) >= 0.15) return true;
+          // Also allow side-by-side figure/QR on the same row within the same column
+          const yInter = Math.min(blk.bbox[3], ab.bbox[3]) - Math.max(blk.bbox[1], ab.bbox[1]);
+          const minH = Math.max(Math.min(blk.bbox[3] - blk.bbox[1], ab.bbox[3] - ab.bbox[1]), 1);
+          return yInter / minH >= 0.35 && (ab.columnIndex ?? 0) === blkCol;
+        };
+
+        const sameBandPrev = [...anchors]
+          .filter((a) => a < i && sharesBand(a))
+          .sort((a, b) => (blocks[b]?.bbox[3] ?? 0) - (blocks[a]?.bbox[3] ?? 0))[0];
+        const sameBandNext = anchors.find(
+          (a) => a > i && a <= i + 2 && sharesBand(a),
+        );
+
         const cands: number[] = [];
+        if (sameBandPrev !== undefined) cands.push(sameBandPrev);
+        if (sameBandNext !== undefined) cands.push(sameBandNext);
+        if (cands.length > 0) return cands;
+
         if (nearestPrev !== undefined) cands.push(nearestPrev);
         const nextSameCol = anchors.find(
           (a) => a > i && a <= i + 2 && (blocks[a]?.columnIndex ?? 0) === blkCol,
