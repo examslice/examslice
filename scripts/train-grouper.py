@@ -581,6 +581,95 @@ def maybe_augment_split_blocks(sample: PageTrainingSample) -> PageTrainingSample
     )
 
 
+def maybe_augment_page_furniture(sample: PageTrainingSample) -> PageTrainingSample:
+    """Teaches the 2D graph model to predict ROLE_IGNORE on page footers, page numbers,
+    and binding-margin seal lines even when DocLayout mislabels them as plain `text`."""
+    blocks = list(sample.blocks)
+    roles = list(sample.roles)
+    attach = list(sample.attach_targets)
+    mat_refs = list(sample.mat_ref_pairs)
+    order_ranks = list(sample.order_ranks)
+
+    # 1) Randomly flip ground-truth IGNORE header/footer blockType to `text` (35%)
+    for i, b in enumerate(blocks):
+        if roles[i] == ROLE_TO_ID["IGNORE"] and b.block_type in ("footer", "header") and random.random() < 0.35:
+            blocks[i] = RawBlockSample(
+                block_id=b.block_id,
+                block_type="text",
+                col=b.col,
+                bbox=b.bbox,
+                text=b.text,
+            )
+
+    # 2) Inject realistic orphan footer page-number & binding-margin distractors (40% of pages)
+    if random.random() < 0.40 and len(blocks) + 3 <= 250:
+        w, h = sample.width, sample.height
+        next_rank = (max(order_ranks) + 1) if order_ranks else len(blocks)
+        footer_texts = [
+            f"{random.randint(1, 16)}",
+            f"✦ {random.randint(1, 12)} ✦",
+            f"· {random.randint(1, 12)} ·",
+            f"— {random.randint(1, 12)} —",
+            f"第 {random.randint(1, 8)} 页 共 8 页",
+        ]
+        # 1 or 2 bottom page numbers (A3 landscape sheets often have two footers: left & right)
+        n_footers = 2 if (w > h * 1.15 and random.random() < 0.7) else 1
+        x_centers = [0.25, 0.75] if n_footers == 2 else [random.uniform(0.42, 0.58)]
+        for fi, cx in enumerate(x_centers):
+            txt = random.choice(footer_texts)
+            bw = w * random.uniform(0.015, 0.06)
+            bh = h * random.uniform(0.012, 0.022)
+            fy1 = h * random.uniform(0.92, 0.965)
+            fx1 = max(0.0, cx * w - bw * 0.5)
+            idx = len(blocks)
+            blocks.append(
+                RawBlockSample(
+                    block_id=f"SYN_F{fi}",
+                    block_type="text",
+                    col=-1,
+                    bbox=(fx1, fy1, min(w, fx1 + bw), min(h, fy1 + bh)),
+                    text=txt,
+                )
+            )
+            roles.append(ROLE_TO_ID["IGNORE"])
+            attach.append(idx)
+            order_ranks.append(next_rank)
+            next_rank += 1
+
+        # Optional binding-margin seal text at far left or far right edge
+        if random.random() < 0.5:
+            is_left = random.random() < 0.65
+            margin_txt = random.choice(["密", "封", "线", "学号：", "姓名：", "班级：", "密封线内不要答题"])
+            bw = w * random.uniform(0.012, 0.032)
+            bh = h * random.uniform(0.015, 0.08)
+            mx1 = w * random.uniform(0.008, 0.035) if is_left else w * random.uniform(0.945, 0.975)
+            my1 = h * random.uniform(0.12, 0.82)
+            idx = len(blocks)
+            blocks.append(
+                RawBlockSample(
+                    block_id="SYN_M0",
+                    block_type="text",
+                    col=-1,
+                    bbox=(mx1, my1, min(w, mx1 + bw), min(h, my1 + bh)),
+                    text=margin_txt,
+                )
+            )
+            roles.append(ROLE_TO_ID["IGNORE"])
+            attach.append(idx)
+            order_ranks.append(next_rank)
+
+    return PageTrainingSample(
+        page_id=sample.page_id,
+        width=sample.width,
+        height=sample.height,
+        blocks=blocks,
+        roles=roles,
+        attach_targets=attach,
+        mat_ref_pairs=mat_refs,
+        order_ranks=order_ranks,
+    )
+
+
 def permute_sample(sample: PageTrainingSample, rng: random.Random | None = None) -> PageTrainingSample:
     """Randomly permutes node order while preserving exact 2D targets & true reading order ranks."""
     n = len(sample.blocks)
@@ -1170,9 +1259,11 @@ def main() -> None:
         accum = 4
         optimizer.zero_grad()
 
-        # Train on real pages + ~35% synthetic multi-column / mixed-layout pages every epoch
+        # Train on real pages (upsampling landscape A3 2x) + ~30% synthetic multi-column pages every epoch
         step_items: list[PageTrainingSample] = list(train_samples)
-        n_synth = int(len(train_samples) * 0.35)
+        landscape_real = [s for s in train_samples if s.width > s.height * 1.15]
+        step_items.extend(landscape_real)
+        n_synth = int(len(train_samples) * 0.30)
         for _ in range(n_synth):
             comp = compose_multi_layout_page(slice_pool, random.choice(layout_modes))
             if comp is not None:
@@ -1181,6 +1272,7 @@ def main() -> None:
 
         for step, raw_s in enumerate(step_items, start=1):
             s = maybe_augment_split_blocks(raw_s)
+            s = maybe_augment_page_furniture(s)
             # Always shuffle input node order so model is 100% pure 2D permutation-invariant
             s = permute_sample(s)
             bt, gm, ch = featurize_page_2d(s, vocab, augment=True)
