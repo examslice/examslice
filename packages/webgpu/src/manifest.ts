@@ -23,8 +23,8 @@ export const DEFAULT_MODEL_MANIFEST: ModelManifest = {
   schemaVersion: "0.1.0",
   defaultMirror: "huggingface",
   mirrors: {
-    huggingface: "https://huggingface.co/examslice/models/resolve/main",
-    modelscope: "https://modelscope.cn/models/examslice/models/resolve/master",
+    huggingface: "https://huggingface.co/examslice/examslice-models/resolve/main",
+    modelscope: "https://modelscope.cn/models/neatfold/examslice-models/resolve/master",
   },
   artifacts: [
     {

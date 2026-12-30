@@ -3,7 +3,7 @@
 
 Usage:
     python3 scripts/upload-models-hf.py --dry-run
-    HF_TOKEN=hf_xxx python3 scripts/upload-models-hf.py --repo examslice/models
+    HF_TOKEN=hf_xxx python3 scripts/upload-models-hf.py --repo examslice/examslice-models
 """
 
 from __future__ import annotations
@@ -99,7 +99,7 @@ def verify_artifacts(manifest: dict[str, Any]) -> list[Path]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Verify and upload ExamSlice ONNX models to Hugging Face Hub.")
-    parser.add_argument("--repo", default="examslice/models", help="Target Hugging Face model repo ID")
+    parser.add_argument("--repo", default="examslice/examslice-models", help="Target Hugging Face model repo ID")
     parser.add_argument("--dry-run", action="store_true", help="Verify checksums and print upload plan without uploading")
     args = parser.parse_args()
 
