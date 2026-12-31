@@ -514,4 +514,32 @@ describe("@examslice/webgpu", () => {
     expect(decoded.nodes[1]?.children.map((c) => c.label)).toEqual(["第24题"]);
     expect(decoded.nodes[1]?.children[0]?.figureBboxes).toHaveLength(0);
   });
+
+  it("keeps stacked-fraction formula option blocks attached to their preceding question instead of creating phantom questions", () => {
+    const blocks = [
+      { id: "Q1", blockType: "text" as const, bbox: [80, 140, 560, 175] as const, text: "1. 一个家庭有两个孩子，两个都是男孩的概率是 ( )", confidence: 0.99, columnIndex: 0 },
+      // Browser PP-DocLayout emits stacked-fraction options (`A. 1/2  B. 1/3  C. 1/4  D. 无法确定`) as `formula` blocks
+      { id: "F1", blockType: "formula" as const, bbox: [85, 180, 210, 215] as const, text: "1\nA. 2", confidence: 0.92, columnIndex: 0 },
+      { id: "F2", blockType: "formula" as const, bbox: [220, 180, 340, 215] as const, text: "1 3", confidence: 0.91, columnIndex: 0 },
+      { id: "F3", blockType: "formula" as const, bbox: [350, 180, 440, 215] as const, text: "", confidence: 0.90, columnIndex: 0 },
+      { id: "Q2", blockType: "text" as const, bbox: [80, 240, 560, 320] as const, text: "2. 某校组织九年级学生参加中考体育测试...", confidence: 0.99, columnIndex: 0 },
+    ];
+    const n = blocks.length;
+    const roleLogits = new Float32Array(n * 9).fill(-5);
+    // Even if model misclassifies all 3 stacked-fraction formula blocks as B_QUESTION
+    [ROLE_B_QUESTION, ROLE_B_QUESTION, ROLE_B_QUESTION, ROLE_B_QUESTION, ROLE_B_QUESTION].forEach(
+      (r, idx) => {
+        roleLogits[idx * 9 + r] = 5;
+      },
+    );
+    const decoded = decodeNeuralGroupTree(
+      blocks,
+      roleLogits,
+      new Float32Array(n * n).fill(-5),
+      new Float32Array(n * n).fill(-5),
+    );
+    expect(decoded.nodes).toHaveLength(2);
+    expect(decoded.nodes[0]?.blockIds).toEqual(["Q1", "F1", "F2", "F3"]);
+    expect(decoded.nodes[1]?.blockIds).toEqual(["Q2"]);
+  });
 });

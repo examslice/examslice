@@ -590,7 +590,8 @@ def maybe_augment_page_furniture(sample: PageTrainingSample) -> PageTrainingSamp
     mat_refs = list(sample.mat_ref_pairs)
     order_ranks = list(sample.order_ranks)
 
-    # 1) Randomly flip ground-truth IGNORE header/footer blockType to `text` (35%)
+    # 1) Randomly flip ground-truth IGNORE header/footer blockType to `text` (35%),
+    #    and simulate browser DocLayout labeling stacked-fraction choice options as `formula` (25%)
     for i, b in enumerate(blocks):
         if roles[i] == ROLE_TO_ID["IGNORE"] and b.block_type in ("footer", "header") and random.random() < 0.35:
             blocks[i] = RawBlockSample(
@@ -599,6 +600,19 @@ def maybe_augment_page_furniture(sample: PageTrainingSample) -> PageTrainingSamp
                 col=b.col,
                 bbox=b.bbox,
                 text=b.text,
+            )
+        elif (
+            roles[i] == ROLE_TO_ID["I_QUESTION"]
+            and b.block_type == "text"
+            and CHOICE_OPT_START_RE.match(b.text.strip())
+            and random.random() < 0.25
+        ):
+            blocks[i] = RawBlockSample(
+                block_id=b.block_id,
+                block_type="formula",
+                col=b.col,
+                bbox=b.bbox,
+                text=b.text if random.random() < 0.5 else "",
             )
 
     # 2) Inject realistic orphan footer page-number & binding-margin distractors (40% of pages)

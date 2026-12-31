@@ -105,20 +105,21 @@ function deduplicateContainedLayoutBlocks(blocks: readonly AtomicBlock[]): Atomi
     return true;
   });
 
-  // Pass 2: drop redundant inline formula / sub-text boxes contained inside a larger text/title block
+  // Pass 2: drop redundant inline formula / sub-text boxes contained inside a larger text/title/formula block
   return withoutGiantWrappers.filter((blk, idx) => {
     if (blk.blockType === "figure" || blk.blockType === "table") {
       return true;
     }
     const blkArea = bboxArea(blk.bbox);
+    const ioaThreshold = blk.blockType === "formula" ? 0.72 : 0.82;
     for (let j = 0; j < withoutGiantWrappers.length; j += 1) {
       if (j === idx) continue;
       const other = withoutGiantWrappers[j];
       if (!other) continue;
       if (other.blockType === "figure" || other.blockType === "table") continue;
       const otherArea = bboxArea(other.bbox);
-      if (otherArea > blkArea * 1.15 && bboxIoa(blk.bbox, other.bbox) >= 0.82) {
-        // Inline formula or sub-text box inside a larger text/title block -> drop redundant child box
+      if (otherArea > blkArea * 1.15 && bboxIoa(blk.bbox, other.bbox) >= ioaThreshold) {
+        // Inline formula or sub-text box inside a larger text/title/formula block -> drop redundant child box
         return false;
       }
     }

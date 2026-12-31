@@ -553,10 +553,20 @@ export function decodeNeuralGroupTree(
     }
     if (r === ROLE_B_QUESTION) {
       const isPureVisual = blk.blockType === "figure" || blk.blockType === "caption";
-      const isChoiceRow = CHOICE_OPT_START_RE.test(trimmed);
+      const isStandaloneFormula =
+        blk.blockType === "formula" && !ARABIC_Q_START_RE.test(trimmed);
+      const lines = trimmed.split("\n").map((l) => l.trim()).filter(Boolean);
+      const isChoiceRow =
+        CHOICE_OPT_START_RE.test(trimmed) ||
+        (!ARABIC_Q_START_RE.test(trimmed) &&
+          lines.length <= 4 &&
+          lines.some((l) => CHOICE_OPT_START_RE.test(l)));
       const isChoiceConclusion =
         !ARABIC_Q_START_RE.test(trimmed) && CHOICE_CONCLUSION_START_RE.test(trimmed);
-      if ((isPureVisual && hasNonVisualBlock) || (seenQuestionInSec && (isChoiceRow || isChoiceConclusion))) {
+      if (
+        (isPureVisual && hasNonVisualBlock) ||
+        (seenQuestionInSec && (isStandaloneFormula || isChoiceRow || isChoiceConclusion))
+      ) {
         predRoles[i] = ROLE_I_QUESTION;
       } else {
         seenQuestionInSec = true;
