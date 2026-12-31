@@ -5,6 +5,15 @@ All notable changes to **ExamSlice** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.3] - 2026-12-31
+
+### Added
+- **Ultra-Tall Image Guard in Studio (`apps/studio`)**: Detects stitched ultra-tall exam screenshots (`aspect ratio > 2.4` or `height > 3200px`) in the Playground and surfaces an explicit warning explaining why browser single-page layout models require single-page scans/PDFs, with direct guidance toward the Commercial Pro auto-split workflow.
+- **Unified Model Card Generator (`scripts/upload-models-hf.py`)**: Added `--export-card` and `--card-only` modes and committed `docs/model-card.md` synced to both Hugging Face (`examslice/examslice-models`) and ModelScope (`neatfold/examslice-models`).
+
+### Changed
+- **Refreshed Package READMEs & Commercial Pro Production Benchmarks**: Updated `README.md`, `README.zh-CN.md`, `packages/examslice/README.md`, `docs/editions-comparison.md`, `apps/studio/src/pages/ComparePage.tsx`, and `apps/studio/public/llms.txt` with verified Commercial Pro metrics (`26/26` complex multi-column/handwritten STEM recall, `100%` OMR accuracy with `0` erasure false positives, `20k` FTS5 bank `6.75 ms` cold search / `19,022 QPS`, Typst A3 sealed PDF + native OMML Word, and LibreOffice + PDFium PPTX-to-whiteboard handoff).
+
 ## [0.1.2] - 2026-12-31
 
 ### Added
