@@ -99,9 +99,9 @@ import {
 } from "examslice";
 ```
 
-## Need Commercial High-Precision Production (97.7% F1)?
+## Need Commercial High-Precision Production (Spilt Commercial Pro)?
 
-For handwriting removal, complex Chinese reading passages, cross-page stitching, LaTeX / Word (OMML) export, and on-premise GPU clusters, see [Open Source vs Commercial Pro](https://examslice.cc/compare) or reach out at **ooxpage@gmail.com**.
+For **97.7% F1@50** production splitting (`26/26` hard handwritten/STEM recall), handwriting erasure, cross-page stitching, **Typst A3 PDF + native OMML Word** export, **100% skew/erasure-resistant multi-page PDF OMR grading**, **PostgreSQL 19 + FTS5** high-concurrency school banks (`6.75ms` cold on 20k items), and live WebSocket 2D/3D STEM whiteboards, see [Open Source vs Commercial Pro](https://examslice.cc/compare) or reach out at **ooxpage@gmail.com**.
 
 ## License
 

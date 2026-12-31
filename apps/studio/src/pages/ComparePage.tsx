@@ -32,6 +32,37 @@ const BENCHMARK_METRICS = [
   { labelZh: "漏题率", labelEn: "Miss Rate", open: "6.2%", pro: "0.0%" },
 ] as const;
 
+const PRO_SCALE_METRICS = [
+  {
+    labelZh: "2 万题库冷查 / 并发",
+    labelEn: "20k Bank Cold / QPS",
+    value: "6.75 ms",
+    subZh: "64 并发 19,000+ QPS (PG19+FTS5)",
+    subEn: "19k+ QPS @ 64c (PG19+FTS5)",
+  },
+  {
+    labelZh: "OMR 扫码抗退化精度",
+    labelEn: "OMR Scan Accuracy",
+    value: "100%",
+    subZh: "±4° 歪斜 · 44% 阴影 · 铅笔擦痕 0 误报",
+    subEn: "±4° skew · 44% shadow · 0 erasure FP",
+  },
+  {
+    labelZh: "理化手写难卷召回",
+    labelEn: "Hard STEM Recall",
+    value: "26 / 26",
+    subZh: "附图挂载 18/18 · 子问拆解 11/11",
+    subEn: "18/18 figures · 11/11 sub-parts",
+  },
+  {
+    labelZh: "印刷级试卷与白板闭环",
+    labelEn: "Print & Live Lecture",
+    value: "Typst + WS",
+    subZh: "A3 密封线 PDF · 原生 OMML Word · 3D 同屏",
+    subEn: "A3 Typst PDF · OMML Word · 3D Sync",
+  },
+] as const;
+
 const MATRIX_ROWS: readonly MatrixRow[] = [
   {
     labelZh: "浏览器本地 WebGPU / WASM（零上传）",
@@ -76,38 +107,50 @@ const MATRIX_ROWS: readonly MatrixRow[] = [
     pro: true,
   },
   {
-    labelZh: "8B SoM LoRA VLM + 强视觉模型复核",
-    labelEn: "8B SoM LoRA VLM + strong VLM Refiner",
+    labelZh: "8B SoM LoRA VLM + 强视觉模型复核（理化手写/异形卷）",
+    labelEn: "8B SoM LoRA VLM + strong VLM Refiner (handwritten & STEM)",
     open: false,
     pro: true,
   },
   {
-    labelZh: "异形杂志卡片 & 语文长阅读高精切分",
-    labelEn: "Irregular magazine cards & long Chinese passages",
+    labelZh: "整本 PDF 跨页续题拼接 & 尾页答案回填",
+    labelEn: "Cross-page PDF stitching & answer-sheet backfill",
     open: false,
     pro: true,
   },
   {
-    labelZh: "整本 PDF 跨页续题拼接",
-    labelEn: "Cross-page PDF question stitching",
+    labelZh: "重度手写笔迹擦除 & 错题 AI 批量批改",
+    labelEn: "Heavy handwriting erasure & AI batch grading",
     open: false,
     pro: true,
   },
   {
-    labelZh: "重度手写笔迹擦除",
-    labelEn: "Heavy handwriting erasure",
+    labelZh: "Typst A3 密封线 PDF / 原生 OMML Word / 错题本导出",
+    labelEn: "Typst A3 PDF, native OMML Word & wrong-book export",
     open: false,
     pro: true,
   },
   {
-    labelZh: "LaTeX 公式 / 表格 / 可编辑 Word (OMML)",
-    labelEn: "LaTeX formulas, tables & editable Word (OMML)",
+    labelZh: "原生 PDFium 多页扫码 OMR 阅卷（100% 抗歪斜/擦痕）",
+    labelEn: "Multi-page PDF OMR grading (100% skew & erasure accuracy)",
     open: false,
     pro: true,
   },
   {
-    labelZh: "200+ 页断点续跑队列 & 尾页答案回填",
-    labelEn: "200+ page batch queue & answer-sheet backfill",
+    labelZh: "高并发校本题库（PG19 + FTS5，2 万题冷查 6.75ms）",
+    labelEn: "PG19 + FTS5 question bank (6.75ms cold on 20k items)",
+    open: false,
+    pro: true,
+  },
+  {
+    labelZh: "师生实时互动白板（WebSocket 同屏 + 2D/3D STEM 课件）",
+    labelEn: "Live collaborative whiteboard (WebSocket + 2D/3D STEM)",
+    open: false,
+    pro: true,
+  },
+  {
+    labelZh: "K-12 全角色私有化工作台（教师/教研/校管/学生/家长 H5）",
+    labelEn: "Full K-12 multi-role suite (Teacher, Admin, Student, Parent H5)",
     open: false,
     pro: true,
   },
@@ -294,11 +337,15 @@ export function ComparePage() {
                 </li>
                 <li className="flex items-center gap-2">
                   <Check className="size-3.5 text-primary" />
-                  {locale === "zh" ? "手写擦除、LaTeX 与 Word (OMML)" : "Handwriting erase, LaTeX & Word"}
+                  {locale === "zh"
+                    ? "Typst A3 密封线 PDF、原生 OMML Word 与错题本"
+                    : "Typst A3 PDF, native OMML Word & wrong-book"}
                 </li>
                 <li className="flex items-center gap-2">
                   <Check className="size-3.5 text-primary" />
-                  {locale === "zh" ? "跨页续题、批处理队列与答案回填" : "Cross-page stitch & answer backfill"}
+                  {locale === "zh"
+                    ? "原生 PDFium 多页 OMR 阅卷、2 万题 FTS5 题库与 3D 实时白板"
+                    : "100% OMR PDF grading, 20k FTS5 bank & live 3D board"}
                 </li>
               </ul>
             </div>
@@ -331,6 +378,35 @@ export function ComparePage() {
               <div className="mt-1.5 flex items-baseline justify-between gap-2 font-mono text-sm font-bold">
                 <span className="text-foreground">{item.open}</span>
                 <span className="text-primary">{item.pro}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      {/* Commercial Pro Production Scale Highlights */}
+      <Card className="overflow-hidden border-primary/25">
+        <div className="flex items-center justify-between border-b border-border bg-blue-50/45 px-4 py-2 text-xs">
+          <span className="font-semibold text-foreground">
+            {locale === "zh"
+              ? "Spilt 商用版生产级实测指标（私有化单机 / 校级集群）"
+              : "Spilt Commercial Pro Production Benchmarks (Single-Node / Campus)"}
+          </span>
+          <span className="font-mono text-[11px] text-primary">
+            {locale === "zh" ? "全链路压测实测值" : "Measured End-to-End"}
+          </span>
+        </div>
+        <div className="grid grid-cols-1 divide-y divide-border sm:grid-cols-2 sm:divide-x lg:grid-cols-4 lg:divide-y-0">
+          {PRO_SCALE_METRICS.map((item) => (
+            <div key={item.labelEn} className="space-y-1 px-4 py-3.5">
+              <div className="text-[11px] text-muted-foreground">
+                {locale === "zh" ? item.labelZh : item.labelEn}
+              </div>
+              <div className="font-mono text-lg font-bold tracking-tight text-primary">
+                {item.value}
+              </div>
+              <div className="text-[11px] leading-snug text-muted-foreground">
+                {locale === "zh" ? item.subZh : item.subEn}
               </div>
             </div>
           ))}

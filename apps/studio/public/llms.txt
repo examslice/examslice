@@ -48,4 +48,4 @@ console.log(result.nodes);
 
 ## Commercial Pro Edition (Spilt)
 
-For 97.7% F1@50 / 96.2% F1@70 production accuracy, handwriting erasure, cross-page question stitching, LaTeX / Word (OMML) export, and on-premise GPU clusters, see https://examslice.cc/compare or contact ooxpage@gmail.com.
+For 97.7% F1@50 / 96.2% F1@70 production accuracy (26/26 hard STEM & handwritten recall), handwriting erasure, cross-page question stitching, Typst A3 PDF & native OMML Word export, native PDFium multi-page OMR grading (100% skew/shadow/erasure accuracy), PG19+FTS5 school question banks (6.75ms cold on 20k items, 19k+ QPS), live WebSocket 2D/3D STEM whiteboards, and on-premise K-12 multi-role deployments, see https://examslice.cc/compare or contact ooxpage@gmail.com.

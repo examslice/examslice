@@ -133,12 +133,13 @@ Evaluated on the identical 12-page multi-subject validation set (`ccace/chinese-
 | Interactive box editor & PNG / JSON export | ✓ | ✓ |
 | Ultra-tall stitched screenshot auto-slicing | ✕ | ✓ |
 | Camera paper crop, perspective deskew & lighting enhance | ✕ | ✓ |
-| 8B SoM LoRA VLM + strong VLM Refiner | ✕ | ✓ |
-| Irregular magazine cards & long Chinese passages | ✕ | ✓ |
-| Cross-page PDF question stitching | ✕ | ✓ |
-| Heavy handwriting erasure | ✕ | ✓ |
-| LaTeX formulas, tables & editable Word (OMML) | ✕ | ✓ |
-| 200+ page batch queue & answer-sheet backfill | ✕ | ✓ |
+| 8B SoM LoRA VLM + strong VLM Refiner (handwritten & STEM) | ✕ | ✓ |
+| Cross-page PDF stitching & answer-sheet backfill | ✕ | ✓ |
+| Heavy handwriting erasure & AI batch grading | ✕ | ✓ |
+| Typst A3 PDF, native OMML Word & wrong-book export | ✕ | ✓ |
+| Multi-page PDF OMR grading (`100%` skew/shadow/erasure) | ✕ | ✓ |
+| PG19 + FTS5 bank (`6.75ms` cold on 20k items, `19k+ QPS`) | ✕ | ✓ |
+| Live WebSocket whiteboard + 2D/3D STEM & K-12 multi-role suite | ✕ | ✓ |
 | License | `Apache-2.0` | Commercial / API |
 
 > **Open-Source Scope & Limitations**: ExamSlice Open Source (`0 VLM`, `3.35 MB`) is optimized for clean single-page exam images and multi-page PDFs. It does **not** include ultra-tall stitched screenshot auto-slicing (single-page models resize inputs to `800–960px`), camera perspective deskew / handwriting erasure, VLM semantic refiner for complex long reading passages / irregular magazine cards, cross-page question stitching, or LaTeX / Word (OMML) export — all of which are provided in **Spilt Commercial Pro** ([full comparison](./docs/editions-comparison.md)).
