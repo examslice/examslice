@@ -81,3 +81,23 @@ To eliminate fixed 1-column/2-column heuristics and solve hierarchical grouping 
 ### Live Browser WebGPU Verification (NVIDIA Ampere, 106-Page 2-Column Math Workbook PDF)
 - **End-to-end warm page latency**: **~1.13 s/page** (`layout_detect: 342 ms`, `ocr_det: 89 ms`, `ocr_rec: 661 ms`, `neural_grouper: 39 ms`, all running on native `webgpu` backend).
 - **Zero-rule hierarchy generalization**: Correctly detected unseen workbook section headers (`一题两用`, `知识点一`, `能力提升题`), nested `(1)/(2)/(3)` sub-questions inside parent questions, and split cross-column questions into per-column bboxes without any workbook keyword rules.
+
+---
+
+## 5. End-to-End Zero-Overlap OOD Generalization (`v0.1.2 / v0.5`, Browser ONNX Parity)
+
+To measure **true end-to-end generalization** (raw pixels → browser `PP-DocLayout-Plus-L` → `PP-OCRv5` → compiled `@examslice/core` → `3.35 MB` `v0.5` Pure-2D ONNX grouper → `@examslice/webgpu` decoder, with `0%` train/eval overlap enforced by `--exclude-train-jsonl`), we evaluated on the strictly unseen **16-page human-verified multi-subject blind set** (`gt_test_pack`, 4 Math / 4 Physics / 4 Chinese / 4 English) using symmetric **Hierarchy-Fair** scoring (`material + question + cross-column` segments, `scripts/eval-generalization.py`):
+
+| Metric (16 Unseen Human-GT Pages, `0/16` Overlap) | ExamSlice Open Source `v0.1.2` (`3.35 MB` Local) | Reference: Spilt Commercial Pro (`qwen4-max` VLM) |
+| :--- | :---: | :---: |
+| **Hierarchy-Fair `F1@50`** | **67.9%** | **86.5%** |
+| **Hierarchy-Fair `F1@70` (Strict)** | **60.6%** | **86.5%** |
+| **Miss Rate (Lower Better)** | **21.1%** | **9.9%** |
+| **Zero-Edit Page Rate (@70)** | **37.5%** | **68.8%** |
+| Math (`4` unseen pages, `Hier F1@70`) | **94.7%** (`100% @50`, `0% miss`) | **100.0%** |
+| Physics (`4` unseen pages, `Hier F1@70`) | **91.9%** | **100.0%** |
+| Chinese (`4` unseen pages, `Hier F1@70`) | 46.2% | 52.6% |
+| English (`4` unseen pages, `Hier F1@70`) | 23.5% | **94.1%** |
+| Median Latency | **3.2 s** *(CPU)* / **~1.2 s** *(WebGPU)* | 14.1 s *(Cloud)* |
+
+> **Open-Core Tiering Summary**: ExamSlice Open Source `v0.1.2` delivers **91.9%–94.7% strict `F1@70`** on unseen STEM exams completely offline in the browser, while complex long-passage reading comprehension (English `94.1%` vs `23.5%`), handwriting erasure, and high-volume zero-edit batch ingestion (`68.8%` vs `37.5%`) remain the clear advantage of Commercial Pro VLM pipelines.

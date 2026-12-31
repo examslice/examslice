@@ -5,6 +5,20 @@ All notable changes to **ExamSlice** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.2] - 2026-12-31
+
+### Added
+- **Browser In-Domain Pure-2D Grouper (`v0.5`, 3.35 MB)**: Retrained with `maybe_augment_reading_passage()` multi-paragraph reading augmentation, boosted `B_MATERIAL / I_MATERIAL` class weighting, and `83` additional zero-overlap browser-domain reading & 65/35 workbook pages (`98.73%` shuffled 2D reading-order accuracy, `99.33%` on synthetic multi-column layouts, `88.30%` `bQ_F1`; weights live on both Hugging Face and ModelScope with SHA-256 verification).
+- **Unified OOD Generalization & Hierarchy-Fair Benchmark (`scripts/eval-generalization.py`)**: End-to-end browser-parity evaluator with built-in train/eval leakage auditing (`--exclude-train-jsonl`), 5-metric generalization profile (`F1@50`, `F1@70`, `Miss Rate`, `Zero-Edit@70`, `P10`), `Δ_OOD` decay, and symmetric hierarchy-fair scoring (`material + question + cross-column` segments).
+
+### Fixed
+- **Single-Row MCQ Option Fake-Column Prevention (`@examslice/core`)**: `findVerticalCuts` now requires each column partition to contain `>= 2` vertically distinct rows (`countDistinctVerticalRows`), stopping Recursive XY-Cut from slicing a single horizontal row of `A. / B. / C. / D.` options into fake columns (`col=2/3/5/6/7/8`).
+- **Reading-Passage Anti-Oversplit & Question Promotion (`@examslice/webgpu`)**: Explicitly numbered Arabic questions (`24. What...`) inside `I_MATERIAL` are promoted to `B_QUESTION`, while unnumbered prose paragraphs sandwiched inside a reading passage, dialogue continuations, and `[注]` footnotes stay unified inside their parent `material`/`question` node.
+
+### Verified Zero-Overlap Blind Gains (`v0.4 → v0.5`, 0% Train Overlap)
+- **49-Page Locked 5-Domain Blind Set**: Flat `F1@50: 50.7% → 57.3% (+6.6%)`, `F1@70: 42.5% → 49.0% (+6.5%)`, `Miss Rate: 37.6% → 26.4% (-11.2%)`; Chinese long-reading `F1@70: 38.9% → 52.0% (+13.1%)`.
+- **16-Page Human-Verified Blind Set (Hierarchy-Fair)**: Math `94.7% F1@70` (`100% F1@50`, `0% miss`), Physics `91.9% F1@70`, overall `67.9% F1@50 / 60.6% F1@70` at `3.2 s/page` on CPU.
+
 ## [0.1.1] - 2026-12-31
 
 ### Added
