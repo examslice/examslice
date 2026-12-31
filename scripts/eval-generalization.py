@@ -450,7 +450,9 @@ def call_pro_api(
         "pipelineId": "pipeline_c_paddle",
         "options": {
             "attributionMode": attribution_mode,
+            "enablePaperCrop": False,
             "enableDeskew": False,
+            "autoTranscribeHighRisk": False,
         },
     }).encode("utf-8")
     headers = {"Content-Type": "application/json"}
