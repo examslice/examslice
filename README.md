@@ -131,6 +131,8 @@ Evaluated on the identical 12-page multi-subject validation set (`ccace/chinese-
 | 2/3-column, 65/35 & 1+2 mixed layouts | ✓ | ✓ |
 | Cross-column multi-segment `bboxes` & figure crops | ✓ | ✓ |
 | Interactive box editor & PNG / JSON export | ✓ | ✓ |
+| Ultra-tall stitched screenshot auto-slicing | ✕ | ✓ |
+| Camera paper crop, perspective deskew & lighting enhance | ✕ | ✓ |
 | 8B SoM LoRA VLM + strong VLM Refiner | ✕ | ✓ |
 | Irregular magazine cards & long Chinese passages | ✕ | ✓ |
 | Cross-page PDF question stitching | ✕ | ✓ |
@@ -138,6 +140,8 @@ Evaluated on the identical 12-page multi-subject validation set (`ccace/chinese-
 | LaTeX formulas, tables & editable Word (OMML) | ✕ | ✓ |
 | 200+ page batch queue & answer-sheet backfill | ✕ | ✓ |
 | License | `Apache-2.0` | Commercial / API |
+
+> **Open-Source Scope & Limitations**: ExamSlice Open Source (`0 VLM`, `3.35 MB`) is optimized for clean single-page exam images and multi-page PDFs. It does **not** include ultra-tall stitched screenshot auto-slicing (single-page models resize inputs to `800–960px`), camera perspective deskew / handwriting erasure, VLM semantic refiner for complex long reading passages / irregular magazine cards, cross-page question stitching, or LaTeX / Word (OMML) export — all of which are provided in **Spilt Commercial Pro** ([full comparison](./docs/editions-comparison.md)).
 
 ---
 

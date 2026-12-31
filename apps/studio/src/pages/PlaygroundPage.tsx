@@ -22,6 +22,7 @@ import {
   type SliceProgressEvent,
 } from "examslice";
 import {
+  AlertTriangle,
   ChevronLeft,
   ChevronRight,
   Cpu,
@@ -55,7 +56,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { CodeBlock } from "../components/CodeBlock.js";
 import { useStudio } from "../context/StudioContext.js";
 import { downloadBlob, exportQuestionCropPng } from "../cropUtils.js";
@@ -111,7 +112,9 @@ function toStructureOnlyJson(
   }));
 }
 
-async function decodeImageFile(file: File): Promise<RenderedPageAsset> {
+async function decodeImageFile(
+  file: File,
+): Promise<{ asset: RenderedPageAsset; naturalWidth: number; naturalHeight: number }> {
   const url = URL.createObjectURL(file);
   const img = new Image();
   img.src = url;
@@ -120,30 +123,43 @@ async function decodeImageFile(file: File): Promise<RenderedPageAsset> {
     img.onerror = () => reject(new Error("Failed to decode image file"));
   });
 
+  const naturalWidth = img.naturalWidth;
+  const naturalHeight = img.naturalHeight;
   const maxSide = 1800;
-  const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
-  const width = Math.max(1, Math.round(img.naturalWidth * scale));
-  const height = Math.max(1, Math.round(img.naturalHeight * scale));
+  const scale = Math.min(1, maxSide / Math.max(naturalWidth, naturalHeight));
+  const width = Math.max(1, Math.round(naturalWidth * scale));
+  const height = Math.max(1, Math.round(naturalHeight * scale));
 
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Canvas 2D context unavailable");
+  if (!ctx) {
+    URL.revokeObjectURL(url);
+    throw new Error("Canvas 2D context unavailable");
+  }
   ctx.drawImage(img, 0, 0, width, height);
   const imageData = ctx.getImageData(0, 0, width, height);
   const jpegDataUrl = canvas.toDataURL("image/jpeg", 0.88);
   URL.revokeObjectURL(url);
 
   return {
-    pageIndex: 0,
-    label: file.name,
-    previewUrl: jpegDataUrl,
-    jpegDataUrl,
-    imageData,
-    width,
-    height,
+    asset: {
+      pageIndex: 0,
+      label: file.name,
+      previewUrl: jpegDataUrl,
+      jpegDataUrl,
+      imageData,
+      width,
+      height,
+    },
+    naturalWidth,
+    naturalHeight,
   };
+}
+
+function isUltraTallScreenshot(width: number, height: number): boolean {
+  return width > 0 && height >= 3000 && height / width >= 2.6;
 }
 
 const VALID_SAMPLES: readonly DemoSampleId[] = [
@@ -155,7 +171,7 @@ const VALID_SAMPLES: readonly DemoSampleId[] = [
 ];
 
 export function PlaygroundPage() {
-  const { locale, copy, capability } = useStudio();
+  const { locale, copy, capability, localizedPath } = useStudio();
   const [searchParams] = useSearchParams();
   const workerRef = useRef<StudioWorkerClient | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
@@ -206,6 +222,9 @@ export function PlaygroundPage() {
   const [running, setRunning] = useState<boolean>(false);
   const [progress, setProgress] = useState<SliceProgressEvent | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [ultraTallWarning, setUltraTallWarning] = useState<{ width: number; height: number } | null>(
+    null,
+  );
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -306,6 +325,7 @@ export function PlaygroundPage() {
   const loadSample = (sampleId: DemoSampleId, autoSlice = true) => {
     if (running) return;
     setErrorMsg(null);
+    setUltraTallWarning(null);
     setSelectedIds([]);
     setCollapsedIds(new Set());
     setActiveSample(sampleId);
@@ -323,6 +343,7 @@ export function PlaygroundPage() {
     if (running) return;
     try {
       setErrorMsg(null);
+      setUltraTallWarning(null);
       setSelectedIds([]);
       setCollapsedIds(new Set());
       setActiveSample(null);
@@ -338,10 +359,14 @@ export function PlaygroundPage() {
         setRunning(false);
         setProgress(null);
       } else {
-        const asset = await decodeImageFile(file);
+        const { asset, naturalWidth, naturalHeight } = await decodeImageFile(file);
         const nextSlots: PageSlot[] = [{ asset, result: null, nodes: [] }];
         setPages(nextSlots);
         setActivePageIdx(0);
+        if (isUltraTallScreenshot(naturalWidth, naturalHeight)) {
+          setUltraTallWarning({ width: naturalWidth, height: naturalHeight });
+          return;
+        }
         void runSliceOnSlots(nextSlots, [0]);
       }
     } catch (err) {
@@ -868,6 +893,25 @@ export function PlaygroundPage() {
               />
             </div>
           ) : null}
+        </div>
+      ) : null}
+
+      {ultraTallWarning ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/25 bg-amber-50 px-4 py-2 text-xs text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="size-3.5 shrink-0 text-amber-600" />
+            <span>
+              {locale === "zh"
+                ? `检测到超长拼接截图（${ultraTallWarning.width} × ${ultraTallWarning.height}）。开源版为单页端侧模型，不支持超长图自动拆页；请先拆分为单页图片或转 PDF 上传。`
+                : `Ultra-tall stitched image detected (${ultraTallWarning.width} × ${ultraTallWarning.height}). The open-source single-page engine does not auto-slice long screenshots — please split into single pages or upload a PDF.`}
+            </span>
+          </div>
+          <Link
+            to={localizedPath("/compare")}
+            className="shrink-0 font-semibold text-primary underline-offset-4 hover:underline"
+          >
+            {locale === "zh" ? "了解商用版自动拆页 →" : "See Commercial Pro auto-slicing →"}
+          </Link>
         </div>
       ) : null}
 

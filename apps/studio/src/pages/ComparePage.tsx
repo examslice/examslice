@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowRight, Check, Copy, Mail, MessageCircle, Sparkles, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, Check, Copy, Mail, MessageCircle, Sparkles, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -64,6 +64,18 @@ const MATRIX_ROWS: readonly MatrixRow[] = [
     pro: true,
   },
   {
+    labelZh: "超长拼接长图自动空白带拆页（微信/手机多页长图）",
+    labelEn: "Ultra-tall stitched screenshot auto-slicing",
+    open: false,
+    pro: true,
+  },
+  {
+    labelZh: "拍照纸张裁切、透视展平、倾斜矫正与光照增强",
+    labelEn: "Paper crop, perspective deskew & lighting enhance",
+    open: false,
+    pro: true,
+  },
+  {
     labelZh: "8B SoM LoRA VLM + 强视觉模型复核",
     labelEn: "8B SoM LoRA VLM + strong VLM Refiner",
     open: false,
@@ -106,6 +118,41 @@ const MATRIX_ROWS: readonly MatrixRow[] = [
     pro: { zh: "商业授权 / API", en: "Commercial / API" },
   },
 ];
+
+const OSS_LIMITATIONS = [
+  {
+    titleZh: "不支持超长拼接长图",
+    titleEn: "No ultra-tall stitched screenshots",
+    descZh:
+      "单页端侧模型会将输入缩放到 800–960px，多页微信/手机长截图会严重压扁失真。需先按页裁剪或转 PDF，或使用商用版空白带自动拆页。",
+    descEn:
+      "Single-page on-device models resize inputs to 800–960px, crushing multi-page stitched screenshots. Split pages first or use Commercial Pro auto-slicing.",
+  },
+  {
+    titleZh: "无拍照展平与手写擦除",
+    titleEn: "No perspective deskew or handwriting erasure",
+    descZh:
+      "适合清晰 PDF 渲染页与平拍扫描卷；重度倾斜、纸张褶皱、阴影反光及大面积手写/红批会干扰框精度，需商用版预处理与 AI 去手写。",
+    descEn:
+      "Built for clean PDFs and flat scans. Heavy skew, shadows, crumpled paper, and dense handwriting require Commercial Pro preprocessing & erasure.",
+  },
+  {
+    titleZh: "零 VLM 语义理解上限",
+    titleEn: "Geometry-first (0 VLM) semantic ceiling",
+    descZh:
+      "3.35 MB 纯 2D 图网络依赖版面排布与常见题号，遇到复杂语文/英语长阅读材料归属、无题号段落或异形杂志卡片时需人工微调或商用 VLM 复核。",
+    descEn:
+      "The 3.35 MB Pure-2D grouper relies on geometry & standard numbering; complex reading passages, unnumbered blocks & magazine layouts need Pro VLM.",
+  },
+  {
+    titleZh: "仅逐页输出框坐标与切图",
+    titleEn: "Per-page boxes & crops only",
+    descZh:
+      "不做整卷跨页续题自动拼接、LaTeX 公式/表格结构化、可编辑 Word (OMML) 导出、尾页答案回填与 200+ 页并发断点续跑队列。",
+    descEn:
+      "Each page is sliced independently without cross-page question stitching, LaTeX/Word (OMML) transcription, answer-sheet backfill, or batch queues.",
+  },
+] as const;
 
 function MatrixCell({
   value,
@@ -285,6 +332,36 @@ export function ComparePage() {
                 <span className="text-foreground">{item.open}</span>
                 <span className="text-primary">{item.pro}</span>
               </div>
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      {/* Open-Source Scope & Limitations */}
+      <Card className="overflow-hidden border-amber-500/25 bg-amber-50/30 dark:bg-amber-950/10">
+        <div className="flex items-center justify-between border-b border-amber-500/20 bg-amber-500/8 px-4 py-2.5 text-xs">
+          <span className="inline-flex items-center gap-1.5 font-semibold text-amber-900 dark:text-amber-200">
+            <AlertTriangle className="size-3.5 text-amber-600" />
+            {locale === "zh"
+              ? "开源版适用边界（以下场景建议升级商用版）"
+              : "Open-Source Scope & Limitations (When to Upgrade to Pro)"}
+          </span>
+          <span className="hidden font-mono text-[11px] text-amber-700/80 sm:inline">
+            {locale === "zh" ? "标准单页 PDF / 清晰扫描件优先" : "Best for clean single-page scans & PDFs"}
+          </span>
+        </div>
+        <div className="grid grid-cols-1 divide-y divide-amber-500/15 sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+          {OSS_LIMITATIONS.map((item, idx) => (
+            <div
+              key={item.titleEn}
+              className={idx >= 2 ? "space-y-1 p-4 sm:border-t sm:border-amber-500/15" : "space-y-1 p-4"}
+            >
+              <div className="text-xs font-semibold text-foreground">
+                {locale === "zh" ? item.titleZh : item.titleEn}
+              </div>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                {locale === "zh" ? item.descZh : item.descEn}
+              </p>
             </div>
           ))}
         </div>
