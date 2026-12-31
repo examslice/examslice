@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import statistics
 import subprocess
 import sys
@@ -136,6 +137,182 @@ def match_boxes_greedy(gt_boxes: list[list[float]], pred_boxes: list[list[float]
     return len(matched_ious), matched_ious
 
 
+_NUMBERED_Q_LABEL_RE = re.compile(
+    r"^\s*(?:第\s*\d{1,3}\s*题|\d{1,3}\s*[.、．)）(（]|Q\s*\d+|上题|第\s*\d+\s*题[（(]续[)）])",
+    re.IGNORECASE,
+)
+
+
+def _node_is_numbered_question(node: dict[str, Any]) -> bool:
+    if node.get("nodeType") != "question":
+        return False
+    lbl = str(node.get("label") or "").strip()
+    txt = str(node.get("text") or node.get("stemMarkdown") or node.get("contentMarkdown") or "").strip()
+    # Explicitly numbered label (`第25题`, `25.`) or numbered stem text (`25. What...`),
+    # NEVER an unnumbered prose fragment (`Q2` auto-label with unnumbered body).
+    if re.match(r"^\s*第\s*\d{1,3}\s*题", lbl):
+        return True
+    if re.match(r"^\s*\d{1,3}\s*[.、．)）(（【\[]", txt):
+        return True
+    return bool(re.match(r"^\s*(?:第\s*\d{1,3}\s*题[（(]续[)）]|上题[（(]续[)）])", lbl))
+
+
+def _scale_node_segments(
+    node: dict[str, Any], from_w: float, from_h: float, to_w: float, to_h: float
+) -> tuple[list[list[float]], list[float] | None]:
+    """Returns (per_column_segments, full_union_box) scaled to GT coordinates."""
+    raw_bbs = [b for b in (node.get("bboxes") or []) if isinstance(b, list) and len(b) == 4]
+    raw_figs = [b for b in (node.get("figureBboxes") or []) if isinstance(b, list) and len(b) == 4]
+    bbs = scale_boxes(raw_bbs, from_w, from_h, to_w, to_h)
+    figs = scale_boxes(raw_figs, from_w, from_h, to_w, to_h)
+    if not bbs and figs:
+        u = union_boxes(figs)
+        return ([u] if u else []), u
+    if not bbs:
+        return [], None
+    # Attach each figure bbox to its horizontally nearest column segment
+    segs = [list(b) for b in bbs]
+    for fb in figs:
+        fcx = 0.5 * (fb[0] + fb[2])
+        best_i = min(range(len(segs)), key=lambda i: abs(0.5 * (segs[i][0] + segs[i][2]) - fcx))
+        segs[best_i] = union_boxes([segs[best_i], fb]) or segs[best_i]
+    # Keep distinct per-column segments only when they are horizontally disjoint (cross-column)
+    disjoint_segs: list[list[float]] = []
+    for seg in sorted(segs, key=lambda b: b[0]):
+        if disjoint_segs:
+            prev = disjoint_segs[-1]
+            x_inter = min(prev[2], seg[2]) - max(prev[0], seg[0])
+            min_w = max(min(prev[2] - prev[0], seg[2] - seg[0]), 1.0)
+            if x_inter / min_w >= 0.20:
+                disjoint_segs[-1] = union_boxes([prev, seg]) or prev
+                continue
+        disjoint_segs.append(seg)
+    full_u = union_boxes(disjoint_segs)
+    return disjoint_segs, full_u
+
+
+def extract_flat_question_boxes(
+    nodes: list[dict[str, Any]], from_w: float, from_h: float, to_w: float, to_h: float
+) -> list[list[float]]:
+    boxes: list[list[float]] = []
+
+    def walk(ns: list[dict[str, Any]]) -> None:
+        for nd in ns:
+            if nd.get("nodeType") == "question":
+                _, u = _scale_node_segments(nd, from_w, from_h, to_w, to_h)
+                if u:
+                    boxes.append(u)
+            walk(nd.get("children") or [])
+
+    walk(nodes)
+    return boxes
+
+
+def extract_hierarchy_fair_boxes(
+    nodes: list[dict[str, Any]],
+    from_w: float,
+    from_h: float,
+    to_w: float,
+    to_h: float,
+    gt_boxes: list[list[float]],
+) -> list[list[float]]:
+    """Symmetric hierarchy-fair box extraction for BOTH Open-Source and Commercial Pro trees.
+
+    Resolves 3 known granularity mismatches without ever rewarding phantom oversplits:
+      1. Pure-reading / standalone `material` nodes are included (e.g. 2-col novel pages with 0 Qs).
+      2. Genuine cross-column `question`/`material` nodes with >=2 horizontally disjoint per-column
+         `bboxes` are expanded into per-column segments when GT annotated columns separately.
+      3. Reading-comprehension composite GT boxes (e.g. CCACE boxing `[Material + Q21..Q23]` or
+         `[Q25..Q27]` as 1 box) allow collapsing ONLY `material` + explicitly numbered questions
+         (NEVER unnumbered prose fragments!) when a single GT box strictly encloses them
+         (`IoA >= 0.70` each and `IoU(union, gt) >= 0.65`).
+    """
+    units: list[dict[str, Any]] = []
+
+    def walk(ns: list[dict[str, Any]], sec_idx: int) -> None:
+        cur_sec = sec_idx
+        for nd in ns:
+            nt = nd.get("nodeType")
+            if nt == "section":
+                cur_sec += 1
+                walk(nd.get("children") or [], cur_sec)
+                continue
+            if nt in ("material", "question"):
+                segs, full_u = _scale_node_segments(nd, from_w, from_h, to_w, to_h)
+                if full_u is not None:
+                    # Decide union vs per-column segments ONLY for genuine multi-column nodes
+                    chosen_boxes = [full_u]
+                    if len(segs) >= 2 and gt_boxes:
+                        best_union_iou = max((bbox_iou(full_u, g) for g in gt_boxes), default=0.0)
+                        seg_tp, _ = match_boxes_greedy(gt_boxes, segs, 0.50)
+                        if seg_tp >= 2 and best_union_iou < 0.70:
+                            chosen_boxes = segs
+                        elif len(segs) == 2 and best_union_iou < 0.50:
+                            # Also check if each column segment sits cleanly inside a distinct GT box
+                            matched_gs = {
+                                max(range(len(gt_boxes)), key=lambda gi: bbox_iou(s, gt_boxes[gi]))
+                                for s in segs
+                                if max((bbox_iou(s, g) for g in gt_boxes), default=0.0) >= 0.50
+                            }
+                            if len(matched_gs) >= 2:
+                                chosen_boxes = segs
+                    for seg_b in chosen_boxes:
+                        units.append({
+                            "id": str(nd.get("id") or ""),
+                            "nodeType": nt,
+                            "secIdx": cur_sec,
+                            "sharedRefIds": list(nd.get("sharedRefIds") or []),
+                            "numbered": _node_is_numbered_question(nd),
+                            "box": seg_b,
+                        })
+            walk(nd.get("children") or [], cur_sec)
+
+    walk(nodes, 0)
+    if not units:
+        return []
+
+    has_questions = any(u["nodeType"] == "question" for u in units)
+
+    # Step A: Check whether any single GT box strictly encloses a reading-comprehension cluster
+    # (`material` + numbered questions, or >=2 consecutive numbered questions).
+    consumed: set[int] = set()
+    final_boxes: list[list[float]] = []
+
+    for g in gt_boxes:
+        enclosed = [
+            i for i, u in enumerate(units)
+            if i not in consumed
+            and (u["nodeType"] == "material" or u["numbered"])
+            and bbox_ioa(u["box"], g) >= 0.70
+        ]
+        if len(enclosed) >= 2:
+            # Verify enclosed indices form a contiguous reading cluster (no unconsumed numbered Q in between)
+            span_ok = all(
+                (j in enclosed) or (units[j]["nodeType"] != "question" and not units[j]["numbered"])
+                for j in range(enclosed[0], enclosed[-1] + 1)
+            )
+            merged_u = union_boxes([units[i]["box"] for i in enclosed])
+            if span_ok and merged_u is not None and bbox_iou(merged_u, g) >= 0.65:
+                for i in enclosed:
+                    consumed.add(i)
+                final_boxes.append(merged_u)
+
+    # Step B: Emit all remaining unconsumed units.
+    # Keep unconsumed `question` units unconditionally (so phantom oversplits ALWAYS penalize F1!).
+    # Keep unconsumed `material` units if the page has 0 questions (pure reading page) OR the
+    # material itself matches a GT box (IoU >= 0.50).
+    for i, u in enumerate(units):
+        if i in consumed:
+            continue
+        if u["nodeType"] == "question":
+            final_boxes.append(u["box"])
+        elif u["nodeType"] == "material":
+            if (not has_questions) or any(bbox_iou(u["box"], g) >= 0.50 for g in gt_boxes):
+                final_boxes.append(u["box"])
+
+    return final_boxes
+
+
 @dataclass
 class PageEvalMetrics:
     page_id: str
@@ -152,6 +329,15 @@ class PageEvalMetrics:
     zero_edit_70: bool
     mean_iou_50: float
     latency_ms: float
+    # Hierarchy-fair metrics (material + numbered reading groups + cross-column segments)
+    hier_pred_count: int = 0
+    hier_tp50: int = 0
+    hier_tp70: int = 0
+    hier_f1_50: float = 0.0
+    hier_f1_70: float = 0.0
+    hier_miss_rate: float = 0.0
+    hier_zero_edit_50: bool = False
+    hier_zero_edit_70: bool = False
 
 
 def score_page(
@@ -161,22 +347,32 @@ def score_page(
     gt_boxes: list[list[float]],
     pred_boxes: list[list[float]],
     latency_ms: float,
+    hier_pred_boxes: list[list[float]] | None = None,
 ) -> PageEvalMetrics:
     gt_n = len(gt_boxes)
     pr_n = len(pred_boxes)
     tp50, ious50 = match_boxes_greedy(gt_boxes, pred_boxes, 0.50)
     tp70, _ = match_boxes_greedy(gt_boxes, pred_boxes, 0.70)
 
-    def _f1(tp: int) -> float:
-        denom = gt_n + pr_n
+    def _f1(tp: int, pn: int) -> float:
+        denom = gt_n + pn
         return (2.0 * tp / denom) if denom > 0 else 1.0
 
-    f1_50 = _f1(tp50)
-    f1_70 = _f1(tp70)
+    f1_50 = _f1(tp50, pr_n)
+    f1_70 = _f1(tp70, pr_n)
     miss_rate = (gt_n - tp50) / gt_n if gt_n > 0 else 0.0
     zero_edit_50 = (gt_n == pr_n == tp50)
     zero_edit_70 = (gt_n == pr_n == tp70)
     mean_iou = (sum(ious50) / len(ious50)) if ious50 else 0.0
+
+    hb = hier_pred_boxes if hier_pred_boxes is not None else pred_boxes
+    h_n = len(hb)
+    htp50, _ = match_boxes_greedy(gt_boxes, hb, 0.50)
+    htp70, _ = match_boxes_greedy(gt_boxes, hb, 0.70)
+    hf1_50 = _f1(htp50, h_n)
+    hf1_70 = _f1(htp70, h_n)
+    hmiss = (gt_n - htp50) / gt_n if gt_n > 0 else 0.0
+
     return PageEvalMetrics(
         page_id=page_id,
         domain=domain,
@@ -192,6 +388,14 @@ def score_page(
         zero_edit_70=zero_edit_70,
         mean_iou_50=round(mean_iou, 4),
         latency_ms=round(latency_ms, 1),
+        hier_pred_count=h_n,
+        hier_tp50=htp50,
+        hier_tp70=htp70,
+        hier_f1_50=round(hf1_50, 4),
+        hier_f1_70=round(hf1_70, 4),
+        hier_miss_rate=round(hmiss, 4),
+        hier_zero_edit_50=(gt_n == h_n == htp50),
+        hier_zero_edit_70=(gt_n == h_n == htp70),
     )
 
 
@@ -215,10 +419,23 @@ def aggregate_metrics(pages: list[PageEvalMetrics]) -> dict[str, Any]:
     zero_edit_50 = sum(1 for p in pages if p.zero_edit_50) / len(pages)
     zero_edit_70 = sum(1 for p in pages if p.zero_edit_70) / len(pages)
 
-    # P10 worst-case page F1@70 (mean of worst 10% pages, min 1 page)
     sorted_f1_70 = sorted(p.f1_70 for p in pages)
     tail_k = max(1, math.ceil(len(sorted_f1_70) * 0.10))
     p10_f1_70 = sum(sorted_f1_70[:tail_k]) / tail_k
+
+    # Hierarchy-fair aggregates
+    hpr_tot = sum(p.hier_pred_count for p in pages)
+    htp50 = sum(p.hier_tp50 for p in pages)
+    htp70 = sum(p.hier_tp70 for p in pages)
+    hf1_50 = 2 * htp50 / max(gt_tot + hpr_tot, 1)
+    hf1_70 = 2 * htp70 / max(gt_tot + hpr_tot, 1)
+    hp70 = htp70 / max(hpr_tot, 1)
+    hr70 = htp70 / max(gt_tot, 1)
+    hmiss = (gt_tot - htp50) / max(gt_tot, 1)
+    hze50 = sum(1 for p in pages if p.hier_zero_edit_50) / len(pages)
+    hze70 = sum(1 for p in pages if p.hier_zero_edit_70) / len(pages)
+    sorted_hf1_70 = sorted(p.hier_f1_70 for p in pages)
+    hp10 = sum(sorted_hf1_70[:tail_k]) / tail_k
 
     latencies = [p.latency_ms for p in pages if p.latency_ms > 0]
     med_ms = statistics.median(latencies) if latencies else 0.0
@@ -237,6 +454,15 @@ def aggregate_metrics(pages: list[PageEvalMetrics]) -> dict[str, Any]:
         "zeroEditRate50": round(zero_edit_50, 4),
         "zeroEditRate70": round(zero_edit_70, 4),
         "p10WorstF1_70": round(p10_f1_70, 4),
+        "hierPredUnits": hpr_tot,
+        "hierF1_50": round(hf1_50, 4),
+        "hierF1_70": round(hf1_70, 4),
+        "hierPrecision_70": round(hp70, 4),
+        "hierRecall_70": round(hr70, 4),
+        "hierMissRate": round(hmiss, 4),
+        "hierZeroEditRate50": round(hze50, 4),
+        "hierZeroEditRate70": round(hze70, 4),
+        "hierP10WorstF1_70": round(hp10, 4),
         "medianLatencyMs": round(med_ms, 1),
     }
 
@@ -415,27 +641,16 @@ class ExamSliceOssRunner:
             "orderLogits": np.asarray(out_map["order_logits"], dtype=np.float32).ravel().tolist() if "order_logits" in out_map else None,
         })
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
-        return dec["predQuestionBoxes"], w, h, elapsed_ms
+        return dec.get("nodes") or [], w, h, elapsed_ms
 
 
-def load_pro_pred_from_run(run_json_path: Path) -> tuple[list[list[float]], int, int, float]:
+def load_pro_pred_from_run(run_json_path: Path) -> tuple[list[dict[str, Any]], int, int, float]:
     d = json.loads(run_json_path.read_text(encoding="utf-8"))
     w = int(d.get("imageWidth") or 1)
     h = int(d.get("imageHeight") or 1)
-    boxes: list[list[float]] = []
-
-    def walk(nodes: list[dict[str, Any]]) -> None:
-        for nd in nodes:
-            if nd.get("nodeType") == "question":
-                u = union_boxes(list(nd.get("bboxes") or []) + list(nd.get("figureBboxes") or []))
-                if u:
-                    boxes.append(u)
-            walk(nd.get("children") or [])
-
-    walk(d.get("nodes") or [])
     m = d.get("metrics") or {}
     ms = float(m.get("totalDurationMs") or m.get("totalMs") or 0.0)
-    return boxes, w, h, ms
+    return list(d.get("nodes") or []), w, h, ms
 
 
 def call_pro_api(
@@ -443,7 +658,7 @@ def call_pro_api(
     sample_id: str,
     attribution_mode: str = "hybrid",
     bearer_token: str | None = None,
-) -> tuple[list[list[float]], int, int, float]:
+) -> tuple[list[dict[str, Any]], int, int, float]:
     url = f"{pro_api_url.rstrip('/')}/api/v1/splits/run"
     body = json.dumps({
         "sampleId": sample_id,
@@ -466,18 +681,7 @@ def call_pro_api(
     data = payload.get("data") or payload
     w = int(data.get("imageWidth") or 1)
     h = int(data.get("imageHeight") or 1)
-    boxes: list[list[float]] = []
-
-    def walk(nodes: list[dict[str, Any]]) -> None:
-        for nd in nodes:
-            if nd.get("nodeType") == "question":
-                u = union_boxes(list(nd.get("bboxes") or []) + list(nd.get("figureBboxes") or []))
-                if u:
-                    boxes.append(u)
-            walk(nd.get("children") or [])
-
-    walk(data.get("nodes") or [])
-    return boxes, w, h, elapsed_ms
+    return list(data.get("nodes") or []), w, h, elapsed_ms
 
 
 def resolve_image_path(item: dict[str, Any], manifest_dir: Path, images_dir: Path | None) -> Path | None:
@@ -517,19 +721,20 @@ def format_markdown_report(
     else:
         lines.append("> Leakage audit: **0 overlapping pages** with training set (100% strictly unseen blind test).\n")
 
-    lines.append("## 1. Overall Generalization Comparison")
+    lines.append("## 1. Overall Generalization Comparison (Hierarchy-Fair Primary + Flat Reference)")
     lines.append("")
     lines.append("| Metric | ExamSlice Open Source (3.35 MB) | Spilt Commercial Pro (VLM) | Gap (Pro − OSS) |")
     lines.append("| :--- | :---: | :---: | :---: |")
     metric_rows = [
-        ("F1@50 (Loose)", "f1_50", True),
-        ("**F1@70 (Strict Boundary)**", "f1_70", True),
-        ("Precision@70", "precision_70", True),
-        ("Recall@70", "recall_70", True),
-        ("**Miss Rate (Lower Better)**", "missRate", True),
-        ("Zero-Edit Page Rate (@50)", "zeroEditRate50", True),
-        ("**Zero-Edit Page Rate (@70)**", "zeroEditRate70", True),
-        ("**P10 Worst-Case Page F1@70**", "p10WorstF1_70", True),
+        ("**Hierarchy-Fair F1@50** (`material+Q+cross-col`)", "hierF1_50", True),
+        ("**Hierarchy-Fair F1@70 (Strict)**", "hierF1_70", True),
+        ("Hierarchy-Fair Precision@70", "hierPrecision_70", True),
+        ("Hierarchy-Fair Recall@70", "hierRecall_70", True),
+        ("**Hierarchy-Fair Miss Rate (Lower Better)**", "hierMissRate", True),
+        ("**Hierarchy-Fair Zero-Edit Page Rate (@70)**", "hierZeroEditRate70", True),
+        ("**Hierarchy-Fair P10 Worst-Case Page F1@70**", "hierP10WorstF1_70", True),
+        ("Flat Question-Only F1@50 (ref)", "f1_50", True),
+        ("Flat Question-Only F1@70 (ref)", "f1_70", True),
         ("Median Latency (ms)", "medianLatencyMs", False),
     ]
     for label, key, is_pct in metric_rows:
@@ -544,29 +749,29 @@ def format_markdown_report(
             lines.append(f"| {label} | {o_s} | {p_s} | — |")
 
     if len(by_domain_oss) > 1:
-        lines.extend(["", "## 2. Per-Domain OOD Breakdown (`F1@70` / `Zero-Edit@70` / `P10`)", ""])
-        lines.append("| Domain | Pages | OSS F1@50 | OSS F1@70 | Pro F1@50 | Pro F1@70 | OSS Zero-Edit@70 | Pro Zero-Edit@70 | OSS P10 | Pro P10 |")
+        lines.extend(["", "## 2. Per-Domain OOD Breakdown (Hierarchy-Fair `F1@50` / `F1@70` / `Zero-Edit@70` / `P10`)", ""])
+        lines.append("| Domain | Pages | OSS Hier F1@50 | OSS Hier F1@70 | Pro Hier F1@50 | Pro Hier F1@70 | OSS Zero-Edit@70 | Pro Zero-Edit@70 | OSS P10 | Pro P10 |")
         lines.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
         for dom in sorted(by_domain_oss.keys()):
             o = by_domain_oss[dom]
             p = (by_domain_pro or {}).get(dom)
             lines.append(
-                f"| `{dom}` | {o['pages']} | {pct(o['f1_50'])} | {pct(o['f1_70'])} | "
-                f"{pct(p['f1_50']) if p else '—'} | {pct(p['f1_70']) if p else '—'} | "
-                f"{pct(o['zeroEditRate70'])} | {pct(p['zeroEditRate70']) if p else '—'} | "
-                f"{pct(o['p10WorstF1_70'])} | {pct(p['p10WorstF1_70']) if p else '—'} |"
+                f"| `{dom}` | {o['pages']} | {pct(o['hierF1_50'])} | {pct(o['hierF1_70'])} | "
+                f"{pct(p['hierF1_50']) if p else '—'} | {pct(p['hierF1_70']) if p else '—'} | "
+                f"{pct(o['hierZeroEditRate70'])} | {pct(p['hierZeroEditRate70']) if p else '—'} | "
+                f"{pct(o['hierP10WorstF1_70'])} | {pct(p['hierP10WorstF1_70']) if p else '—'} |"
             )
         ref_dom = id_domain if (id_domain and id_domain in by_domain_oss) else ("ccace_clean" if "ccace_clean" in by_domain_oss else None)
         if ref_dom:
             lines.extend(["", f"### OOD Drop `Δ_OOD` vs `{ref_dom}` (Lower Drop = Stronger Generalization)", ""])
-            lines.append("| Target OOD Domain | OSS Δ_OOD (F1@70) | Pro Δ_OOD (F1@70) |")
+            lines.append("| Target OOD Domain | OSS Δ_OOD (Hier F1@70) | Pro Δ_OOD (Hier F1@70) |")
             lines.append("| :--- | :---: | :---: |")
             for dom in sorted(by_domain_oss.keys()):
                 if dom == ref_dom:
                     continue
-                d_oss = (by_domain_oss[ref_dom]["f1_70"] - by_domain_oss[dom]["f1_70"]) * 100
+                d_oss = (by_domain_oss[ref_dom]["hierF1_70"] - by_domain_oss[dom]["hierF1_70"]) * 100
                 if by_domain_pro and ref_dom in by_domain_pro and dom in by_domain_pro:
-                    d_pro = f"{(by_domain_pro[ref_dom]['f1_70'] - by_domain_pro[dom]['f1_70']) * 100:+.1f}%"
+                    d_pro = f"{(by_domain_pro[ref_dom]['hierF1_70'] - by_domain_pro[dom]['hierF1_70']) * 100:+.1f}%"
                 else:
                     d_pro = "—"
                 lines.append(f"| `{dom}` | {d_oss:+.1f}% | {d_pro} |")
@@ -581,25 +786,25 @@ def format_markdown_report(
             p_zero = str(st["proZeroQ"]) if st.get("proPages", 0) > 0 else "—"
             lines.append(f"| `{dom}` | {st['pages']} | {o_avg} | {st['ossZeroQ']} | {p_avg} | {p_zero} |")
 
-    lines.extend(["", "## 3. Per-Subject Generalization (`F1@50` / `F1@70` / `Miss Rate`)", ""])
-    lines.append("| Subject | Pages | OSS F1@50 | OSS F1@70 | Pro F1@50 | Pro F1@70 | OSS Miss | Pro Miss |")
+    lines.extend(["", "## 3. Per-Subject Generalization (Hierarchy-Fair `F1@50` / `F1@70` / `Miss Rate`)", ""])
+    lines.append("| Subject | Pages | OSS Hier F1@50 | OSS Hier F1@70 | Pro Hier F1@50 | Pro Hier F1@70 | OSS Miss | Pro Miss |")
     lines.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
     for subj in sorted(by_subject_oss.keys()):
         o = by_subject_oss[subj]
         p = (by_subject_pro or {}).get(subj)
         lines.append(
-            f"| `{subj}` | {o['pages']} | {pct(o['f1_50'])} | {pct(o['f1_70'])} | "
-            f"{pct(p['f1_50']) if p else '—'} | {pct(p['f1_70']) if p else '—'} | "
-            f"{pct(o['missRate'])} | {pct(p['missRate']) if p else '—'} |"
+            f"| `{subj}` | {o['pages']} | {pct(o['hierF1_50'])} | {pct(o['hierF1_70'])} | "
+            f"{pct(p['hierF1_50']) if p else '—'} | {pct(p['hierF1_70']) if p else '—'} | "
+            f"{pct(o['hierMissRate'])} | {pct(p['hierMissRate']) if p else '—'} |"
         )
 
-    lines.extend(["", "## 4. Hardest Failure Pages (OSS Bottom-5 by `F1@70`)", ""])
-    lines.append("| Page ID | Domain | Subject | GT Qs | Pred Qs | F1@50 | F1@70 | Miss Rate |")
+    lines.extend(["", "## 4. Hardest Failure Pages (OSS Bottom-5 by Hierarchy-Fair `F1@70`)", ""])
+    lines.append("| Page ID | Domain | Subject | GT Units | OSS Units | Hier F1@50 | Hier F1@70 | Hier Miss |")
     lines.append("| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: |")
     for p in worst_oss[:5]:
         lines.append(
-            f"| `{p.page_id}` | `{p.domain}` | `{p.subject}` | {p.gt_count} | {p.pred_count} | "
-            f"{pct(p.f1_50)} | {pct(p.f1_70)} | {pct(p.miss_rate)} |"
+            f"| `{p.page_id}` | `{p.domain}` | `{p.subject}` | {p.gt_count} | {p.hier_pred_count} | "
+            f"{pct(p.hier_f1_50)} | {pct(p.hier_f1_70)} | {pct(p.hier_miss_rate)} |"
         )
     return "\n".join(lines) + "\n"
 
@@ -619,6 +824,7 @@ def main() -> None:
     parser.add_argument("--pro-mode", type=str, default="hybrid", choices=["local", "hybrid", "cloud"])
     parser.add_argument("--pro-progress-jsonl", type=Path, default=None, help="Optional precomputed commercial_blind_100 progress.jsonl")
     parser.add_argument("--pro-eval-json", type=Path, default=None, help="Optional precomputed gt_eval_*.json containing per-page runId")
+    parser.add_argument("--pro-latest-vlm", type=str, default=None, help="Optional: load latest run in --runs-dir matching vlmModel (e.g. qwen4-max)")
     parser.add_argument("--runs-dir", type=Path, default=Path("/home/emesh/work/spilt/data/runs"))
     parser.add_argument("--title", type=str, default="ExamSlice Open Source vs Spilt Pro — Generalization Report")
     parser.add_argument("--out-json", type=Path, default=None)
@@ -642,6 +848,18 @@ def main() -> None:
 
     # Optional precomputed Pro runs map (by sampleId, filename, or sourceId)
     pro_run_by_key: dict[str, str] = {}
+    if args.pro_latest_vlm and args.runs_dir.is_dir():
+        for rp in sorted(args.runs_dir.glob("*/result.json"), key=lambda p: p.stat().st_mtime):
+            if (rp.parent / "paper_cropped.jpg").exists():
+                continue
+            try:
+                d = json.loads(rp.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if (d.get("metrics") or {}).get("vlmModel") == args.pro_latest_vlm:
+                sid_k = str(d.get("sampleId") or "")
+                if sid_k:
+                    pro_run_by_key[sid_k] = rp.parent.name
     if args.pro_progress_jsonl and args.pro_progress_jsonl.is_file():
         for ln in args.pro_progress_jsonl.read_text(encoding="utf-8").splitlines():
             if not ln.strip():
@@ -694,11 +912,12 @@ def main() -> None:
             leak_count += 1
 
         # 1. Evaluate Open-Source ExamSlice (exact browser ONNX + TS stack)
-        oss_boxes, ow, oh, oss_ms = oss_runner.predict(img_path)
+        oss_nodes, ow, oh, oss_ms = oss_runner.predict(img_path)
+        oss_flat = extract_flat_question_boxes(oss_nodes, ow, oh, gt_w, gt_h)
 
         # 2. Evaluate Commercial Pro (if requested)
         matched_rid = next((pro_run_by_key[k] for k in (sid, fn, pid) if k and k in pro_run_by_key), None)
-        pro_raw: tuple[list[list[float]], int, int, float] | None = None
+        pro_raw: tuple[list[dict[str, Any]], int, int, float] | None = None
         if matched_rid and (args.runs_dir / matched_rid / "result.json").is_file():
             pro_raw = load_pro_pred_from_run(args.runs_dir / matched_rid / "result.json")
         elif args.pro_api and sid:
@@ -710,29 +929,39 @@ def main() -> None:
         if not has_gt:
             st = unlabeled_acc[domain]
             st["pages"] += 1
-            st["ossPredSum"] += len(oss_boxes)
-            st["ossZeroQ"] += int(len(oss_boxes) == 0)
+            st["ossPredSum"] += len(oss_flat)
+            st["ossZeroQ"] += int(len(oss_flat) == 0)
+            p_flat_n = 0
             if pro_raw is not None:
+                p_flat_n = len(extract_flat_question_boxes(pro_raw[0], pro_raw[1], pro_raw[2], gt_w, gt_h))
                 st["proPages"] += 1
-                st["proPredSum"] += len(pro_raw[0])
-                st["proZeroQ"] += int(len(pro_raw[0]) == 0)
-            p_info = f" | Pro pred={len(pro_raw[0])}Q" if pro_raw is not None else ""
-            print(f"[{idx:02d}/{len(items)}] {pid} ({domain}/{subject}) [unlabeled] | OSS pred={len(oss_boxes)}Q ({oss_ms:.0f}ms){p_info}", flush=True)
+                st["proPredSum"] += p_flat_n
+                st["proZeroQ"] += int(p_flat_n == 0)
+            p_info = f" | Pro pred={p_flat_n}Q" if pro_raw is not None else ""
+            print(f"[{idx:02d}/{len(items)}] {pid} ({domain}/{subject}) [unlabeled] | OSS pred={len(oss_flat)}Q ({oss_ms:.0f}ms){p_info}", flush=True)
             continue
 
-        oss_scaled = scale_boxes(oss_boxes, ow, oh, gt_w, gt_h)
-        oss_m = score_page(pid, domain, subject, gt_boxes, oss_scaled, oss_ms)
+        oss_hier = extract_hierarchy_fair_boxes(oss_nodes, ow, oh, gt_w, gt_h, gt_boxes)
+        oss_m = score_page(pid, domain, subject, gt_boxes, oss_flat, oss_ms, oss_hier)
         oss_pages.append(oss_m)
 
         pro_m: PageEvalMetrics | None = None
         if pro_raw is not None:
-            p_boxes, pw, ph, p_ms = pro_raw
-            p_scaled = scale_boxes(p_boxes, pw, ph, gt_w, gt_h)
-            pro_m = score_page(pid, domain, subject, gt_boxes, p_scaled, p_ms)
+            p_nodes, pw, ph, p_ms = pro_raw
+            p_flat = extract_flat_question_boxes(p_nodes, pw, ph, gt_w, gt_h)
+            p_hier = extract_hierarchy_fair_boxes(p_nodes, pw, ph, gt_w, gt_h, gt_boxes)
+            pro_m = score_page(pid, domain, subject, gt_boxes, p_flat, p_ms, p_hier)
             pro_pages.append(pro_m)
 
-        pro_str = f" | Pro F1@50={pro_m.f1_50:.3f} F1@70={pro_m.f1_70:.3f} ({pro_m.latency_ms:.0f}ms)" if pro_m else ""
-        print(f"[{idx:02d}/{len(items)}] {pid} ({domain}/{subject}) | OSS F1@50={oss_m.f1_50:.3f} F1@70={oss_m.f1_70:.3f} ({oss_m.latency_ms:.0f}ms){pro_str}", flush=True)
+        pro_str = (
+            f" | Pro HierF1@50={pro_m.hier_f1_50:.3f} HierF1@70={pro_m.hier_f1_70:.3f} ({pro_m.latency_ms:.0f}ms)"
+            if pro_m else ""
+        )
+        print(
+            f"[{idx:02d}/{len(items)}] {pid} ({domain}/{subject}) | "
+            f"OSS HierF1@50={oss_m.hier_f1_50:.3f} HierF1@70={oss_m.hier_f1_70:.3f} ({oss_m.latency_ms:.0f}ms){pro_str}",
+            flush=True,
+        )
 
     oss_summary = aggregate_metrics(oss_pages)
     pro_summary = aggregate_metrics(pro_pages) if pro_pages else None
@@ -758,7 +987,7 @@ def main() -> None:
     by_dom_pro = group_by(pro_pages, "domain") if pro_pages else None
     by_sub_oss = group_by(oss_pages, "subject")
     by_sub_pro = group_by(pro_pages, "subject") if pro_pages else None
-    worst_oss = sorted(oss_pages, key=lambda p: (p.f1_70, p.f1_50))
+    worst_oss = sorted(oss_pages, key=lambda p: (p.hier_f1_70, p.hier_f1_50))
 
     md = format_markdown_report(
         args.title, oss_summary, pro_summary, by_dom_oss, by_dom_pro, by_sub_oss, by_sub_pro,
