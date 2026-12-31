@@ -43,6 +43,8 @@ const SUBQ_START_RE = /^\s*(?:[（(]\s*\d{1,3}\s*[)）]|[①②③④⑤⑥⑦�
 const CHOICE_OPT_START_RE = /^\s*[A-H]\s*[.、．)）](?!\s*\d{1,2}\s*[.、．])/;
 const CHOICE_CONCLUSION_START_RE =
   /^\s*(?:其中)?(?:正确|错误|符合题意|不成立|成立|说法正确|结论正确)(?:的|有|结论|说法|序号)/;
+const FOOTNOTE_START_RE = /^\s*[[「【(（]?\s*注\s*[\]」】)）]?\s*(?:[:：]|①|1[.、])/;
+const READING_CONT_LEAD_RE = /^\s*(?:[“"‘'•·▪●\-–—]|Not\s+permitted|Note\s*:)/i;
 const FIGURE_EXPLICIT_QNUM_RE = /第\s*(\d{1,3})\s*题\s*(?:图|附图|配图)/;
 const BINDING_MARGIN_RE = /(?:密封线|装订线|准考证号|考\s*号|学\s*号|班\s*级|姓\s*名|密\s*封|装\s*订)/;
 const CJK_HEADING_START_RE =
@@ -530,11 +532,14 @@ export function decodeNeuralGroupTree(
   }
 
   // 1b. Structural role guardrails: choice options (`A./B./C./D.`), choice conclusion lines
-  // (`正确的是 ( ) A. ...`), and standalone figures/captions cannot start a new question.
+  // (`正确的是 ( ) A. ...`), footnotes, mid-passage unnumbered continuations, and standalone
+  // figures/captions cannot start a new question; explicit Arabic question stems (`24. ...`)
+  // cannot remain swallowed inside `I_SECTION` or `I_MATERIAL`.
   const hasNonVisualBlock = blocks.some(
     (b) => b.blockType !== "figure" && b.blockType !== "caption" && b.blockType !== "header" && b.blockType !== "footer",
   );
   let seenQuestionInSec = false;
+  let activeMaterialInSec = false;
   for (let i = 0; i < n; i += 1) {
     const r = predRoles[i];
     const blk = blocks[i];
@@ -542,13 +547,19 @@ export function decodeNeuralGroupTree(
     const trimmed = blk.text.trim();
     if (r === ROLE_B_SECTION) {
       seenQuestionInSec = false;
+      activeMaterialInSec = false;
       continue;
     }
-    // A block starting with an explicit top-level Arabic question number (`23. 如图...`)
-    // can never be a section-banner continuation (`ROLE_I_SECTION`) -> promote to B_QUESTION!
-    if (r === ROLE_I_SECTION && ARABIC_Q_START_RE.test(trimmed)) {
+    // A block starting with an explicit top-level Arabic question number (`23. 如图...`, `24. What...`)
+    // can never be a section-banner or reading-material continuation -> promote to B_QUESTION!
+    if ((r === ROLE_I_SECTION || r === ROLE_I_MATERIAL) && ARABIC_Q_START_RE.test(trimmed)) {
       predRoles[i] = ROLE_B_QUESTION;
       seenQuestionInSec = true;
+      activeMaterialInSec = false;
+      continue;
+    }
+    if (r === ROLE_B_MATERIAL || r === ROLE_I_MATERIAL) {
+      activeMaterialInSec = true;
       continue;
     }
     if (r === ROLE_B_QUESTION) {
@@ -566,8 +577,32 @@ export function decodeNeuralGroupTree(
           lines.some((l) => CHOICE_OPT_START_RE.test(l)));
       const isChoiceConclusion =
         !ARABIC_Q_START_RE.test(trimmed) && CHOICE_CONCLUSION_START_RE.test(trimmed);
+      const isUnnumberedText =
+        blk.blockType === "text" &&
+        !ARABIC_Q_START_RE.test(trimmed) &&
+        !SUBQ_START_RE.test(trimmed) &&
+        !CJK_HEADING_START_RE.test(trimmed);
+      const isFootnote = isUnnumberedText && FOOTNOTE_START_RE.test(trimmed);
+      const nextRole = i + 1 < n ? predRoles[i + 1] : ROLE_IGNORE;
+      const sandwichedInMaterial =
+        isUnnumberedText &&
+        (activeMaterialInSec || nextRole === ROLE_I_MATERIAL) &&
+        (nextRole === ROLE_I_MATERIAL || (activeMaterialInSec && !/[?？]\s*$/.test(trimmed)));
+      const isDialogueOrBulletCont =
+        isUnnumberedText &&
+        (seenQuestionInSec || activeMaterialInSec) &&
+        READING_CONT_LEAD_RE.test(trimmed) &&
+        !/[?？]\s*$/.test(trimmed);
+
       if (isEmptyNonVisual && hasNonVisualBlock) {
         predRoles[i] = ROLE_IGNORE;
+      } else if (sandwichedInMaterial) {
+        predRoles[i] = ROLE_I_MATERIAL;
+        activeMaterialInSec = true;
+      } else if (isFootnote && (activeMaterialInSec || seenQuestionInSec)) {
+        predRoles[i] = activeMaterialInSec ? ROLE_I_MATERIAL : ROLE_I_QUESTION;
+      } else if (isDialogueOrBulletCont) {
+        predRoles[i] = activeMaterialInSec ? ROLE_I_MATERIAL : ROLE_I_QUESTION;
       } else if (
         (isPureVisual && hasNonVisualBlock) ||
         (seenQuestionInSec && (isStandaloneFormula || isChoiceRow || isChoiceConclusion))
@@ -575,6 +610,7 @@ export function decodeNeuralGroupTree(
         predRoles[i] = ROLE_I_QUESTION;
       } else {
         seenQuestionInSec = true;
+        activeMaterialInSec = false;
       }
     }
   }

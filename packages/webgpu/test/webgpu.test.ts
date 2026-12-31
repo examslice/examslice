@@ -11,6 +11,7 @@ import {
   ROLE_B_SECTION,
   ROLE_B_SUBQ,
   ROLE_IGNORE,
+  ROLE_I_MATERIAL,
   ROLE_I_QUESTION,
   ROLE_I_SECTION,
   decodeCtcGreedy,
@@ -541,5 +542,36 @@ describe("@examslice/webgpu", () => {
     expect(decoded.nodes).toHaveLength(2);
     expect(decoded.nodes[0]?.blockIds).toEqual(["Q1", "F1", "F2", "F3"]);
     expect(decoded.nodes[1]?.blockIds).toEqual(["Q2"]);
+  });
+
+  it("keeps reading-passage paragraphs and footnotes unified while promoting numbered questions out of I_MATERIAL", () => {
+    const blocks = [
+      { id: "P1", blockType: "text" as const, bbox: [80, 120, 900, 210] as const, text: "Many people assume that siblings naturally grow up to be close...", confidence: 0.99, columnIndex: 0 },
+      { id: "P2", blockType: "text" as const, bbox: [80, 220, 900, 310] as const, text: "This emotional distance still affects me in daily life.", confidence: 0.98, columnIndex: 0 },
+      { id: "P3", blockType: "text" as const, bbox: [80, 320, 900, 410] as const, text: "Understanding the causes helped me start healing.", confidence: 0.98, columnIndex: 0 },
+      { id: "FN", blockType: "text" as const, bbox: [80, 420, 900, 450] as const, text: "[注]① 原文有删节。", confidence: 0.95, columnIndex: 0 },
+      { id: "Q24", blockType: "text" as const, bbox: [80, 470, 900, 500] as const, text: "24. What can be inferred from the first paragraph?", confidence: 0.99, columnIndex: 0 },
+      { id: "OPT", blockType: "text" as const, bbox: [80, 510, 900, 540] as const, text: "A. One  B. Two  C. Three  D. Four", confidence: 0.98, columnIndex: 0 },
+    ];
+    const n = blocks.length;
+    const roleLogits = new Float32Array(n * 9).fill(-5);
+    // Simulate real model mistake: P2 mispredicted as B_QUESTION, FN as B_QUESTION, Q24 swallowed as I_MATERIAL!
+    [ROLE_I_MATERIAL, ROLE_B_QUESTION, ROLE_I_MATERIAL, ROLE_B_QUESTION, ROLE_I_MATERIAL, ROLE_I_QUESTION].forEach(
+      (r, idx) => {
+        roleLogits[idx * 9 + r] = 5;
+      },
+    );
+    const decoded = decodeNeuralGroupTree(
+      blocks,
+      roleLogits,
+      new Float32Array(n * n).fill(-5),
+      new Float32Array(n * n).fill(-5),
+    );
+    expect(decoded.nodes).toHaveLength(2);
+    expect(decoded.nodes[0]?.nodeType).toBe("material");
+    expect(decoded.nodes[0]?.blockIds).toEqual(["P1", "P2", "P3", "FN"]);
+    expect(decoded.nodes[1]?.nodeType).toBe("question");
+    expect(decoded.nodes[1]?.label).toBe("第24题");
+    expect(decoded.nodes[1]?.blockIds).toEqual(["Q24", "OPT"]);
   });
 });

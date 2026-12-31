@@ -52,6 +52,24 @@ describe("@examslice/core ordering, anti-merge & hierarchical grouping", () => {
     expect(ordered.map((b) => b.id)).toEqual(["Q1", "Q1_L", "Q1_R", "Q2", "Q2_L", "Q2_R"]);
   });
 
+  it("never splits a single horizontal row of four MCQ options (A/B/C/D) into fake columns", () => {
+    const blocks: AtomicBlock[] = [
+      { id: "Q27", blockType: "text", bbox: [100, 250, 900, 280], text: "27. What is the author's attitude?", confidence: 0.99 },
+      { id: "OA", blockType: "text", bbox: [110, 290, 260, 315], text: "A. Doubtful.", confidence: 0.98 },
+      { id: "OB", blockType: "text", bbox: [320, 290, 480, 315], text: "B. Optimistic.", confidence: 0.98 },
+      { id: "OC", blockType: "text", bbox: [540, 290, 700, 315], text: "C. Indifferent.", confidence: 0.98 },
+      { id: "OD", blockType: "text", bbox: [760, 290, 910, 315], text: "D. Reserved.", confidence: 0.98 },
+      { id: "Q28", blockType: "text", bbox: [100, 340, 900, 370], text: "28. What is the best title?", confidence: 0.99 },
+      { id: "OA2", blockType: "text", bbox: [110, 380, 260, 405], text: "A. One", confidence: 0.98 },
+      { id: "OB2", blockType: "text", bbox: [320, 380, 480, 405], text: "B. Two", confidence: 0.98 },
+      { id: "OC2", blockType: "text", bbox: [540, 380, 700, 405], text: "C. Three", confidence: 0.98 },
+      { id: "OD2", blockType: "text", bbox: [760, 380, 910, 405], text: "D. Four", confidence: 0.98 },
+    ];
+    const ordered = assignColumnsAndOrder(blocks, 1000);
+    expect(ordered.map((b) => b.id)).toEqual(["Q27", "OA", "OB", "OC", "OD", "Q28", "OA2", "OB2", "OC2", "OD2"]);
+    expect(ordered.every((b) => b.columnIndex === 0)).toBe(true);
+  });
+
   it("builds section -> question -> sub_question hierarchy and filters exam preambles", () => {
     const blocks: AtomicBlock[] = [
       { id: "H1", blockType: "header", bbox: [40, 10, 960, 40], text: "2026 模拟卷", confidence: 0.95 },

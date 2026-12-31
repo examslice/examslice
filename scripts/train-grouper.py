@@ -684,6 +684,88 @@ def maybe_augment_page_furniture(sample: PageTrainingSample) -> PageTrainingSamp
     )
 
 
+def maybe_augment_reading_passage(sample: PageTrainingSample) -> PageTrainingSample:
+    """Teaches the 2D graph model reading-passage continuity so long English/Chinese
+    reading passages (multi-paragraph prose, dialogue lines, footnotes) stay unified as
+    `B_MATERIAL -> I_MATERIAL*` instead of over-splitting into phantom `B_QUESTION`s."""
+    if random.random() > 0.28 or len(sample.blocks) > 220:
+        return sample
+    b_mat_id = ROLE_TO_ID["B_MATERIAL"]
+    i_mat_id = ROLE_TO_ID["I_MATERIAL"]
+    if not any(r in (b_mat_id, i_mat_id) for r in sample.roles):
+        return sample
+
+    new_blocks: list[RawBlockSample] = []
+    new_roles: list[int] = []
+    raw_new_attach: list[int] = []
+    old_to_new: dict[int, int] = {}
+
+    for old_i, (b, r, a) in enumerate(zip(sample.blocks, sample.roles, sample.attach_targets, strict=True)):
+        cur_idx = len(new_blocks)
+        old_to_new[old_i] = cur_idx
+        x1, y1, x2, y2 = b.bbox
+        bh = y2 - y1
+        # Split tall material blocks into 2-3 consecutive unnumbered prose/dialogue paragraphs
+        if (
+            r in (b_mat_id, i_mat_id)
+            and b.block_type == "text"
+            and bh >= sample.height * 0.05
+            and len(b.text) >= 40
+            and len(new_blocks) + 3 <= 245
+            and random.random() < 0.55
+        ):
+            n_parts = 3 if bh >= sample.height * 0.11 else 2
+            step_y = bh / n_parts
+            txt = b.text
+            chunk_len = max(12, len(txt) // n_parts)
+            anchor_ref = cur_idx if r == b_mat_id else a
+            for p_idx in range(n_parts):
+                py1 = y1 + p_idx * step_y + (sample.height * 0.002 if p_idx > 0 else 0.0)
+                py2 = y1 + (p_idx + 1) * step_y - (sample.height * 0.002 if p_idx < n_parts - 1 else 0.0)
+                part_txt = txt[p_idx * chunk_len : (p_idx + 1) * chunk_len if p_idx < n_parts - 1 else len(txt)].strip()
+                if p_idx > 0 and random.random() < 0.25 and not part_txt.startswith("“"):
+                    part_txt = f"“{part_txt}"
+                new_blocks.append(
+                    RawBlockSample(
+                        block_id=b.block_id if p_idx == 0 else f"{b.block_id}_mp{p_idx}",
+                        block_type="text",
+                        col=b.col,
+                        bbox=(x1, py1, x2, max(py1 + 4.0, py2)),
+                        text=part_txt or b.text[:24],
+                    )
+                )
+                if p_idx == 0:
+                    new_roles.append(r)
+                    raw_new_attach.append(a)
+                else:
+                    new_roles.append(i_mat_id)
+                    raw_new_attach.append(-1 - cur_idx if r == b_mat_id else anchor_ref)
+        else:
+            new_blocks.append(b)
+            new_roles.append(r)
+            raw_new_attach.append(a)
+
+    final_attach = [
+        (-1 - a) if a < 0 else old_to_new.get(a, idx)
+        for idx, a in enumerate(raw_new_attach)
+    ]
+    final_mat_refs = [
+        (old_to_new[qi], old_to_new[mi])
+        for qi, mi in sample.mat_ref_pairs
+        if qi in old_to_new and mi in old_to_new
+    ]
+    return PageTrainingSample(
+        page_id=sample.page_id,
+        width=sample.width,
+        height=sample.height,
+        blocks=new_blocks,
+        roles=new_roles,
+        attach_targets=final_attach,
+        mat_ref_pairs=final_mat_refs,
+        order_ranks=list(range(len(new_blocks))),
+    )
+
+
 def permute_sample(sample: PageTrainingSample, rng: random.Random | None = None) -> PageTrainingSample:
     """Randomly permutes node order while preserving exact 2D targets & true reading order ranks."""
     n = len(sample.blocks)
@@ -1250,9 +1332,13 @@ def main() -> None:
     role_counts = Counter(r for s in train_samples for r in s.roles)
     total_r = sum(role_counts.values())
     weights = [
-        min(3.0, (total_r / max(role_counts[i] * len(ROLES), 1)) ** 0.35)
+        min(3.2, (total_r / max(role_counts[i] * len(ROLES), 1)) ** 0.38)
         for i in range(len(ROLES))
     ]
+    # Upweight minority reading-material roles so long English/Chinese reading passages
+    # don't collapse into phantom B_QUESTION splits.
+    weights[ROLE_TO_ID["B_MATERIAL"]] = min(3.8, weights[ROLE_TO_ID["B_MATERIAL"]] * 1.35)
+    weights[ROLE_TO_ID["I_MATERIAL"]] = min(3.5, weights[ROLE_TO_ID["I_MATERIAL"]] * 1.25)
     role_weights = torch.tensor(weights, dtype=torch.float32, device=device)
 
     model = ExamSliceLayoutGraph(vocab_size=len(vocab)).to(device)
@@ -1286,6 +1372,7 @@ def main() -> None:
 
         for step, raw_s in enumerate(step_items, start=1):
             s = maybe_augment_split_blocks(raw_s)
+            s = maybe_augment_reading_passage(s)
             s = maybe_augment_page_furniture(s)
             # Always shuffle input node order so model is 100% pure 2D permutation-invariant
             s = permute_sample(s)

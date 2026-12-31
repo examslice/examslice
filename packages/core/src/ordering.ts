@@ -7,6 +7,34 @@ interface VerticalCut {
 }
 
 /**
+ * Counts how many vertically non-overlapping rows exist in a block list.
+ * Used to ensure a vertical column cut separates genuine multi-row columns
+ * rather than chopping a single horizontal row of side-by-side MCQ options (`A. B. C. D.`).
+ */
+function countDistinctVerticalRows(blocks: readonly AtomicBlock[]): number {
+  if (blocks.length === 0) return 0;
+  const sorted = [...blocks].sort((a, b) => a.bbox[1] - b.bbox[1]);
+  let rows = 0;
+  let rowY1 = -Infinity;
+  let rowY2 = -Infinity;
+  for (const b of sorted) {
+    const [ , y1, , y2] = b.bbox;
+    const h = Math.max(y2 - y1, 1);
+    const curH = Math.max(rowY2 - rowY1, 1);
+    const inter = Math.min(rowY2, y2) - Math.max(rowY1, y1);
+    if (rows === 0 || inter / Math.min(h, curH) < 0.35) {
+      rows += 1;
+      rowY1 = y1;
+      rowY2 = y2;
+    } else {
+      rowY1 = Math.min(rowY1, y1);
+      rowY2 = Math.max(rowY2, y2);
+    }
+  }
+  return rows;
+}
+
+/**
  * Finds all clean vertical whitespace cuts inside a 2D region, supporting arbitrary
  * K-column layouts (1, 2, 3, 4+ columns, symmetric or asymmetric like 65/35) while
  * guarding against false splits on single-column pages with side-by-side A/B/C/D options.
@@ -20,8 +48,11 @@ function findVerticalCuts(
   const regionW = regionMaxX - regionMinX;
   const minSubColW = Math.max(pageWidth * 0.21, 1);
   // Never vertically sub-cut an already-narrow single column (e.g. text + right-side figure or
-  // side-by-side `图1 | 图2` inside one column of an A3 3-column page).
+  // side-by-side `图1 | 图2` inside one column of an A3 3-column page), or a 1-row strip.
   if (blocks.length < 4 || regionW <= 0 || regionW < pageWidth * 0.48) {
+    return [];
+  }
+  if (countDistinctVerticalRows(blocks) < 2) {
     return [];
   }
 
@@ -46,8 +77,8 @@ function findVerticalCuts(
 
   for (const splitX of candidates) {
     if (splitX < minCutX || splitX > maxCutX) continue;
-    let leftCount = 0;
-    let rightCount = 0;
+    const leftBlocks: AtomicBlock[] = [];
+    const rightBlocks: AtomicBlock[] = [];
     let crossingCount = 0;
     let maxLeftX2 = regionMinX;
     let minRightX1 = regionMaxX;
@@ -63,19 +94,26 @@ function findVerticalCuts(
         continue;
       }
       if (blk.bbox[2] <= splitX + crossTol) {
-        leftCount += 1;
+        leftBlocks.push(blk);
         if (blk.bbox[2] > maxLeftX2) maxLeftX2 = blk.bbox[2];
         if (blk.bbox[1] < leftMinY) leftMinY = blk.bbox[1];
         if (blk.bbox[3] > leftMaxY) leftMaxY = blk.bbox[3];
       } else if (blk.bbox[0] >= splitX - crossTol) {
-        rightCount += 1;
+        rightBlocks.push(blk);
         if (blk.bbox[0] < minRightX1) minRightX1 = blk.bbox[0];
         if (blk.bbox[1] < rightMinY) rightMinY = blk.bbox[1];
         if (blk.bbox[3] > rightMaxY) rightMaxY = blk.bbox[3];
       }
     }
 
+    const leftCount = leftBlocks.length;
+    const rightCount = rightBlocks.length;
     if (leftCount < 2 || rightCount < 2) continue;
+    // Each resulting column MUST contain >= 2 vertically stacked rows so a single horizontal
+    // option strip (`A. ...  B. ...  C. ...  D. ...`) is NEVER misclassified as 2 columns!
+    if (countDistinctVerticalRows(leftBlocks) < 2 || countDistinctVerticalRows(rightBlocks) < 2) {
+      continue;
+    }
     const maxAllowedCross = Math.max(1, Math.floor((leftCount + rightCount) * 0.14));
     if (crossingCount > maxAllowedCross) continue;
 
