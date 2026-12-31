@@ -277,4 +277,24 @@ describe("@examslice/core ordering, anti-merge & hierarchical grouping", () => {
     expect([colOf("Q23_S"), colOf("Q23_1"), colOf("Q23_F"), colOf("Q24_S")]).toEqual([1, 1, 1, 1]);
     expect([colOf("Q25_S"), colOf("Q25_1"), colOf("Q25_2"), colOf("Q25_F1"), colOf("Q25_F2")]).toEqual([2, 2, 2, 2, 2]);
   });
+
+  it("drops ghost empty text blocks overlapping real questions and tightens vertically oversized title boxes", () => {
+    const layoutBlocks: AtomicBlock[] = [
+      { id: "Q10", blockType: "text", bbox: [620, 260, 1140, 390], text: "", confidence: 0.98 },
+      // Ghost overlapping box whose OCR lines were all claimed by Q10
+      { id: "GHOST", blockType: "text", bbox: [640, 210, 1020, 415], text: "", confidence: 0.62 },
+      // Vertically oversized section title bleeding upward into Q10 options
+      { id: "SEC2", blockType: "title", bbox: [620, 385, 1020, 480], text: "", confidence: 0.95 },
+    ];
+    const ocrLines = [
+      { bbox: [625, 265, 1135, 340] as const, text: "10. 从-2,-1,1,2这四个数中...", confidence: 0.99 },
+      { bbox: [625, 452, 980, 474] as const, text: "二、填空题：本大题共6小题，每小题3分，共18分。", confidence: 0.99 },
+    ];
+    const atomic = attachOcrAndSplitMergedBlocks(layoutBlocks, ocrLines, true);
+    expect(atomic).toHaveLength(2);
+    expect(atomic.some((b) => b.text.trim() === "")).toBe(false);
+    const sec = atomic.find((b) => b.blockType === "title");
+    // SEC2 must tighten to its actual OCR line y=452..474 instead of bleeding up to y=385!
+    expect(sec?.bbox[1]).toBeGreaterThanOrEqual(450);
+  });
 });

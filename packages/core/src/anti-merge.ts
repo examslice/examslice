@@ -94,9 +94,9 @@ function deduplicateContainedLayoutBlocks(blocks: readonly AtomicBlock[]): Atomi
       }
     }
 
-    // A legitimate figure never wraps >= 2 distinct text/figure/caption blocks;
+    // A legitimate figure or formula never wraps >= 2 distinct text/figure/caption blocks;
     // a legitimate text block never wraps >= 3 distinct substantive blocks.
-    if (blk.blockType === "figure" && containedSubstantive >= 2) {
+    if ((blk.blockType === "figure" || blk.blockType === "formula") && containedSubstantive >= 2) {
       return false;
     }
     if (containedSubstantive >= 3) {
@@ -245,6 +245,26 @@ export function attachOcrAndSplitMergedBlocks(
     const contained = linesByBlock.get(bIdx) ?? [];
 
     if (contained.length === 0) {
+      // When OCR is active, drop ghost empty text/title/caption/formula boxes that received
+      // zero OCR lines because their area overlaps real blocks (prevents phantom overlapping boxes).
+      if (
+        ocrLines.length > 0 &&
+        !blk.text.trim() &&
+        (blk.blockType === "text" ||
+          blk.blockType === "title" ||
+          blk.blockType === "caption" ||
+          blk.blockType === "formula")
+      ) {
+        const overlapsRealBlock = dedupedLayout.some(
+          (other, oIdx) =>
+            oIdx !== bIdx &&
+            (linesByBlock.get(oIdx)?.length ?? 0) > 0 &&
+            (bboxIoa(other.bbox, blk.bbox) >= 0.3 || bboxIoa(blk.bbox, other.bbox) >= 0.3),
+        );
+        if (overlapsRealBlock) {
+          continue;
+        }
+      }
       seq += 1;
       out.push({ ...blk, id: `B${seq}` });
       continue;
@@ -259,7 +279,19 @@ export function attachOcrAndSplitMergedBlocks(
     if (!shouldTrySplit) {
       seq += 1;
       const text = rows.map((r) => r.map((l) => l.text.trim()).join(" ")).join("\n");
-      out.push({ ...blk, id: `B${seq}`, text: text || blk.text });
+      let tightBbox = blk.bbox;
+      if (blk.blockType === "title" || blk.blockType === "text" || blk.blockType === "caption") {
+        const ocrUnion = unionBboxes(contained.map((l) => l.bbox));
+        if (ocrUnion) {
+          const rawH = blk.bbox[3] - blk.bbox[1];
+          const ocrH = Math.max(ocrUnion[3] - ocrUnion[1], 1);
+          // Tighten grossly oversized DocLayout boxes that bleed vertically into neighboring questions
+          if (rawH > ocrH * 1.8 && rawH - ocrH > 20) {
+            tightBbox = ocrUnion;
+          }
+        }
+      }
+      out.push({ ...blk, id: `B${seq}`, bbox: tightBbox, text: text || blk.text });
       continue;
     }
 
