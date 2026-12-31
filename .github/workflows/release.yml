@@ -91,6 +91,7 @@ jobs:
 
             echo "Publishing ${PKG_NAME}@${PKG_VER}..."
             pnpm --dir "${pkg_dir}" publish --access public --no-git-checks ${PROVENANCE_FLAG} ${DRY_FLAG}
+            sleep 5
           done
 
       - name: Create GitHub Release
