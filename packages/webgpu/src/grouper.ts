@@ -39,6 +39,8 @@ const BLOCK_TYPE_TO_ID = new Map<string, number>(
 );
 
 const ARABIC_Q_START_RE = /^\s*\d{1,3}\s*(?:[.、．)）]|[（(【\[])/;
+const ARABIC_Q_NUM_RE = /^\s*(\d{1,3})\s*(?:[.、．)）]|[（(【\[])(?!\d)/;
+const READING_INTRO_RE = /^\s*(?:阅读下面|读下面|阅读材料|阅读短文|Read\s+the\s+following)/i;
 const SUBQ_START_RE = /^\s*(?:[（(]\s*\d{1,3}\s*[)）]|[①②③④⑤⑥⑦⑧⑨⑩])/;
 const CHOICE_OPT_START_RE = /^\s*[A-H]\s*[.、．)）](?!\s*\d{1,2}\s*[.、．])/;
 const CHOICE_CONCLUSION_START_RE =
@@ -708,31 +710,100 @@ export function decodeNeuralGroupTree(
     predRoles[i] = bestR;
   }
 
-  // 1b. Structural role guardrails: choice options (`A./B./C./D.`), choice conclusion lines
-  // (`正确的是 ( ) A. ...`), footnotes, mid-passage unnumbered continuations, and standalone
-  // figures/captions cannot start a new question; explicit Arabic question stems (`24. ...`)
-  // cannot remain swallowed inside `I_SECTION` or `I_MATERIAL`.
+  // 1b. Structural role guardrails + monotonic question-number sequence consistency:
+  // - Explicit monotonically increasing Arabic question numbers (`7. -> 8.`) cannot remain
+  //   swallowed inside `I_SECTION`, `I_MATERIAL`, `I_QUESTION`, or `I_SUBQ`.
+  // - Unnumbered prose paragraphs sandwiched strictly between consecutive numbered questions
+  //   (`10. ...` -> unnumbered diary paragraph -> `11. ...`, or followed directly by `(1)`/`①`)
+  //   cannot spawn a phantom `B_QUESTION` when the preceding question is not a closed MCQ.
+  const extractLeadingQNum = (text: string): number | null => {
+    const m = ARABIC_Q_NUM_RE.exec(text);
+    if (!m?.[1]) return null;
+    const num = Number.parseInt(m[1], 10);
+    return num > 0 && num <= 200 ? num : null;
+  };
+
   const hasNonVisualBlock = blocks.some(
     (b) => b.blockType !== "figure" && b.blockType !== "caption" && b.blockType !== "header" && b.blockType !== "footer",
   );
   let seenQuestionInSec = false;
   let activeMaterialInSec = false;
+  let lastTopQNum: number | null = null;
+  let lastTopQLeftX = 0;
+  let lastTopQCol: number | undefined;
+  let activeQuestionHasChoice = false;
+
+  const findNextNumberedQInSec = (fromIdx: number): number | null => {
+    for (let j = fromIdx + 1; j < n; j += 1) {
+      const jr = predRoles[j];
+      if (jr === ROLE_IGNORE) continue;
+      if (jr === ROLE_B_SECTION || jr === ROLE_B_MATERIAL) return null;
+      const jb = blocks[j];
+      if (!jb || jb.blockType === "figure" || jb.blockType === "caption" || jb.blockType === "formula") {
+        continue;
+      }
+      const jTrim = jb.text.trim();
+      if (CHOICE_OPT_START_RE.test(jTrim) || SUBQ_START_RE.test(jTrim)) continue;
+      const qn = extractLeadingQNum(jTrim);
+      if (qn !== null) return qn;
+    }
+    return null;
+  };
+
   for (let i = 0; i < n; i += 1) {
     const r = predRoles[i];
     const blk = blocks[i];
-    if (!blk) continue;
+    if (!blk || r === ROLE_IGNORE) continue;
     const trimmed = blk.text.trim();
     if (r === ROLE_B_SECTION) {
       seenQuestionInSec = false;
       activeMaterialInSec = false;
+      lastTopQNum = null;
+      activeQuestionHasChoice = false;
       continue;
     }
+
+    const isTextLike =
+      blk.blockType !== "figure" && blk.blockType !== "caption" && blk.blockType !== "formula";
+    const candQNum =
+      isTextLike && !CHOICE_OPT_START_RE.test(trimmed) && !SUBQ_START_RE.test(trimmed)
+        ? extractLeadingQNum(trimmed)
+        : null;
+
     // A block starting with an explicit top-level Arabic question number (`23. 如图...`, `24. What...`)
-    // can never be a section-banner or reading-material continuation -> promote to B_QUESTION!
-    if ((r === ROLE_I_SECTION || r === ROLE_I_MATERIAL) && ARABIC_Q_START_RE.test(trimmed)) {
+    // can never remain swallowed inside `I_SECTION`/`I_MATERIAL`, nor can a monotonically increasing
+    // column-aligned top-level number (`7. -> 8.`) remain swallowed inside `I_QUESTION`/`I_SUBQ`!
+    const promoteFromSecOrMat =
+      (r === ROLE_I_SECTION || r === ROLE_I_MATERIAL) && ARABIC_Q_START_RE.test(trimmed);
+    const sameColAsPrevQ =
+      lastTopQCol !== undefined && blk.columnIndex !== undefined
+        ? blk.columnIndex === lastTopQCol
+        : true;
+    const promoteMonotonicFromQ =
+      (r === ROLE_I_QUESTION || r === ROLE_I_SUBQ) &&
+      candQNum !== null &&
+      lastTopQNum !== null &&
+      candQNum > lastTopQNum &&
+      candQNum <= lastTopQNum + 4 &&
+      trimmed.length >= 4 &&
+      (!sameColAsPrevQ || blk.bbox[0] <= lastTopQLeftX + 36);
+
+    if (promoteFromSecOrMat || promoteMonotonicFromQ) {
       predRoles[i] = ROLE_B_QUESTION;
       seenQuestionInSec = true;
       activeMaterialInSec = false;
+      if (candQNum !== null) {
+        lastTopQNum = candQNum;
+        lastTopQLeftX = blk.bbox[0];
+        lastTopQCol = blk.columnIndex;
+      }
+      activeQuestionHasChoice = CHOICE_OPT_START_RE.test(trimmed) || /\n\s*[A-D]\s*[.、．)）]/.test(trimmed);
+      continue;
+    }
+    if (r === ROLE_I_QUESTION || r === ROLE_I_SUBQ) {
+      if (CHOICE_OPT_START_RE.test(trimmed) || /\n\s*[A-D]\s*[.、．)）]/.test(trimmed)) {
+        activeQuestionHasChoice = true;
+      }
       continue;
     }
     if (r === ROLE_B_MATERIAL || r === ROLE_I_MATERIAL) {
@@ -771,6 +842,21 @@ export function decodeNeuralGroupTree(
         READING_CONT_LEAD_RE.test(trimmed) &&
         !/[?？]\s*$/.test(trimmed);
 
+      // Unnumbered prose paragraph strictly between consecutive numbered questions (`N` and `N+1`),
+      // or directly continuing an open (non-MCQ) numbered question into its `(1)/(2)` sub-questions.
+      const nextQNum =
+        isUnnumberedText && seenQuestionInSec && lastTopQNum !== null && !activeQuestionHasChoice
+          ? findNextNumberedQInSec(i)
+          : null;
+      const sandwichedBetweenConsecutiveQ =
+        isUnnumberedText &&
+        seenQuestionInSec &&
+        !activeMaterialInSec &&
+        !activeQuestionHasChoice &&
+        !READING_INTRO_RE.test(trimmed) &&
+        lastTopQNum !== null &&
+        (nextQNum === lastTopQNum + 1 || (sameColAsPrevQ && nextRole === ROLE_B_SUBQ));
+
       if (isEmptyNonVisual && hasNonVisualBlock) {
         predRoles[i] = ROLE_IGNORE;
       } else if (sandwichedInMaterial) {
@@ -780,14 +866,23 @@ export function decodeNeuralGroupTree(
         predRoles[i] = activeMaterialInSec ? ROLE_I_MATERIAL : ROLE_I_QUESTION;
       } else if (isDialogueOrBulletCont) {
         predRoles[i] = activeMaterialInSec ? ROLE_I_MATERIAL : ROLE_I_QUESTION;
+      } else if (sandwichedBetweenConsecutiveQ) {
+        predRoles[i] = ROLE_I_QUESTION;
       } else if (
         (isPureVisual && hasNonVisualBlock) ||
         (seenQuestionInSec && (isStandaloneFormula || isChoiceRow || isChoiceConclusion))
       ) {
         predRoles[i] = ROLE_I_QUESTION;
+        if (isChoiceRow) activeQuestionHasChoice = true;
       } else {
         seenQuestionInSec = true;
         activeMaterialInSec = false;
+        if (candQNum !== null) {
+          lastTopQNum = candQNum;
+          lastTopQLeftX = blk.bbox[0];
+          lastTopQCol = blk.columnIndex;
+        }
+        activeQuestionHasChoice = isChoiceRow || /\n\s*[A-D]\s*[.、．)）]/.test(trimmed);
       }
     }
   }

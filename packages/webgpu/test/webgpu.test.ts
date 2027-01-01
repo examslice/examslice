@@ -664,4 +664,51 @@ describe("@examslice/webgpu", () => {
     );
     expect(allLabels).toEqual(["第7题", "第8题", "第9题", "第10题"]);
   });
+
+  it("enforces monotonic question numbering: splits 7->8 swallowed as I_QUESTION and merges unnumbered diary paragraph between 10 and 11", () => {
+    const blocks = [
+      { id: "Q7", blockType: "text" as const, bbox: [900, 100, 1660, 260] as const, text: "7. 我们已经学到了好多阅读方法。下列说法不正确的是哪一项？\nA. 多读几遍\nB. 查词典\nC. 想象越奇特越好\nD. 阅读童话", confidence: 0.99, columnIndex: 1 },
+      // Model mistakenly predicts `8.` as ROLE_I_QUESTION directly below Q7's option D!
+      { id: "Q8", blockType: "text" as const, bbox: [900, 270, 1660, 340] as const, text: "8. 故事会上，同学们分享了自己喜欢的童话故事。请你将故事情节和故事名称一一对应起来。", confidence: 0.99, columnIndex: 1 },
+      { id: "Q8_S1", blockType: "text" as const, bbox: [920, 350, 1650, 390] as const, text: "① 丑小鸭  ☆她用声音换取了能长出人类双腿的药水。", confidence: 0.98, columnIndex: 1 },
+      { id: "Q8_S2", blockType: "text" as const, bbox: [920, 395, 1650, 435] as const, text: "② 海的女儿  ☆她虽身处逆境，却仍保持善良。", confidence: 0.98, columnIndex: 1 },
+      { id: "Q9", blockType: "text" as const, bbox: [900, 460, 1660, 560] as const, text: "9. 秋日里，学校组织同学们参加秋游活动。", confidence: 0.99, columnIndex: 1 },
+      { id: "Q10", blockType: "text" as const, bbox: [900, 580, 1660, 740] as const, text: "10. 小明回家后写了一则秋游日记，请你仔细阅读日记内容并完成练习。\n11月13日 星期五 晴\n全年级师生和班主任都参加了这次秋游活动。", confidence: 0.99, columnIndex: 1 },
+      // Model mistakenly predicts paragraph 2 of Q10's diary as a brand-new unnumbered ROLE_B_QUESTION!
+      { id: "Q10_P2", blockType: "text" as const, bbox: [900, 750, 1660, 830] as const, text: "我们来到草地上，原计划布置野餐区需要一小时，但在老师和同学们的默契配合下，半小时就完成了。", confidence: 0.98, columnIndex: 1 },
+      { id: "Q10_S1", blockType: "text" as const, bbox: [920, 835, 1640, 875] as const, text: "(1) 日记第一自然段里有三处错误，请你用修改符号修改。(3分)", confidence: 0.98, columnIndex: 1 },
+      { id: "Q10_S2", blockType: "text" as const, bbox: [920, 880, 1640, 920] as const, text: "(2) 在日记中的横线上写出你学过的一句名言。(2分)", confidence: 0.98, columnIndex: 1 },
+      { id: "Q11", blockType: "text" as const, bbox: [900, 940, 1660, 1040] as const, text: "11. 面对满山红叶，我会想到《山行》中的诗句。", confidence: 0.99, columnIndex: 1 },
+    ];
+    const n = blocks.length;
+    const roleLogits = new Float32Array(n * 9).fill(-5);
+    [
+      ROLE_B_QUESTION, // Q7
+      ROLE_I_QUESTION, // Q8 (swallowed!)
+      ROLE_B_SUBQ,     // Q8_S1
+      ROLE_B_SUBQ,     // Q8_S2
+      ROLE_B_QUESTION, // Q9
+      ROLE_B_QUESTION, // Q10
+      ROLE_B_QUESTION, // Q10_P2 (phantom split!)
+      ROLE_B_SUBQ,     // Q10_S1
+      ROLE_B_SUBQ,     // Q10_S2
+      ROLE_B_QUESTION, // Q11
+    ].forEach((r, idx) => {
+      roleLogits[idx * 9 + r] = 5;
+    });
+
+    const decoded = decodeNeuralGroupTree(
+      blocks,
+      roleLogits,
+      new Float32Array(n * n).fill(-5),
+      new Float32Array(n * n).fill(-5),
+    );
+
+    expect(decoded.nodes.map((nd) => nd.label)).toEqual(["第7题", "第8题", "第9题", "第10题", "第11题"]);
+    expect(decoded.nodes[0]?.blockIds).toEqual(["Q7"]);
+    expect(decoded.nodes[1]?.blockIds).toEqual(["Q8", "Q8_S1", "Q8_S2"]);
+    expect(decoded.nodes[1]?.children.map((c) => c.label)).toEqual(["①", "②"]);
+    expect(decoded.nodes[3]?.blockIds).toEqual(["Q10", "Q10_P2", "Q10_S1", "Q10_S2"]);
+    expect(decoded.nodes[3]?.children.map((c) => c.label)).toEqual(["(1)", "(2)"]);
+  });
 });
