@@ -5,6 +5,13 @@ All notable changes to **ExamSlice** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.5] - 2027-01-01
+
+### Fixed
+- **Monotonic Question-Number Sequence Consistency (`@examslice/webgpu`)**:
+  - Promotes column-aligned monotonically increasing top-level Arabic question numbers (e.g. `7. -> 8.`) out of `ROLE_I_QUESTION`/`ROLE_I_SUBQ` into independent `ROLE_B_QUESTION` anchors so tightly spaced consecutive questions no longer merge together.
+  - Absorbs unnumbered continuation prose paragraphs sandwiched strictly between consecutive numbered questions (`N` and `N+1`, or continuing an open non-MCQ question directly into its `(1)/(2)` sub-questions) as `ROLE_I_QUESTION`, preventing multi-paragraph prompts (e.g. diary/passage stems) from splitting into phantom unnumbered questions.
+
 ## [0.1.4] - 2027-01-01
 
 ### Fixed
