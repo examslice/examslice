@@ -574,4 +574,94 @@ describe("@examslice/webgpu", () => {
     expect(decoded.nodes[1]?.label).toBe("第24题");
     expect(decoded.nodes[1]?.blockIds).toEqual(["Q24", "OPT"]);
   });
+
+  it("filters adjacent-page bleed outside binding line and left-column masthead above section 1 without harming right-column top questions", () => {
+    // Reproduces an A3 two-column workbook spread:
+    // - Far left (x=0..85): adjacent-page bleed slivers outside `弥封线` (x=115..145)
+    // - Col 0 top (x=220..860, y=90..390): masthead badge, title, time/score, evaluation box above `一、积累与运用`
+    // - Col 1 top (x=920..1680, y=95..320): Question 7 directly at the top of column 1 (MUST be preserved!)
+    const blocks = [
+      { id: "BLEED1", blockType: "text" as const, bbox: [10, 120, 82, 260] as const, text: "幸福的", confidence: 0.85, columnIndex: 0 },
+      { id: "BLEED2", blockType: "text" as const, bbox: [12, 310, 78, 590] as const, text: "半截胡", confidence: 0.82, columnIndex: 0 },
+      { id: "SEAL", blockType: "text" as const, bbox: [118, 420, 146, 520] as const, text: "弥封线", confidence: 0.91, columnIndex: 0 },
+      { id: "BADGE", blockType: "figure" as const, bbox: [220, 95, 390, 230] as const, text: "同步单元练习", confidence: 0.95, columnIndex: 0 },
+      { id: "TITLE", blockType: "title" as const, bbox: [400, 150, 620, 220] as const, text: "期中巩固练习 A卷", confidence: 0.98, columnIndex: 0 },
+      { id: "META_TIME", blockType: "text" as const, bbox: [260, 250, 560, 340] as const, text: "时间：70分钟\n满分：100分+卷面分5分", confidence: 0.97, columnIndex: 0 },
+      { id: "META_EVAL", blockType: "text" as const, bbox: [610, 120, 860, 310] as const, text: "全优卷 小学语文 三年级上册\n评价", confidence: 0.96, columnIndex: 0 },
+      { id: "S1", blockType: "title" as const, bbox: [220, 410, 620, 455] as const, text: "一、积累与运用。(共45分)", confidence: 0.99, columnIndex: 0 },
+      { id: "Q1", blockType: "text" as const, bbox: [220, 470, 860, 620] as const, text: "1. 看拼音，写词语。(6分)", confidence: 0.99, columnIndex: 0 },
+      { id: "Q2", blockType: "text" as const, bbox: [220, 640, 860, 780] as const, text: "2. 下列加点字的读音完全正确的是哪一项？", confidence: 0.99, columnIndex: 0 },
+      { id: "Q7", blockType: "text" as const, bbox: [920, 100, 1680, 320] as const, text: "7. 我们已经学到了好多阅读方法。下列说法不正确的是哪一项？", confidence: 0.99, columnIndex: 1 },
+      { id: "Q8", blockType: "text" as const, bbox: [920, 340, 1680, 520] as const, text: "8. 故事会上，同学们分享了自己喜欢的童话故事。", confidence: 0.99, columnIndex: 1 },
+    ];
+    const n = blocks.length;
+    const roleLogits = new Float32Array(n * 9).fill(-5);
+    // Simulate the neural grouper misclassifying bleed slivers and masthead blocks as questions/sections
+    [
+      ROLE_B_QUESTION, // BLEED1
+      ROLE_B_QUESTION, // BLEED2
+      ROLE_B_QUESTION, // SEAL
+      ROLE_B_QUESTION, // BADGE
+      ROLE_B_SECTION,  // TITLE
+      ROLE_B_QUESTION, // META_TIME
+      ROLE_B_QUESTION, // META_EVAL
+      ROLE_B_SECTION,  // S1
+      ROLE_B_QUESTION, // Q1
+      ROLE_B_QUESTION, // Q2
+      ROLE_B_QUESTION, // Q7
+      ROLE_B_QUESTION, // Q8
+    ].forEach((r, idx) => {
+      roleLogits[idx * 9 + r] = 5;
+    });
+
+    const decoded = decodeNeuralGroupTree(
+      blocks,
+      roleLogits,
+      new Float32Array(n * n).fill(-5),
+      new Float32Array(n * n).fill(-5),
+    );
+
+    expect(decoded.ignoredBlockIds).toEqual(
+      expect.arrayContaining(["BLEED1", "BLEED2", "SEAL", "BADGE", "TITLE", "META_TIME", "META_EVAL"]),
+    );
+    expect(decoded.nodes).toHaveLength(1);
+    expect(decoded.nodes[0]?.nodeType).toBe("section");
+    expect(decoded.nodes[0]?.blockIds).toEqual(["S1"]);
+    expect(decoded.nodes[0]?.children.map((c) => c.label)).toEqual(["第1题", "第2题", "第7题", "第8题"]);
+  });
+
+  it("drops outer-gutter edge bleed without OCR seal text while preserving continuation questions above section 2", () => {
+    const blocks = [
+      // Extreme-left narrow adjacent-page sliver separated by a wide gutter from main body (x>=220)
+      { id: "SLIVER", blockType: "text" as const, bbox: [8, 220, 72, 410] as const, text: "多么美好", confidence: 0.88, columnIndex: 0 },
+      // Continuation page: Q7 and Q8 sit ABOVE Section 2 (`二、填空题`) and MUST NOT be dropped
+      { id: "Q7", blockType: "text" as const, bbox: [220, 120, 860, 260] as const, text: "7. 已知函数 f(x) = x^2 + 1，求最大值。", confidence: 0.99, columnIndex: 0 },
+      { id: "Q8", blockType: "text" as const, bbox: [220, 280, 860, 420] as const, text: "8. 如图，在三角形 ABC 中求角 B。", confidence: 0.99, columnIndex: 0 },
+      { id: "S2", blockType: "title" as const, bbox: [220, 450, 620, 495] as const, text: "二、填空题（共20分）", confidence: 0.99, columnIndex: 0 },
+      { id: "Q9", blockType: "text" as const, bbox: [220, 520, 860, 660] as const, text: "9. 计算 sin 30° + cos 60° = ___。", confidence: 0.99, columnIndex: 0 },
+      { id: "Q10", blockType: "text" as const, bbox: [920, 120, 1680, 300] as const, text: "10. 某校八年级数学竞赛成绩统计如下。", confidence: 0.99, columnIndex: 1 },
+    ];
+    const n = blocks.length;
+    const roleLogits = new Float32Array(n * 9).fill(-5);
+    [ROLE_B_QUESTION, ROLE_B_QUESTION, ROLE_B_QUESTION, ROLE_B_SECTION, ROLE_B_QUESTION, ROLE_B_QUESTION].forEach(
+      (r, idx) => {
+        roleLogits[idx * 9 + r] = 5;
+      },
+    );
+
+    const decoded = decodeNeuralGroupTree(
+      blocks,
+      roleLogits,
+      new Float32Array(n * n).fill(-5),
+      new Float32Array(n * n).fill(-5),
+    );
+
+    expect(decoded.ignoredBlockIds).toContain("SLIVER");
+    expect(decoded.ignoredBlockIds).not.toContain("Q7");
+    expect(decoded.ignoredBlockIds).not.toContain("Q8");
+    const allLabels = decoded.nodes.flatMap((nd) =>
+      nd.nodeType === "section" ? nd.children.map((c) => c.label) : [nd.label],
+    );
+    expect(allLabels).toEqual(["第7题", "第8题", "第9题", "第10题"]);
+  });
 });

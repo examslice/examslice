@@ -18,7 +18,11 @@ const CHOICE_OPTION_RE = /^\s*[A-H]\s*[.、．)）](?!\s*\d{1,2}\s*[.、．])/;
 const SUBQUESTION_RE = /^\s*(?:[（(]\s*(\d{1,3})\s*[)）]|([①②③④⑤⑥⑦⑧⑨⑩]))/;
 
 const EXAM_PREAMBLE_CUE_RE =
-  /(?:注意事项|考试时间|满分\s*\d+|本试卷共|答题卡|准考证号|试卷类型|机密★|启用前|统一模拟考试|招生全国统一考试|期末考试|期中考试|联考|姓名[：:]|班级[：:]|考号[：:]|座位号|绝密★|请将答案|不得在草稿纸|考试结束后)/;
+  /(?:注意事项|考试时间|时间\s*[：:]\s*\d+|满分\s*[：:]?\s*\d+|卷面分|本试卷共|答题卡|准考证号|试卷类型|机密★|启用前|统一模拟考试|招生全国统一考试|期末|期中|联考|姓名[：:]|班级[：:]|考号[：:]|座位号|绝密★|请将答案|不得在草稿纸|考试结束后|(?:^|\s)评价(?:\s|$)|年级[上下]册)/;
+const BINDING_MARGIN_RE =
+  /(?:密封线|弥封线|装订线|准考证号|考\s*号|学\s*号|班\s*级|姓\s*名|密\s*封|弥\s*封|装\s*订)/;
+const FIRST_SECTION_HEADING_RE =
+  /^\s*(?:一\s*[、.．]|第\s*[一1ⅠI]\s*[部分节卷大题]|Part\s+(?:I|1)\b|Section\s+(?:A|1)\b)/i;
 
 export interface DeterministicGroupResult {
   nodes: QuestionNode[];
@@ -146,8 +150,36 @@ export function groupBlocksDeterministic(
     currentBlocks = [];
   };
 
+  const inferredPageW = Math.max(...orderedBlocks.map((b) => b.bbox[2]), 1);
+  const inferredPageH = Math.max(...orderedBlocks.map((b) => b.bbox[3]), 1);
+  let leftSealCutX = -1;
+  let rightSealCutX = Infinity;
+  if (orderedBlocks.length >= 4) {
+    for (const b of orderedBlocks) {
+      const bw = b.bbox[2] - b.bbox[0];
+      if (!BINDING_MARGIN_RE.test(b.text.trim())) continue;
+      if (b.bbox[2] <= inferredPageW * 0.14 && bw <= inferredPageW * 0.08) {
+        leftSealCutX = Math.max(leftSealCutX, b.bbox[2]);
+      } else if (b.bbox[0] >= inferredPageW * 0.86 && bw <= inferredPageW * 0.08) {
+        rightSealCutX = Math.min(rightSealCutX, b.bbox[0]);
+      }
+    }
+  }
+  const firstSecBlock = orderedBlocks.find(
+    (b) =>
+      b.blockType !== "figure" &&
+      FIRST_SECTION_HEADING_RE.test(b.text.trim()) &&
+      b.bbox[1] <= inferredPageH * 0.55 &&
+      b.bbox[0] < inferredPageW * 0.55,
+  );
+
   for (const blk of orderedBlocks) {
-    if (blk.blockType === "header" || blk.blockType === "footer") {
+    if (
+      blk.blockType === "header" ||
+      blk.blockType === "footer" ||
+      (leftSealCutX > 0 && blk.bbox[2] <= leftSealCutX + 4) ||
+      (rightSealCutX < Infinity && blk.bbox[0] >= rightSealCutX - 4)
+    ) {
       ignoredBlockIds.push(blk.id);
       continue;
     }
@@ -166,17 +198,25 @@ export function groupBlocksDeterministic(
       SECTION_HEADER_RE.test(text) &&
       (blk.blockType !== "figure" || isGraphicBanner);
 
-    // Filter exam cover titles, chapter headings, and notice rules before first section/question
+    // Filter exam cover titles, badges, chapter headings, and notice rules before first section/question
     if (!seenSectionOrQuestion) {
+      const aboveFirstSecSameCol =
+        firstSecBlock !== undefined &&
+        blk.id !== firstSecBlock.id &&
+        blk.bbox[3] <= firstSecBlock.bbox[1] + 12 &&
+        (firstSecBlock.columnIndex === undefined ||
+          blk.columnIndex === undefined ||
+          blk.columnIndex === firstSecBlock.columnIndex);
       if (isSection) {
         seenSectionOrQuestion = true;
         inNoticePreamble = false;
       } else if (
-        blk.blockType !== "figure" &&
-        (EXAM_PREAMBLE_CUE_RE.test(text) ||
-          /^\d+\.\d+(?:\.\d+)?\s+/.test(text) ||
-          (blk.blockType === "title" && !TOP_LEVEL_ARABIC_Q_RE.test(text)) ||
-          (inNoticePreamble && text.length < 180))
+        aboveFirstSecSameCol ||
+        (blk.blockType !== "figure" &&
+          (EXAM_PREAMBLE_CUE_RE.test(text) ||
+            /^\d+\.\d+(?:\.\d+)?\s+/.test(text) ||
+            (blk.blockType === "title" && !TOP_LEVEL_ARABIC_Q_RE.test(text)) ||
+            (inNoticePreamble && text.length < 180)))
       ) {
         if (/注意事项/.test(text)) {
           inNoticePreamble = true;

@@ -46,9 +46,14 @@ const CHOICE_CONCLUSION_START_RE =
 const FOOTNOTE_START_RE = /^\s*[[「【(（]?\s*注\s*[\]」】)）]?\s*(?:[:：]|①|1[.、])/;
 const READING_CONT_LEAD_RE = /^\s*(?:[“"‘'•·▪●\-–—]|Not\s+permitted|Note\s*:)/i;
 const FIGURE_EXPLICIT_QNUM_RE = /第\s*(\d{1,3})\s*题\s*(?:图|附图|配图)/;
-const BINDING_MARGIN_RE = /(?:密封线|装订线|准考证号|考\s*号|学\s*号|班\s*级|姓\s*名|密\s*封|装\s*订)/;
+const BINDING_MARGIN_RE = /(?:密封线|弥封线|装订线|准考证号|考\s*号|学\s*号|班\s*级|姓\s*名|密\s*封|弥\s*封|装\s*订)/;
+const SEAL_GLYPH_RE = /^[密封弥装订线内不准答题]{1,2}$/;
 const CJK_HEADING_START_RE =
   /^\s*(?:[一二三四五六七八九十]+[、.．]|第\s*[一二三四五六七八九十\d]+\s*[部分节大题]|Part\s+[IVX\d]+)/i;
+const FIRST_SECTION_HEADING_RE =
+  /^\s*(?:一\s*[、.．]|第\s*[一1ⅠI]\s*[部分节卷大题]|Part\s+(?:I|1)\b|Section\s+(?:A|1)\b)/i;
+const EXAM_PREAMBLE_CUE_RE =
+  /(?:注意事项|考试时间|时间\s*[：:]\s*\d+|满分\s*[：:]?\s*\d+|卷面分|本试卷共|答题卡|准考证号|试卷类型|机密★|绝密★|启用前|统一模拟考试|招生全国统一考试|期末|期中|联考|姓名\s*[：:]|班级\s*[：:]|考号\s*[：:]|座位号|请将答案|不得在草稿纸|考试结束后|(?:^|\s)评价(?:\s|$)|年级[上下]册)/;
 // Colons (`:` / `：`) are intentionally not terminal because introducer stems expect continuations.
 const TERMINAL_PUNCT_RE = /[.。?？!！)）;；…_—\s]$/;
 
@@ -495,15 +500,75 @@ export function decodeNeuralGroupTree(
     matRefLogits = rawMatRefLogits;
   }
 
-  // 1. Argmax predicted role per block (header/footer & side binding-margin furniture is always IGNORE)
+  // 1. Argmax predicted role per block (header/footer, binding-margin cutline, outer-gutter bleed slivers,
+  // and first-section masthead preambles are ignored via pure 2D geometric invariants)
   const inferredPageW = Math.max(...blocks.map((b) => b.bbox[2]), 1);
+  const inferredPageH = Math.max(...blocks.map((b) => b.bbox[3]), 1);
+
+  // 1a. Detect left/right sealing-margin cutlines (`密封线`/`弥封线`/`装订线`) and main-body horizontal extent
+  let leftSealCutX = -1;
+  let rightSealCutX = Infinity;
+  if (blocks.length >= 4) {
+    for (const blk of blocks) {
+      const bw = blk.bbox[2] - blk.bbox[0];
+      const bh = blk.bbox[3] - blk.bbox[1];
+      const trimmed = blk.text.trim();
+      const isSealToken =
+        BINDING_MARGIN_RE.test(trimmed) ||
+        (SEAL_GLYPH_RE.test(trimmed) && bw <= 42 && bh <= 42);
+      if (!isSealToken) continue;
+      if (blk.bbox[2] <= inferredPageW * 0.14 && bw <= inferredPageW * 0.08) {
+        leftSealCutX = Math.max(leftSealCutX, blk.bbox[2]);
+      } else if (blk.bbox[0] >= inferredPageW * 0.86 && bw <= inferredPageW * 0.08) {
+        rightSealCutX = Math.min(rightSealCutX, blk.bbox[0]);
+      }
+    }
+  }
+
+  const wideBodyBlocks = blocks.filter(
+    (b) =>
+      b.blockType !== "header" &&
+      b.blockType !== "footer" &&
+      b.bbox[2] - b.bbox[0] >= inferredPageW * 0.16 &&
+      (leftSealCutX < 0 || b.bbox[0] >= leftSealCutX - 4) &&
+      (rightSealCutX === Infinity || b.bbox[2] <= rightSealCutX + 4),
+  );
+  const hasMainBodyExtent = blocks.length >= 5 && wideBodyBlocks.length >= 3;
+  const mainBodyLeftX = hasMainBodyExtent
+    ? Math.min(...wideBodyBlocks.map((b) => b.bbox[0]))
+    : 0;
+  const mainBodyRightX = hasMainBodyExtent
+    ? Math.max(...wideBodyBlocks.map((b) => b.bbox[2]))
+    : inferredPageW;
+  const outerGutterGap = Math.max(14, inferredPageW * 0.02);
+
   const isBindingMarginFurniture = (blk: AtomicBlock): boolean => {
     const bw = blk.bbox[2] - blk.bbox[0];
     const bh = blk.bbox[3] - blk.bbox[1];
+    const trimmed = blk.text.trim();
+
+    // Everything strictly outside a detected binding/sealing line belongs to the margin or adjacent page bleed
+    if (leftSealCutX > 0 && blk.bbox[2] <= leftSealCutX + 4) return true;
+    if (rightSealCutX < Infinity && blk.bbox[0] >= rightSealCutX - 4) return true;
+
+    // Pure 2D outer-gutter bleed sliver: touches extreme photo edge, is narrow, and sits across a clear
+    // horizontal gutter outside the main exam body (catches photographed adjacent-page edges even without OCR'd seal text)
+    if (
+      hasMainBodyExtent &&
+      bw <= inferredPageW * 0.085 &&
+      !ARABIC_Q_START_RE.test(trimmed) &&
+      !CJK_HEADING_START_RE.test(trimmed)
+    ) {
+      const touchesLeftBleed =
+        blk.bbox[0] <= inferredPageW * 0.025 && blk.bbox[2] <= mainBodyLeftX - outerGutterGap;
+      const touchesRightBleed =
+        blk.bbox[2] >= inferredPageW * 0.975 && blk.bbox[0] >= mainBodyRightX + outerGutterGap;
+      if (touchesLeftBleed || touchesRightBleed) return true;
+    }
+
     const nearLeftMargin = blocks.length >= 4 && blk.bbox[2] <= inferredPageW * 0.085 && bw <= inferredPageW * 0.075;
     const nearRightMargin = blocks.length >= 4 && blk.bbox[0] >= inferredPageW * 0.915 && bw <= inferredPageW * 0.075;
     if (!nearLeftMargin && !nearRightMargin) return false;
-    const trimmed = blk.text.trim();
     if (BINDING_MARGIN_RE.test(trimmed)) return true;
     // Isolated rotated single-character seal-line glyphs (e.g. "密", "封", "线") or tall narrow margin strips
     if (trimmed.length <= 2 && bw <= 38 && bh <= 38) return true;
@@ -511,10 +576,122 @@ export function decodeNeuralGroupTree(
     return false;
   };
 
-  const predRoles = new Int32Array(n);
+  // 1b. Geometric masthead anchor: when the first major section (`一、...` / `第一部分` / `Part I`) sits
+  // in the upper half of the first column, non-question banners/badges/metadata strictly above it in the
+  // same column (or spanning above all columns) belong to the exam masthead, never to questions.
+  const marginIgnored = new Uint8Array(n);
   for (let i = 0; i < n; i += 1) {
     const blk = blocks[i];
     if (blk && (blk.blockType === "header" || blk.blockType === "footer" || isBindingMarginFurniture(blk))) {
+      marginIgnored[i] = 1;
+    }
+  }
+
+  let firstSecIdx = -1;
+  for (let i = 0; i < n; i += 1) {
+    if (marginIgnored[i]) continue;
+    const blk = blocks[i];
+    if (!blk || blk.blockType === "figure") continue;
+    const trimmed = blk.text.trim();
+    if (
+      FIRST_SECTION_HEADING_RE.test(trimmed) &&
+      blk.bbox[1] <= inferredPageH * 0.55 &&
+      blk.bbox[0] < inferredPageW * 0.55
+    ) {
+      if (firstSecIdx < 0 || blk.bbox[1] < blocks[firstSecIdx]!.bbox[1]) {
+        firstSecIdx = i;
+      }
+    }
+  }
+
+  let firstSecColMinX = 0;
+  let firstSecColMaxX = inferredPageW;
+  let otherColTopBodyY = Infinity;
+  if (firstSecIdx >= 0) {
+    const firstSec = blocks[firstSecIdx]!;
+    const secCol = firstSec.columnIndex;
+    const sameColBlocks =
+      secCol !== undefined && secCol >= 0
+        ? blocks.filter((b, idx) => !marginIgnored[idx] && b.columnIndex === secCol)
+        : blocks.filter(
+            (b, idx) =>
+              !marginIgnored[idx] &&
+              b.bbox[0] < inferredPageW * 0.52 &&
+              b.bbox[2] <= inferredPageW * 0.62,
+          );
+    if (sameColBlocks.length > 0) {
+      firstSecColMinX = Math.min(...sameColBlocks.map((b) => b.bbox[0]));
+      firstSecColMaxX = Math.max(...sameColBlocks.map((b) => b.bbox[2]));
+    }
+    for (let i = 0; i < n; i += 1) {
+      if (marginIgnored[i] || i === firstSecIdx) continue;
+      const b = blocks[i]!;
+      const inOtherCol =
+        secCol !== undefined && secCol >= 0 && b.columnIndex !== undefined && b.columnIndex >= 0
+          ? b.columnIndex !== secCol
+          : b.bbox[0] > firstSecColMaxX + 8;
+      if (inOtherCol && (ARABIC_Q_START_RE.test(b.text.trim()) || CJK_HEADING_START_RE.test(b.text.trim()))) {
+        otherColTopBodyY = Math.min(otherColTopBodyY, b.bbox[1]);
+      }
+    }
+  }
+
+  const isMastheadPreamble = (idx: number, blk: AtomicBlock): boolean => {
+    const trimmed = blk.text.trim();
+    if (FIRST_SECTION_HEADING_RE.test(trimmed)) return false;
+
+    if (firstSecIdx >= 0 && idx !== firstSecIdx) {
+      const firstSec = blocks[firstSecIdx]!;
+      const bh = Math.max(blk.bbox[3] - blk.bbox[1], 1);
+      const strictlyAboveSec =
+        blk.bbox[3] <= firstSec.bbox[1] + 12 &&
+        Math.max(0, blk.bbox[3] - firstSec.bbox[1]) < bh * 0.3;
+      if (strictlyAboveSec) {
+        const cx = (blk.bbox[0] + blk.bbox[2]) * 0.5;
+        const bw = blk.bbox[2] - blk.bbox[0];
+        const secCol = firstSec.columnIndex;
+        const sameCol =
+          (secCol !== undefined && secCol >= 0 && blk.columnIndex === secCol) ||
+          (cx >= firstSecColMinX - 24 && cx <= firstSecColMaxX + 24 && blk.bbox[2] <= firstSecColMaxX + 36);
+        const spanningAboveAll =
+          blk.bbox[3] <= otherColTopBodyY + 8 && bw >= inferredPageW * 0.35;
+        if (sameCol || spanningAboveAll) {
+          const looksLikeRealQuestion =
+            blk.blockType !== "figure" &&
+            ARABIC_Q_START_RE.test(trimmed) &&
+            trimmed.length >= 15 &&
+            !EXAM_PREAMBLE_CUE_RE.test(trimmed);
+          if (!looksLikeRealQuestion) return true;
+        }
+      }
+    }
+
+    // Minimal universal fallback for exam metadata at top of pages without a `一、...` section header
+    if (
+      blk.blockType !== "figure" &&
+      blk.bbox[1] <= inferredPageH * 0.35 &&
+      !ARABIC_Q_START_RE.test(trimmed) &&
+      !CJK_HEADING_START_RE.test(trimmed) &&
+      EXAM_PREAMBLE_CUE_RE.test(trimmed)
+    ) {
+      const hasEarlierQuestionInCol = blocks.some((other, oi) => {
+        if (oi === idx || marginIgnored[oi]) return false;
+        const sameCol =
+          blk.columnIndex !== undefined && other.columnIndex !== undefined
+            ? other.columnIndex === blk.columnIndex
+            : Math.abs(other.bbox[0] - blk.bbox[0]) <= inferredPageW * 0.25;
+        return sameCol && other.bbox[1] < blk.bbox[1] - 4 && ARABIC_Q_START_RE.test(other.text.trim());
+      });
+      if (!hasEarlierQuestionInCol) return true;
+    }
+
+    return false;
+  };
+
+  const predRoles = new Int32Array(n);
+  for (let i = 0; i < n; i += 1) {
+    const blk = blocks[i];
+    if (blk && (marginIgnored[i] || isMastheadPreamble(i, blk))) {
       predRoles[i] = ROLE_IGNORE;
       continue;
     }
