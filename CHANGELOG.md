@@ -5,6 +5,12 @@ All notable changes to **ExamSlice** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.4] - 2027-01-01
+
+### Fixed
+- **Binding/Sealing-Line Outer Bleed & Outer-Gutter Sliver Filter (`@examslice/webgpu`, `@examslice/core`)**: Added `弥封线/弥封` detection alongside `密封线/装订线`; any block strictly outside the detected binding margin cutline—or narrow adjacent-page slivers touching the outer image edge across a clear horizontal gutter from the main exam body—is now classified as `ROLE_IGNORE`.
+- **First-Section Masthead Preamble Anchor (`@examslice/webgpu`, `@examslice/core`)**: Non-question masthead banners, decorative badges, duration/score blocks, and evaluation boxes strictly above the first major section header (`一、...` / `第一部分` / `Part I`) within the same column (or spanning above all columns) are filtered as `ROLE_IGNORE`, while preserving right-column top questions on A3 spreads and continuation questions above `二、...`.
+
 ## [0.1.3] - 2026-12-31
 
 ### Added
