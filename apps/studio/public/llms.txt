@@ -19,7 +19,7 @@
 
 - Splits scanned or PDF exam pages into a nested `QuestionNode[]` hierarchy: `section -> material / question -> sub_question -> linked figures`.
 - Powered by a 3.35 MB permutation-invariant Pure-2D Layout-Graph Transformer (`examslice_grouper_fp16.onnx`) + Recursive XY-Cut.
-- Handles 1-column, 2-column cross-stitch, A3 3-column, 65/35 asymmetric workbooks, and 1+2 mixed layouts.
+- Handles 1-column, 2-column cross-stitch, A3 3-column, 65/35 asymmetric workbooks, and 1+2 mixed layouts, with binding-margin bleed guards, masthead preamble anchoring, and monotonic question-number consistency (v0.1.5).
 - Runs 100% locally in a browser Web Worker via WebGPU (~1.1–1.6s/page) with automatic fallback to multi-threaded CPU WASM SIMD.
 - Weights are verified with SHA-256 and cached in browser OPFS.
 
@@ -48,4 +48,4 @@ console.log(result.nodes);
 
 ## Commercial Pro Edition (Spilt)
 
-For 97.7% F1@50 / 96.2% F1@70 production accuracy (26/26 hard STEM & handwritten recall), handwriting erasure, cross-page question stitching, Typst A3 PDF & native OMML Word export, native PDFium multi-page OMR grading (100% skew/shadow/erasure accuracy), PG19+FTS5 school question banks (6.75ms cold on 20k items, 19k+ QPS), live WebSocket 2D/3D STEM whiteboards, and on-premise K-12 multi-role deployments, see https://examslice.cc/compare or contact ooxpage@gmail.com.
+For 97.7% F1@50 / 96.2% F1@70 production accuracy on hard STEM & handwritten papers, handwriting erasure, cross-page question stitching, Typst A3 sealed PDF, native OMML Word & dedicated supervision/mistake-book reports, crease & erasure-resistant multi-page PDF OMR grading, millisecond-level school question banks, second-level 2K PPTX/WPS-to-whiteboard handoff with live 2D/3D STEM sync, and MLPS 2.0 on-premise K-12 multi-role deployments, see https://examslice.cc/compare or contact ooxpage@gmail.com.

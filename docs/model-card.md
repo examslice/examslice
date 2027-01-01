@@ -10,7 +10,7 @@ tags:
 
 # ExamSlice Pretrained FP16 ONNX Models (`examslice/examslice-models`)
 
-Apache-2.0 ONNX model artifacts used by **[ExamSlice](https://github.com/examslice/examslice)** for 100% browser-local WebGPU & CPU (WASM) exam-paper question splitting and multi-level nesting (`Section → Material / Question → Sub-Question → Linked Figures`).
+Apache-2.0 ONNX model artifacts used by **[ExamSlice](https://github.com/examslice/examslice)** (`v0.1.5+`) for 100% browser-local WebGPU & CPU (WASM) exam-paper question splitting and multi-level nesting (`Section → Material / Question → Sub-Question → Linked Figures`).
 
 - **Live Studio (EN)**: https://examslice.cc/
 - **在线演示站 (中文)**: https://examslice.cc/zh-CN/
@@ -18,6 +18,12 @@ Apache-2.0 ONNX model artifacts used by **[ExamSlice](https://github.com/examsli
 - **npm**: `pnpm add examslice`
 - **ModelScope Mirror (CN)**: https://www.modelscope.cn/models/neatfold/examslice-models
 - **Hugging Face**: https://huggingface.co/examslice/examslice-models
+
+## What's New in ExamSlice `v0.1.5`
+
+- **Monotonic Question-Number Consistency**: Prevents tightly spaced consecutive questions from merging while absorbing unnumbered continuation prose paragraphs inside multi-paragraph prompts.
+- **Binding-Margin & Masthead Guards**: Filters outer sealing/binding-line bleed (`弥封线` / `密封线` / `装订线`), adjacent-page slivers, and pre-section masthead banners cleanly as ignored page furniture.
+- **Browser In-Domain Pure-2D Grouper (`v0.5`, 3.35 MB)**: Handles 1/2/3-column spreads, `65/35` asymmetric workbooks, and `1+2` mixed layouts completely offline in WebGPU or multi-threaded CPU WASM.
 
 ## Quick Start
 
@@ -47,7 +53,7 @@ const slicer = createExamSlicer({
 
 ExamSlice Open Source (`0 VLM`, `3.35 MB` Pure-2D Layout-Graph Transformer) targets clean single-page exam images and multi-page PDFs with zero server uploads (`88.2% F1@50`).
 
-Need **Spilt Commercial Pro** (`97.7% F1@50`, `26/26` hard STEM/handwritten recall, ultra-tall screenshot auto-slicing, handwriting erasure, Typst A3 PDF + native OMML Word export, 100% skew/erasure-resistant PDFium OMR grading, 20k-question PG19+FTS5 bank, and live WebSocket 2D/3D STEM whiteboards)?
+Need **Spilt Commercial Pro** (`97.7% F1@50`, hard STEM & handwritten VLM splitting, ultra-tall screenshot auto-slicing, handwriting erasure, Typst A3 sealed PDF + native OMML Word + supervision/mistake reports, crease & erasure-resistant OMR grading, millisecond-level school question banks, and live 2D/3D STEM whiteboards)?
 
 - Compare editions: https://examslice.cc/compare
 - Commercial / On-Prem Contact: `ooxpage@gmail.com` (WeChat QR available on [examslice.cc/zh-CN/compare](https://examslice.cc/zh-CN/compare))

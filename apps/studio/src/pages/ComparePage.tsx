@@ -34,32 +34,36 @@ const BENCHMARK_METRICS = [
 
 const PRO_SCALE_METRICS = [
   {
-    labelZh: "2 万题库冷查 / 并发",
-    labelEn: "20k Bank Cold / QPS",
-    value: "6.75 ms",
-    subZh: "64 并发 19,000+ QPS (PG19+FTS5)",
-    subEn: "19k+ QPS @ 64c (PG19+FTS5)",
+    labelZh: "校本题库全文检索",
+    labelEn: "School Question Bank",
+    valueZh: "毫秒级检索",
+    valueEn: "Millisecond Search",
+    subZh: "多学科考点与题干全文检索 · 全离线高并发",
+    subEn: "Full-text & taxonomy search · offline campus scale",
   },
   {
-    labelZh: "OMR 扫码抗退化精度",
-    labelEn: "OMR Scan Accuracy",
-    value: "100%",
-    subZh: "±4° 歪斜 · 44% 阴影 · 铅笔擦痕 0 误报",
-    subEn: "±4° skew · 44% shadow · 0 erasure FP",
+    labelZh: "多页扫码 OMR 阅卷",
+    labelEn: "OMR & Subjective Loop",
+    valueZh: "高精度阅卷",
+    valueEn: "Resilient OMR",
+    subZh: "抗折痕、阴影与擦除识别 · 客观主观阅卷闭环",
+    subEn: "Skew, shadow & erasure resilient · unified grading",
   },
   {
-    labelZh: "理化手写难卷召回",
-    labelEn: "Hard STEM Recall",
-    value: "26 / 26",
-    subZh: "附图挂载 18/18 · 子问拆解 11/11",
-    subEn: "18/18 figures · 11/11 sub-parts",
+    labelZh: "理化手写难卷切分",
+    labelEn: "Hard STEM & Handwriting",
+    valueZh: "视觉大模型复核",
+    valueEn: "VLM-Verified Split",
+    subZh: "复杂图文挂载、手写擦除与跨页续题拼接",
+    subEn: "Figure linking, handwriting erasure & cross-page stitch",
   },
   {
-    labelZh: "印刷级试卷与白板闭环",
-    labelEn: "Print & Live Lecture",
-    value: "Typst + WS",
-    subZh: "A3 密封线 PDF · 原生 OMML Word · 3D 同屏",
-    subEn: "A3 Typst PDF · OMML Word · 3D Sync",
+    labelZh: "排版导出与互动课堂",
+    labelEn: "Publishing & Live Class",
+    valueZh: "秒级转白板",
+    valueEn: "Print & 2K Board",
+    subZh: "Typst 试卷/督导与错题本 PDF · OMML Word · 兼容 PPTX/WPS",
+    subEn: "Typst exams & reports · OMML Word · PPTX/WPS to 2K board",
   },
 ] as const;
 
@@ -125,26 +129,26 @@ const MATRIX_ROWS: readonly MatrixRow[] = [
     pro: true,
   },
   {
-    labelZh: "Typst A3 密封线 PDF / 原生 OMML Word / 错题本导出",
-    labelEn: "Typst A3 PDF, native OMML Word & wrong-book export",
+    labelZh: "Typst A3 密封线试卷 / 原生 OMML Word / 督导与错题本 PDF",
+    labelEn: "Typst A3 sealed PDF, native OMML Word & report PDFs",
     open: false,
     pro: true,
   },
   {
-    labelZh: "原生 PDFium 多页扫码 OMR 阅卷（100% 抗歪斜/擦痕）",
-    labelEn: "Multi-page PDF OMR grading (100% skew & erasure accuracy)",
+    labelZh: "高精度多页扫码 OMR 阅卷（抗折痕、阴影与擦除，客观主观闭环）",
+    labelEn: "High-precision multi-page PDF OMR grading (crease & erasure resilient)",
     open: false,
     pro: true,
   },
   {
-    labelZh: "高并发校本题库（PG19 + FTS5，2 万题冷查 6.75ms）",
-    labelEn: "PG19 + FTS5 question bank (6.75ms cold on 20k items)",
+    labelZh: "校本题库与考点毫秒级全文检索（大并发全离线私有化）",
+    labelEn: "Millisecond-level school question bank & full-text search",
     open: false,
     pro: true,
   },
   {
-    labelZh: "师生实时互动白板（WebSocket 同屏 + 2D/3D STEM 课件）",
-    labelEn: "Live collaborative whiteboard (WebSocket + 2D/3D STEM)",
+    labelZh: "课件秒级转 2K 互动白板（兼容 PPTX / WPS）+ 2D/3D STEM 同屏",
+    labelEn: "Second-level PPTX/WPS-to-whiteboard handoff + live 2D/3D STEM",
     open: false,
     pro: true,
   },
@@ -384,16 +388,16 @@ export function ComparePage() {
         </div>
       </Card>
 
-      {/* Commercial Pro Production Scale Highlights */}
+      {/* Commercial Pro Production Capabilities */}
       <Card className="overflow-hidden border-primary/25">
         <div className="flex items-center justify-between border-b border-border bg-blue-50/45 px-4 py-2 text-xs">
           <span className="font-semibold text-foreground">
             {locale === "zh"
-              ? "Spilt 商用版生产级实测指标（私有化单机 / 校级集群）"
-              : "Spilt Commercial Pro Production Benchmarks (Single-Node / Campus)"}
+              ? "Spilt 商用版核心能力（私有化单机 / 校级离线部署）"
+              : "Spilt Commercial Pro Capabilities (Private / Campus Deployment)"}
           </span>
-          <span className="font-mono text-[11px] text-primary">
-            {locale === "zh" ? "全链路压测实测值" : "Measured End-to-End"}
+          <span className="text-[11px] font-medium text-primary">
+            {locale === "zh" ? "等保 2.0 · 校级数据隔离" : "On-Prem · Campus Isolation"}
           </span>
         </div>
         <div className="grid grid-cols-1 divide-y divide-border sm:grid-cols-2 sm:divide-x lg:grid-cols-4 lg:divide-y-0">
@@ -402,8 +406,8 @@ export function ComparePage() {
               <div className="text-[11px] text-muted-foreground">
                 {locale === "zh" ? item.labelZh : item.labelEn}
               </div>
-              <div className="font-mono text-lg font-bold tracking-tight text-primary">
-                {item.value}
+              <div className="text-lg font-bold tracking-tight text-primary">
+                {locale === "zh" ? item.valueZh : item.valueEn}
               </div>
               <div className="text-[11px] leading-snug text-muted-foreground">
                 {locale === "zh" ? item.subZh : item.subEn}

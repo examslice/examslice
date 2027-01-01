@@ -27,25 +27,25 @@
 | 8B SoM LoRA VLM + strong VLM Refiner (handwritten & STEM) | ✕ | ✓ |
 | Cross-page PDF stitching & answer-sheet backfill | ✕ | ✓ |
 | Heavy handwriting erasure & AI batch grading | ✕ | ✓ |
-| Typst A3 dual-column PDF, native OMML Word & wrong-book export | ✕ | ✓ |
-| Native PDFium multi-page OMR grading (`100%` skew/shadow/erasure) | ✕ | ✓ |
-| PG19 + FTS5 school question bank (`6.75ms` cold on 20k items, `19k+ QPS`) | ✕ | ✓ |
-| Live collaborative whiteboard (WebSocket sync + 2D/3D STEM) | ✕ | ✓ |
+| Typst A3 sealed PDF, native OMML Word & dedicated supervision/mistake PDFs | ✕ | ✓ |
+| High-precision multi-page PDF OMR grading (crease, shadow & erasure resilient) | ✕ | ✓ |
+| Millisecond-level school question bank & full-text knowledge search | ✕ | ✓ |
+| Second-level PPTX/WPS-to-whiteboard handoff + live 2D/3D STEM sync | ✕ | ✓ |
 | Full K-12 multi-role suite (Teacher, Dept, Admin, Student & Parent H5) | ✕ | ✓ |
 | License | `Apache-2.0` | Commercial / API |
 
-### Spilt Commercial Pro Production Benchmarks
+### Spilt Commercial Pro Production Capabilities
 
-- **Hard STEM & Multi-Column Handwritten Splitting (6-page stress suite)**: `26/26` visible question recall, `18/18` figure/table attachments, `16/16` clean A–D option boundaries, `11/11` numbered sub-question parts.
-- **High-Concurrency Question Bank (PostgreSQL 19 + FTS5)**: `6.75 ms` cold keyword+filter query on 20,000 questions; `19,022 QPS` (`p50 0.95 ms`) under 64 concurrent clients.
-- **Scanned OMR Grading (Native PDFium + Rayon)**: `100%` bubble accuracy across ±4° perspective skew, 44% shadow gradients, pencil erasure smudges (`0` false positives), noisy blur, and 6-page scanned OMR PDFs (`60–80 sheets/s`).
-- **Publishing & Live Teaching**: Typst A3 dual-column PDF with vertical seal lines, native OMML Word (`.docx`) with vector/fraction equations, and single-port WebSocket live whiteboard + 2D/3D STEM sync.
+- **Hard STEM & Multi-Column Handwritten Splitting**: 8B SoM LoRA VLM + strong VLM Refiner handles dense handwriting, multi-column figure attachments, tight A–D option boundaries, and multi-part numbered sub-questions.
+- **Millisecond-Level School Question Bank**: Full-text & knowledge-tag search backed by PostgreSQL + FTS5, designed for high-concurrency campus workloads with full offline LAN deployment.
+- **High-Precision OMR & Subjective Grading Loop**: Native PDFium multi-page OMR scanning resilient to perspective skew, uneven lighting/shadows, and pencil erasures, unified with teacher subjective review and mistake tracking.
+- **Publishing, Reports & Live Teaching**: Typst A3 dual-column sealed exams, dedicated supervision & student mistake-book PDF reports, native OMML Word (`.docx`) export, second-level 2K PPTX/WPS-to-whiteboard conversion, and MLPS 2.0 campus isolation.
 
 ---
 
 ## 3. Open-Source Scope & Limitations
 
-ExamSlice Open Source (`0 VLM`, `3.35 MB` Pure-2D Grouper) is designed for **clean single-page exam scans and multi-page PDFs** running 100% locally in the browser. Consider **Spilt Commercial Pro** when your workload involves:
+ExamSlice Open Source (`v0.1.5`, `0 VLM`, `3.35 MB` Pure-2D Grouper with binding-margin bleed filtering, masthead preamble anchoring, and monotonic question-number consistency) is designed for **clean single-page exam scans and multi-page PDFs** running 100% locally in the browser. Consider **Spilt Commercial Pro** when your workload involves:
 
 - **Ultra-tall stitched screenshots** (e.g. multi-page WeChat/mobile long images such as `2381 × 27108`): single-page on-device models resize inputs to `800–960px`, crushing text readability; Commercial Pro slices long screenshots along whitespace valleys automatically before splitting.
 - **Unconstrained phone photos & heavy handwriting**: open source does not perform paper border cropping, perspective deskew, shadow flattening, or handwriting/red-ink erasure.

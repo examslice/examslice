@@ -31,7 +31,7 @@
 
 ## ✨ Highlights
 
-- **Pure-2D Layout-Graph Transformer (`3.35 MB`)** — Permutation-invariant 2D spatial graph network + **Recursive XY-Cut**. Zero hardcoded 1/2-column heuristics; handles 1/2/3+ columns, `65/35` workbooks, and `1+2` mixed layouts.
+- **Pure-2D Layout-Graph Transformer (`3.35 MB`)** — Permutation-invariant 2D spatial graph network + **Recursive XY-Cut** with binding-margin bleed guards, masthead preamble anchoring, and monotonic question-number consistency (`v0.1.5`). Zero hardcoded 1/2-column heuristics; handles 1/2/3+ columns, `65/35` workbooks, and `1+2` mixed layouts.
 - **Multi-Level Nesting Tree** — Outputs structured `Section → Material / Question → Sub-Question → Linked Figures` (`QuestionNode[]`) with per-column cross-stitch `bboxes` and standalone figure crops.
 - **WebGPU & Pure CPU (WASM)** — Hardware-accelerated via WebGPU (`~1.1–1.6s/page`) with transparent fallback to multi-threaded CPU WASM SIMD on machines without a GPU.
 - **100% Local & Private** — Runs inside a browser Web Worker. Weights are SHA-256 verified and cached in local **OPFS**; exam images and PDFs never leave the device.
@@ -136,10 +136,10 @@ Evaluated on the identical 12-page multi-subject validation set (`ccace/chinese-
 | 8B SoM LoRA VLM + strong VLM Refiner (handwritten & STEM) | ✕ | ✓ |
 | Cross-page PDF stitching & answer-sheet backfill | ✕ | ✓ |
 | Heavy handwriting erasure & AI batch grading | ✕ | ✓ |
-| Typst A3 PDF, native OMML Word & wrong-book export | ✕ | ✓ |
-| Multi-page PDF OMR grading (`100%` skew/shadow/erasure) | ✕ | ✓ |
-| PG19 + FTS5 bank (`6.75ms` cold on 20k items, `19k+ QPS`) | ✕ | ✓ |
-| Live WebSocket whiteboard + 2D/3D STEM & K-12 multi-role suite | ✕ | ✓ |
+| Typst A3 sealed PDF, native OMML Word & supervision/mistake reports | ✕ | ✓ |
+| High-precision multi-page PDF OMR grading (crease, shadow & erasure resilient) | ✕ | ✓ |
+| Millisecond-level school question bank & full-text knowledge search | ✕ | ✓ |
+| Second-level PPTX/WPS-to-whiteboard handoff, 2D/3D STEM & K-12 multi-role suite | ✕ | ✓ |
 | License | `Apache-2.0` | Commercial / API |
 
 > **Open-Source Scope & Limitations**: ExamSlice Open Source (`0 VLM`, `3.35 MB`) is optimized for clean single-page exam images and multi-page PDFs. It does **not** include ultra-tall stitched screenshot auto-slicing (single-page models resize inputs to `800–960px`), camera perspective deskew / handwriting erasure, VLM semantic refiner for complex long reading passages / irregular magazine cards, cross-page question stitching, or LaTeX / Word (OMML) export — all of which are provided in **Spilt Commercial Pro** ([full comparison](./docs/editions-comparison.md)).

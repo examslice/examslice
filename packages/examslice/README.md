@@ -26,7 +26,7 @@ Local-first **WebGPU & Pure CPU (WASM)** exam-paper splitting and multi-level ne
 
 ## Features
 
-- **Any Multi-Column Layout** — 2-column, A3 3-column, `65/35` asymmetric workbooks, and `1+2` mixed pages via Recursive XY-Cut + permutation-invariant 2D Layout-Graph Transformer (`3.35 MB` FP16 ONNX).
+- **Any Multi-Column Layout (`v0.1.5`)** — 2-column, A3 3-column, `65/35` asymmetric workbooks, and `1+2` mixed pages via Recursive XY-Cut + permutation-invariant 2D Layout-Graph Transformer (`3.35 MB` FP16 ONNX), with binding-margin bleed guards, masthead anchoring, and monotonic question-number consistency.
 - **Multi-Level Nesting Tree** — Outputs `Section → Material / Question → Sub-Question → Linked Figures` (`QuestionNode[]`) with per-column cross-stitch `bboxes` and standalone `figureBboxes`.
 - **WebGPU + Automatic CPU (WASM) Fallback** — Hardware-accelerated via WebGPU (`~1.1–1.6s/page`) and runs seamlessly on GPU-less devices via multi-threaded WASM SIMD.
 - **100% Local & Private** — SHA-256 verified weights cached in browser OPFS; exam images and PDFs never leave the user's device.
@@ -101,7 +101,7 @@ import {
 
 ## Need Commercial High-Precision Production (Spilt Commercial Pro)?
 
-For **97.7% F1@50** production splitting (`26/26` hard handwritten/STEM recall), handwriting erasure, cross-page stitching, **Typst A3 PDF + native OMML Word** export, **100% skew/erasure-resistant multi-page PDF OMR grading**, **PostgreSQL 19 + FTS5** high-concurrency school banks (`6.75ms` cold on 20k items), and live WebSocket 2D/3D STEM whiteboards, see [Open Source vs Commercial Pro](https://examslice.cc/compare) or reach out at **ooxpage@gmail.com**.
+For **97.7% F1@50** production splitting on hard STEM & handwritten papers, handwriting erasure, cross-page stitching, **Typst A3 sealed PDF + native OMML Word + supervision/mistake reports**, **crease & erasure-resistant multi-page PDF OMR grading**, **millisecond-level school question banks**, and **second-level PPTX/WPS-to-whiteboard** 2D/3D STEM teaching, see [Open Source vs Commercial Pro](https://examslice.cc/compare) or reach out at **ooxpage@gmail.com**.
 
 ## License
 
