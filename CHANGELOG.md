@@ -5,6 +5,18 @@ All notable changes to **ExamSlice** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2] - 2027-01-03
+
+### Added & Improved
+- **WebGPU `shader-f16` Capability Probe (`@examslice/webgpu`)**:
+  - Extended `WebGpuCapability` with optional `shaderF16Supported?: boolean` and probed `adapter.features.has("shader-f16")` during `detectWebGpuCapability()`.
+  - When a WebGPU adapter does not advertise `shader-f16`, `recommendedBackend` now defaults to `"wasm"` for safer out-of-the-box execution while keeping `webgpuSupported: true` so explicit `preferredBackend: "webgpu"` overrides continue to work.
+- **3-Tier Browser Model Cache (`@examslice/webgpu`)**:
+  - Exported `IndexedDbModelCache` and upgraded `OpfsModelCache` into a 3-tier fallback chain (**OPFS → IndexedDB → Memory**), keeping persistent model caching working across Safari private mode, Firefox/WebView contexts, and OPFS-restricted environments.
+  - Default runtime cache initialization now enables `OpfsModelCache` whenever either `navigator.storage` or `indexedDB` is present, and `delete()` evicts across all 3 tiers cleanly.
+- **Studio SEO, GEO & Live Navigation (`apps/studio`)**:
+  - Added static HTML prerendering, 3 Chinese guide landing pages (`/guides/mistake-notebook/`, `/guides/exam-ocr-preprocess/`, `/guides/exam-splitting-sdk/`), `<lastmod>` sitemap entries, expanded AI-crawler `robots.txt` rules, and a cached live GitHub star badge in the Studio navbar.
+
 ## [0.2.1] - 2027-01-02
 
 ### Summary

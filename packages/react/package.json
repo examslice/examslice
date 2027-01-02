@@ -1,6 +1,6 @@
 {
   "name": "@examslice/react",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "React hooks and interactive bounding-box canvas component for ExamSlice local-first WebGPU exam splitting",
   "license": "Apache-2.0",
   "type": "module",

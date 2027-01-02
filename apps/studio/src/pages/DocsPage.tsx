@@ -193,8 +193,8 @@ const CODE_ELEMENTS = `<!doctype html>
 <exam-slice-canvas id="canvas" editable></exam-slice-canvas>
 
 <script type="module">
-  import "https://esm.sh/@examslice/elements@0.2.1/define";
-  import { ExamSliceController } from "https://esm.sh/@examslice/elements@0.2.1";
+  import "https://esm.sh/@examslice/elements@0.2.2/define";
+  import { ExamSliceController } from "https://esm.sh/@examslice/elements@0.2.2";
 
   const slicer = new ExamSliceController({
     config: { mirror: "huggingface", preferredBackend: "auto" },

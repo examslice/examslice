@@ -4,7 +4,7 @@
 
 - Official Website: https://examslice.cc/ (Chinese default with automatic browser-language routing to https://examslice.cc/en/ for non-Chinese visitors)
 - GitHub Repository: https://github.com/examslice/examslice
-- Latest Release: v0.2.1 (Apache-2.0)
+- Latest Release: v0.2.2 (Apache-2.0)
 - Model Weights (Hugging Face): https://huggingface.co/examslice/examslice-models
 - Model Weights (ModelScope CN): https://www.modelscope.cn/models/neatfold/examslice-models
 - Engineering Contact: ooxpage@gmail.com
@@ -31,12 +31,12 @@ Studio runs its local ONNX pipeline in a dedicated Web Worker. Direct calls to c
 
 | Package | Version | Purpose |
 | :--- | :--- | :--- |
-| `examslice` | 0.2.1 | Unified browser SDK (`createExamSlicer`, `examslice/worker`, re-exports `@examslice/core` & `@examslice/webgpu`) |
-| `@examslice/react` | 0.2.1 | React 18/19 `useExamSlicer()` hook + zero-CSS interactive `<ExamSliceCanvas />` |
-| `@examslice/vue` | 0.2.1 | Vue 3 `useExamSlicer()` composable + zero-CSS interactive `<ExamSliceCanvas />` |
-| `@examslice/elements` | 0.2.1 | Zero-framework Web Component (`<exam-slice-canvas>`) & `ExamSliceController` (Vanilla HTML / Svelte / Angular / Solid) |
-| `@examslice/core` | 0.2.1 | Zero-dependency geometry, Recursive XY-Cut, anti-merge & immutable tree editors |
-| `@examslice/webgpu` | 0.2.1 | `onnxruntime-web` WebGPU/WASM runtime, OPFS cache, SHA-256 loader & BYOK VLM adapter |
+| `examslice` | 0.2.2 | Unified browser SDK (`createExamSlicer`, `examslice/worker`, re-exports `@examslice/core` & `@examslice/webgpu`) |
+| `@examslice/react` | 0.2.2 | React 18/19 `useExamSlicer()` hook + zero-CSS interactive `<ExamSliceCanvas />` |
+| `@examslice/vue` | 0.2.2 | Vue 3 `useExamSlicer()` composable + zero-CSS interactive `<ExamSliceCanvas />` |
+| `@examslice/elements` | 0.2.2 | Zero-framework Web Component (`<exam-slice-canvas>`) & `ExamSliceController` (Vanilla HTML / Svelte / Angular / Solid) |
+| `@examslice/core` | 0.2.2 | Zero-dependency geometry, Recursive XY-Cut, anti-merge & immutable tree editors |
+| `@examslice/webgpu` | 0.2.2 | `onnxruntime-web` WebGPU/WASM runtime (`shader-f16` probe), 3-tier OPFS/IndexedDB/Memory cache, SHA-256 loader & BYOK VLM adapter |
 
 ### Quick Start — React (`@examslice/react`)
 
@@ -180,8 +180,8 @@ Serve this index.html on localhost or HTTPS. The pinned CDN modules require netw
 <exam-slice-canvas id="canvas" editable></exam-slice-canvas>
 
 <script type="module">
-  import "https://esm.sh/@examslice/elements@0.2.1/define";
-  import { ExamSliceController } from "https://esm.sh/@examslice/elements@0.2.1";
+  import "https://esm.sh/@examslice/elements@0.2.2/define";
+  import { ExamSliceController } from "https://esm.sh/@examslice/elements@0.2.2";
 
   const slicer = new ExamSliceController({
     config: { mirror: "huggingface", preferredBackend: "auto" },

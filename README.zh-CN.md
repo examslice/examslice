@@ -140,8 +140,8 @@ const { status, nodes, result, slice, updateNodeBox } = useExamSlicer({
 <!-- 零构建 CDN Web Component（完整示例见 examples/html-cdn） -->
 <exam-slice-canvas id="canvas" editable></exam-slice-canvas>
 <script type="module">
-  import "https://esm.sh/@examslice/elements@0.2.1/define";
-  import { ExamSliceController } from "https://esm.sh/@examslice/elements@0.2.1";
+  import "https://esm.sh/@examslice/elements@0.2.2/define";
+  import { ExamSliceController } from "https://esm.sh/@examslice/elements@0.2.2";
 
   const slicer = new ExamSliceController({
     config: { mirror: "modelscope", preferredBackend: "auto" },
@@ -181,7 +181,7 @@ const cpuSlicer = createExamSlicer({
 
 ### ExamSlice vs. 通用开源文档解析器
 
-| 对比维度 | ExamSlice（`v0.2.1`） | PaddleOCR | MinerU | Docling |
+| 对比维度 | ExamSlice（`v0.2.2`） | PaddleOCR | MinerU | Docling |
 | :--- | :--- | :--- | :--- | :--- |
 | **运行环境** | **100% 浏览器本地（WebGPU / CPU WASM）** | Python / C++ 服务端 | Python + GPU 服务端 | Python 服务端 |
 | **核心输出结构** | **大题 → 主题 → 小问 → 附图嵌套树** | 扁平 OCR 行 / 版面区域 | 通用文档 Markdown / JSON | 通用文档结构化 JSON / Markdown |
