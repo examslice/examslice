@@ -153,8 +153,19 @@ export function prepareOcrDetTensor(
   validatePageSize(maxSide, maxSide);
   const longSide = Math.max(image.width, image.height);
   const ratio = longSide > maxSide ? maxSide / longSide : 1.0;
-  const resizeW = Math.max(32, Math.round((image.width * ratio) / 32) * 32);
-  const resizeH = Math.max(32, Math.round((image.height * ratio) / 32) * 32);
+  // Round to a multiple of 32 without crossing maxSide: rounding a scaled
+  // side of 112 up to 128 would break the documented long-side cap whenever
+  // maxSide itself is not a multiple of 32. The 32-pixel floor still applies
+  // when maxSide is below it.
+  const alignedMaxSide = Math.max(32, Math.floor(maxSide / 32) * 32);
+  const resizeW = Math.min(
+    alignedMaxSide,
+    Math.max(32, Math.round((image.width * ratio) / 32) * 32),
+  );
+  const resizeH = Math.min(
+    alignedMaxSide,
+    Math.max(32, Math.round((image.height * ratio) / 32) * 32),
+  );
 
   const resized = resizeRgbaBilinear(image, resizeW, resizeH);
   const hw = resizeW * resizeH;
@@ -187,6 +198,15 @@ export function prepareOcrDetTensor(
   };
 }
 
+function ocrRecRawWidth(crop: RgbaImage, targetHeight: number, maxWidth: number): number {
+  const aspect = crop.width / Math.max(crop.height, 1);
+  // Cap at the largest multiple of 8 within maxWidth, so the padding to a
+  // multiple of 8 cannot push the tensor past maxWidth (100 -> 96, not 104).
+  // The 32-pixel floor still applies when maxWidth is below it.
+  const alignedMaxWidth = Math.max(32, Math.floor(maxWidth / 8) * 8);
+  return Math.max(32, Math.min(alignedMaxWidth, Math.ceil(targetHeight * aspect)));
+}
+
 /**
  * Packs a cropped text-line strip into `PP-OCRv5_server_rec` CHW tensor (`[1, 3, 48, W]`, BGR [-1, 1]).
  */
@@ -199,8 +219,7 @@ export function prepareOcrRecTensor(
   dims: [1, 3, number, number];
 } {
   validatePageSize(targetHeight, maxWidth);
-  const aspect = crop.width / Math.max(crop.height, 1);
-  const rawW = Math.max(32, Math.min(maxWidth, Math.ceil(targetHeight * aspect)));
+  const rawW = ocrRecRawWidth(crop, targetHeight, maxWidth);
   const targetW = Math.ceil(rawW / 8) * 8;
   const resized = resizeRgbaBilinear(crop, rawW, targetHeight);
 
@@ -249,8 +268,7 @@ export function prepareOcrRecBatchTensor(
   let maxRawW = 32;
   for (const crop of crops) {
     validateRgbaImage(crop);
-    const aspect = crop.width / Math.max(crop.height, 1);
-    const rawW = Math.max(32, Math.min(maxWidth, Math.ceil(targetHeight * aspect)));
+    const rawW = ocrRecRawWidth(crop, targetHeight, maxWidth);
     resizedWidths.push(rawW);
     if (rawW > maxRawW) {
       maxRawW = rawW;
