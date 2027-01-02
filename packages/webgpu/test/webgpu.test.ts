@@ -18,6 +18,7 @@ import {
   featurizeBlocksForGrouper,
   GROUPER_BLOCK_TYPES,
   GROUPER_ROLES,
+  IndexedDbModelCache,
   isByokVlmConfigured,
   isProCloudConfigured,
   MemoryModelCache,
@@ -3421,5 +3422,135 @@ describe("hardening regressions (core/webgpu/worker/loader/cache/vlm/pro)", () =
         { id: "B1", blockType: "text", bbox: [10, 10, 10, 20], text: "deg", confidence: 0.9 },
       ]),
     ).toThrow(/bounding boxes/);
+  });
+
+  it("recommends wasm when WebGPU adapter lacks shader-f16 while preserving explicit webgpu override", async () => {
+    vi.stubGlobal("navigator", {
+      gpu: {
+        requestAdapter: async () => ({
+          features: new Set<string>(),
+          info: { vendor: "intel", architecture: "gen9", description: "Legacy Integrated GPU" },
+        }),
+      },
+    });
+
+    const cap = await detectWebGpuCapability();
+    expect(cap.webgpuSupported).toBe(true);
+    expect(cap.shaderF16Supported).toBe(false);
+    expect(cap.recommendedBackend).toBe("wasm");
+    expect(cap.adapterName).toBe("Legacy Integrated GPU");
+    expect(cap.reason).toContain("shader-f16");
+
+    const runtime = new ExamSliceRuntime({ cache: new MemoryModelCache() });
+    expect(await runtime.resolveBackend("auto")).toBe("wasm");
+    expect(await runtime.resolveBackend("webgpu")).toBe("webgpu");
+
+    vi.stubGlobal("navigator", {
+      gpu: {
+        requestAdapter: async () => ({
+          features: new Set<string>(["shader-f16"]),
+          info: { description: "Modern Discrete GPU" },
+        }),
+      },
+    });
+
+    const modernCap = await detectWebGpuCapability();
+    expect(modernCap.webgpuSupported).toBe(true);
+    expect(modernCap.shaderF16Supported).toBe(true);
+    expect(modernCap.recommendedBackend).toBe("webgpu");
+    expect(modernCap.reason).toBeNull();
+  });
+
+  it("persists model weights through OPFS -> IndexedDB -> Memory 3-tier fallback", async () => {
+    const idbBacking = new Map<string, Uint8Array>();
+    let failIdbWrite = false;
+
+    const createMockIdb = () => ({
+      open: () => {
+        const req: Record<string, unknown> = {};
+        const db = {
+          objectStoreNames: { contains: () => true },
+          createObjectStore: () => ({}),
+          close: () => {},
+          transaction: (_store: string, _mode: string) => {
+            const tx: Record<string, unknown> = {};
+            const objectStore = {
+              get: (key: string) => {
+                const getReq: Record<string, unknown> = {};
+                queueMicrotask(() => {
+                  getReq.result = idbBacking.get(key);
+                  (getReq.onsuccess as (() => void) | undefined)?.();
+                });
+                return getReq;
+              },
+              put: (value: Uint8Array, key: string) => {
+                queueMicrotask(() => {
+                  if (failIdbWrite) {
+                    tx.error = Object.assign(new Error("IDB quota exceeded"), {
+                      name: "QuotaExceededError",
+                    });
+                    (tx.onerror as (() => void) | undefined)?.();
+                    return;
+                  }
+                  idbBacking.set(key, new Uint8Array(value));
+                  (tx.oncomplete as (() => void) | undefined)?.();
+                });
+              },
+              delete: (key: string) => {
+                queueMicrotask(() => {
+                  idbBacking.delete(key);
+                  (tx.oncomplete as (() => void) | undefined)?.();
+                });
+              },
+            };
+            return Object.assign(tx, { objectStore: () => objectStore });
+          },
+        };
+        queueMicrotask(() => {
+          req.result = db;
+          (req.onupgradeneeded as (() => void) | undefined)?.();
+          (req.onsuccess as (() => void) | undefined)?.();
+        });
+        return req;
+      },
+    });
+
+    vi.stubGlobal("indexedDB", createMockIdb());
+    // Deny OPFS with SecurityError so OpfsModelCache drops to IndexedDB middle tier
+    vi.stubGlobal("navigator", {
+      storage: {
+        getDirectory: async () => {
+          throw Object.assign(new Error("OPFS blocked in iframe"), { name: "SecurityError" });
+        },
+      },
+    });
+
+    const first = new OpfsModelCache("tier-test");
+    await first.set("weights.onnx", new Uint8Array([9, 8, 7, 6]));
+    expect(idbBacking.get("weights.onnx")).toEqual(new Uint8Array([9, 8, 7, 6]));
+
+    // A fresh instance (simulating page reload with empty RAM) still reads from IndexedDB
+    const reloaded = new OpfsModelCache("tier-test");
+    expect(await reloaded.get("weights.onnx")).toEqual(new Uint8Array([9, 8, 7, 6]));
+
+    // Delete removes across all tiers (OPFS, IndexedDB, Memory)
+    await reloaded.delete("weights.onnx");
+    expect(idbBacking.has("weights.onnx")).toBe(false);
+    expect(await reloaded.get("weights.onnx")).toBeNull();
+
+    // When both OPFS and IndexedDB writes fail, fall back cleanly to in-memory cache
+    failIdbWrite = true;
+    await reloaded.set("ram-only.onnx", new Uint8Array([1, 3, 5]));
+    expect(idbBacking.has("ram-only.onnx")).toBe(false);
+    expect(await reloaded.get("ram-only.onnx")).toEqual(new Uint8Array([1, 3, 5]));
+
+    // Standalone IndexedDbModelCache also isolates returned bytes from caller mutation
+    failIdbWrite = false;
+    const idbOnly = new IndexedDbModelCache("standalone-idb");
+    const input = new Uint8Array([4, 2]);
+    await idbOnly.set("a.bin", input);
+    input[0] = 99;
+    const readBack = await idbOnly.get("a.bin");
+    expect(readBack).toEqual(new Uint8Array([4, 2]));
   });
 });

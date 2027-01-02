@@ -223,7 +223,8 @@ export class ExamSliceRuntime {
     };
     this.cache =
       config.cache ??
-      (typeof navigator !== "undefined" && "storage" in navigator
+      ((typeof navigator !== "undefined" && "storage" in navigator) ||
+      typeof indexedDB !== "undefined"
         ? new OpfsModelCache()
         : new MemoryModelCache());
     this.preferredBackend = config.preferredBackend ?? "auto";

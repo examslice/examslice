@@ -46,20 +46,154 @@ export class MemoryModelCache implements ModelCache {
 }
 
 /**
- * Browser Origin Private File System (OPFS) cache for persistent ONNX weights.
+ * Browser IndexedDB cache used as a persistent middle tier when OPFS is
+ * unavailable or denied (e.g. sandboxed iframes or restricted storage contexts).
+ */
+export class IndexedDbModelCache implements ModelCache {
+  private readonly dbName: string;
+  private readonly storeName: string;
+  private unavailable = false;
+  private dbPromise: Promise<IDBDatabase | null> | null = null;
+
+  constructor(dbName = "examslice-models", storeName = "artifacts") {
+    this.dbName = dbName;
+    this.storeName = storeName;
+  }
+
+  private disableStorage(): void {
+    this.unavailable = true;
+    this.dbPromise = null;
+  }
+
+  private async openDb(): Promise<IDBDatabase | null> {
+    if (this.unavailable || typeof indexedDB === "undefined" || !indexedDB?.open) {
+      return null;
+    }
+    if (this.dbPromise) return this.dbPromise;
+    this.dbPromise = new Promise<IDBDatabase | null>((resolve) => {
+      try {
+        const request = indexedDB.open(this.dbName, 1);
+        request.onupgradeneeded = () => {
+          const db = request.result;
+          if (!db.objectStoreNames.contains(this.storeName)) {
+            db.createObjectStore(this.storeName);
+          }
+        };
+        request.onsuccess = () => {
+          const db = request.result;
+          db.onversionchange = () => {
+            db.close();
+            this.dbPromise = null;
+          };
+          resolve(db);
+        };
+        request.onerror = () => {
+          this.disableStorage();
+          resolve(null);
+        };
+        request.onblocked = () => {
+          this.dbPromise = null;
+          resolve(null);
+        };
+      } catch {
+        this.disableStorage();
+        resolve(null);
+      }
+    });
+    return this.dbPromise;
+  }
+
+  async get(key: string): Promise<Uint8Array | null> {
+    const db = await this.openDb();
+    if (!db) return null;
+    try {
+      return await new Promise<Uint8Array | null>((resolve, reject) => {
+        const tx = db.transaction(this.storeName, "readonly");
+        const req = tx.objectStore(this.storeName).get(key);
+        req.onsuccess = () => {
+          const value = req.result;
+          if (value instanceof Uint8Array) {
+            resolve(new Uint8Array(value));
+          } else if (value instanceof ArrayBuffer) {
+            resolve(new Uint8Array(value.slice(0)));
+          } else if (ArrayBuffer.isView(value)) {
+            resolve(new Uint8Array(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength)));
+          } else {
+            resolve(null);
+          }
+        };
+        req.onerror = () => reject(req.error ?? new Error("IndexedDB read failed"));
+        tx.onabort = () => reject(tx.error ?? new Error("IndexedDB read aborted"));
+      });
+    } catch (error) {
+      if (error instanceof Error && ["SecurityError", "NotAllowedError", "InvalidStateError"].includes(error.name)) {
+        this.disableStorage();
+      }
+      return null;
+    }
+  }
+
+  async set(key: string, data: Uint8Array): Promise<void> {
+    if (data.byteLength === 0) return;
+    const db = await this.openDb();
+    if (!db) throw new Error("IndexedDB unavailable");
+    const copy = new Uint8Array(data.byteLength);
+    copy.set(data);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(this.storeName, "readwrite");
+        tx.objectStore(this.storeName).put(copy, key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error ?? new Error("IndexedDB write failed"));
+        tx.onabort = () => reject(tx.error ?? new Error("IndexedDB write aborted"));
+      });
+    } catch (error) {
+      if (error instanceof Error && ["SecurityError", "NotAllowedError", "InvalidStateError"].includes(error.name)) {
+        this.disableStorage();
+      }
+      throw error;
+    }
+  }
+
+  async delete(key: string): Promise<void> {
+    const db = await this.openDb();
+    if (!db) return;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(this.storeName, "readwrite");
+        tx.objectStore(this.storeName).delete(key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error ?? new Error("IndexedDB delete failed"));
+        tx.onabort = () => reject(tx.error ?? new Error("IndexedDB delete aborted"));
+      });
+    } catch (error) {
+      if (error instanceof Error && ["SecurityError", "NotAllowedError", "InvalidStateError"].includes(error.name)) {
+        this.disableStorage();
+      }
+    }
+  }
+}
+
+/**
+ * Browser 3-tier persistent ONNX weight cache:
+ * Origin Private File System (OPFS) -> IndexedDB -> In-Memory fallback.
  */
 export class OpfsModelCache implements ModelCache {
   private readonly dirName: string;
   private unavailable = false;
+  private readonly idb: IndexedDbModelCache;
   private readonly memory = new MemoryModelCache(256 * 1024 * 1024);
 
   private disableStorage(): void {
-    if (!this.unavailable) console.warn("ExamSlice OPFS unavailable, using in-memory cache");
+    if (!this.unavailable) {
+      console.warn("ExamSlice OPFS unavailable, falling back to IndexedDB/in-memory cache");
+    }
     this.unavailable = true;
   }
 
   constructor(dirName = "examslice-models") {
     this.dirName = dirName;
+    this.idb = new IndexedDbModelCache(dirName);
   }
 
   private async getDir(): Promise<FileSystemDirectoryHandle | null> {
@@ -74,9 +208,24 @@ export class OpfsModelCache implements ModelCache {
     }
   }
 
+  private async getFallback(key: string): Promise<Uint8Array | null> {
+    const fromIdb = await this.idb.get(key);
+    if (fromIdb) return fromIdb;
+    return this.memory.get(key);
+  }
+
+  private async setFallback(key: string, data: Uint8Array): Promise<void> {
+    try {
+      await this.idb.set(key, data);
+      await this.memory.delete(key);
+    } catch {
+      await this.memory.set(key, data);
+    }
+  }
+
   async get(key: string): Promise<Uint8Array | null> {
     const dir = await this.getDir();
-    if (!dir) return this.memory.get(key);
+    if (!dir) return this.getFallback(key);
     try {
       const handle = await dir.getFileHandle(key);
       const file = await handle.getFile();
@@ -85,13 +234,13 @@ export class OpfsModelCache implements ModelCache {
       if (error instanceof Error && ["SecurityError", "NotAllowedError"].includes(error.name)) {
         this.disableStorage();
       }
-      return this.memory.get(key);
+      return this.getFallback(key);
     }
   }
 
   async set(key: string, data: Uint8Array): Promise<void> {
     const dir = await this.getDir();
-    if (!dir) return this.memory.set(key, data);
+    if (!dir) return this.setFallback(key, data);
     let existed = false;
     try {
       await dir.getFileHandle(key);
@@ -125,14 +274,15 @@ export class OpfsModelCache implements ModelCache {
       if (error instanceof Error && ["SecurityError", "NotAllowedError"].includes(error.name)) {
         this.disableStorage();
       } else {
-        console.warn("ExamSlice OPFS write failed, using in-memory cache for entry");
+        console.warn("ExamSlice OPFS write failed, falling back to IndexedDB/in-memory cache");
       }
-      await this.memory.set(key, data);
+      await this.setFallback(key, data);
     }
   }
 
   async delete(key: string): Promise<void> {
     const dir = await this.getDir();
+    await this.idb.delete(key);
     await this.memory.delete(key);
     if (!dir) return;
     try {
