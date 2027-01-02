@@ -13,7 +13,12 @@ Local mode keeps documents on the device. The first run normally downloads ORT W
 - Interactive Playground: https://examslice.cc/en/playground
 - SDK Documentation: https://examslice.cc/en/docs
 - Open Source vs Commercial Pro & Tool Comparison: https://examslice.cc/en/compare
+- Guide — Mistake Notebook & Free Online Exam Splitting (ZH): https://examslice.cc/guides/mistake-notebook/
+- Guide — Multi-Column Exam OCR Preprocessing (ZH): https://examslice.cc/guides/exam-ocr-preprocess/
+- Guide — Open-Source Exam Splitting Frontend SDKs (ZH): https://examslice.cc/guides/exam-splitting-sdk/
 - GitHub Repository: https://github.com/examslice/examslice
+- Gitee Mirror (CN Direct): https://gitee.com/neatfold/examslice
+- Sister Open-Source Project (Pure-Rust Office/WPS Rendering): https://oxpage.cc/
 - Hugging Face Models: https://huggingface.co/examslice/examslice-models
 - ModelScope Models (CN Mirror): https://www.modelscope.cn/models/neatfold/examslice-models
 - Contact: ooxpage@gmail.com

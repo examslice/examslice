@@ -296,6 +296,17 @@ export function Layout() {
                 <Link to={localizedPath("/compare")} className="hover:text-foreground">
                   {copy.navCompare}
                 </Link>
+                <a href="/guides/mistake-notebook/" className="hover:text-foreground">
+                  {locale === "zh" ? "错题切图指南" : "Guides"}
+                </a>
+                <a
+                  href="https://oxpage.cc/"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="hover:text-foreground"
+                >
+                  oxpage
+                </a>
                 <a
                   href="https://www.npmjs.com/package/examslice"
                   target="_blank"
@@ -319,6 +330,14 @@ export function Layout() {
                   className="hover:text-foreground"
                 >
                   ModelScope
+                </a>
+                <a
+                  href="https://gitee.com/neatfold/examslice"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="hover:text-foreground"
+                >
+                  Gitee
                 </a>
                 <a
                   href="https://github.com/examslice/examslice"

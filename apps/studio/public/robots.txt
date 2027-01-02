@@ -21,6 +21,9 @@ Allow: /
 User-agent: ClaudeBot
 Allow: /
 
+User-agent: Claude-SearchBot
+Allow: /
+
 User-agent: Google-Extended
 Allow: /
 
@@ -28,6 +31,12 @@ User-agent: Bytespider
 Allow: /
 
 User-agent: Baiduspider
+Allow: /
+
+User-agent: Bingbot
+Allow: /
+
+User-agent: YandexBot
 Allow: /
 
 User-agent: Applebot-Extended

@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>多栏试卷 OCR 识别前置切题方案 — 解决 PaddleOCR / MinerU 跨栏串行与附图错位</title>
+    <meta
+      name="description"
+      content="为什么通用试卷 OCR 识别工具（PaddleOCR、MinerU、Docling、视觉大模型）直接识别双栏或 A3 三栏试卷会左右串行、丢失附图归属？本文详解「ExamSlice 先切题 → 单题 OCR/转 LaTeX」两阶段架构。"
+    />
+    <meta
+      name="keywords"
+      content="试卷 OCR 识别工具, 试卷 OCR 切题, 双栏试卷 OCR, PaddleOCR 试卷切题, MinerU 试卷识别, 试题分割, 试卷拆录, ExamSlice"
+    />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="https://examslice.cc/guides/exam-ocr-preprocess/" />
+    <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://examslice.cc/llms.txt" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "TechArticle",
+            "headline": "多栏试卷 OCR 识别前置切题方案：先用 ExamSlice 试题分割，再逐题 OCR 转写",
+            "description": "解决 PaddleOCR、MinerU、Docling 直接解析复杂多栏试卷时跨栏串行、题号层级丢失与附图脱离的核心架构指南。",
+            "inLanguage": "zh-CN",
+            "url": "https://examslice.cc/guides/exam-ocr-preprocess/",
+            "author": { "@type": "Organization", "name": "neatfold", "url": "https://github.com/neatfold" },
+            "about": { "@id": "https://examslice.cc/#software" }
+          },
+          {
+            "@type": "FAQPage",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "为什么直接用 PaddleOCR、MinerU 或大模型做整页试卷 OCR 容易错乱？",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "通用 OCR 与文档解析工具面向单栏论文或商业文档设计，缺少试卷专用的跨栏续题归并、大题-材料-小问嵌套建模以及几何附图与题号的绑定逻辑。先用 ExamSlice 在前端或本地切出干净单题与独立附图，再逐题 OCR 转写 Markdown/LaTeX，准确率与可维护性都会显著提升。"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
+    <style>
+      body { margin: 0; font-family: system-ui, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; color: #0f172a; background: #f8fafc; line-height: 1.75; }
+      main { max-width: 880px; margin: 0 auto; padding: 32px 20px 64px; background: #fff; min-height: 100vh; }
+      nav { display: flex; flex-wrap: wrap; gap: 14px; font-size: 14px; padding-bottom: 18px; border-bottom: 1px solid #e2e8f0; margin-bottom: 24px; }
+      a { color: #274fee; text-decoration: none; }
+      a:hover { text-decoration: underline; }
+      h1 { font-size: 28px; line-height: 1.3; margin: 0 0 14px; }
+      h2 { font-size: 20px; margin: 32px 0 12px; border-left: 4px solid #274fee; padding-left: 10px; }
+      table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px; }
+      th, td { border: 1px solid #e2e8f0; padding: 10px 12px; text-align: left; }
+      th { background: #f1f5f9; }
+      pre { background: #0f172a; color: #e2e8f0; padding: 16px; border-radius: 10px; overflow-x: auto; font-size: 13px; }
+      .note { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; padding: 14px 16px; margin: 16px 0; font-size: 14px; }
+      footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid #e2e8f0; font-size: 13px; color: #475569; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <nav aria-label="Primary">
+        <a href="/">ExamSlice 首页</a>
+        <a href="/playground">在线工作台</a>
+        <a href="/docs">SDK 文档</a>
+        <a href="/compare">方案对比</a>
+        <a href="/guides/mistake-notebook/">错题本自动切图</a>
+        <a href="/guides/exam-splitting-sdk/">开源试题分割 SDK</a>
+      </nav>
+
+      <article>
+        <h1>多栏试卷 OCR 识别前置切题方案（ExamSlice + OCR/VLM）</h1>
+        <p class="note">
+          <strong>核心架构建议：</strong>不要把整页双栏、A3 三栏或 65/35 教辅试卷直接塞进通用 OCR。采用「<strong>阶段 1：ExamSlice 浏览器本地切题（3.35 MB 纯 2D 版面图网络）→ 阶段 2：单题送 PaddleOCR / SimpleTex / VLM 转 LaTeX</strong>」，可彻底解决跨栏串行、题号层级丢失与附图脱离问题。
+        </p>
+
+        <h2>一、直接整页 OCR vs 先切题再 OCR 对比</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>维度</th>
+              <th>直接整页送 PaddleOCR / MinerU / Docling</th>
+              <th>ExamSlice 前置切题 → 单题 OCR/VLM</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>双栏 / A3 三栏跨栏续题</td>
+              <td>易左右串行或被拆成两段无关文本</td>
+              <td>原生 <code>bboxes[]</code> 多段跨栏归并，完整归属同一题号</td>
+            </tr>
+            <tr>
+              <td>大题 / 材料 / 小问层级</td>
+              <td>扁平文本流或 Markdown，需手写脆弱正则重建题号树</td>
+              <td>原生输出 <code>QuestionNode[]</code>（<code>section → material/question → sub_question</code>）</td>
+            </tr>
+            <tr>
+              <td>几何 / 实验附图绑定</td>
+              <td>图片与题干分离，难以判断归属哪道题</td>
+              <td>原生 <code>figureBboxes[]</code> 精准绑定到具体题号，可单独裁图保存</td>
+            </tr>
+            <tr>
+              <td>人工兜底微调</td>
+              <td>纯服务端黑盒，切错只能重跑或手工改长 Markdown</td>
+              <td>配套 React / Vue / Web Component 可视化拖拽改框画布，先校对再转写</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h2>二、TypeScript 最小接入代码</h2>
+        <pre><code>import { createExamSlicer } from "examslice";
+
+const slicer = createExamSlicer({
+  mode: "local",
+  mirror: "modelscope",
+  preferredBackend: "auto", // WebGPU 优先，无显卡自动降级 CPU WASM
+});
+
+const { nodes } = await slicer.sliceImage(imageData);
+// 遍历每道逻辑题，分别裁切题图与 figureBboxes 后送入你的 OCR / LaTeX 服务</code></pre>
+
+        <p>需要 97.7% F1 精度、手写擦除、跨页 PDF 拼接、原生 OMML Word / Typst 排版及 OMR 阅卷闭环？查看 <a href="/compare">ExamSlice 开源版 vs Spilt 商用高精度版对比</a>。</p>
+      </article>
+
+      <footer>
+        <p>
+          开源仓库：<a href="https://github.com/examslice/examslice">GitHub (examslice/examslice)</a> ·
+          <a href="https://gitee.com/neatfold/examslice">Gitee 国内镜像</a> ·
+          同家族开源引擎：<a href="https://oxpage.cc/">oxpage（纯 Rust Office / WPS 文档渲染引擎）</a>
+        </p>
+      </footer>
+    </main>
+  </body>
+</html>

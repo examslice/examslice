@@ -114,6 +114,7 @@ export function buildSeoGraph(route: string, locale: Locale, version: string) {
         inLanguage: locale === "zh" ? ["zh-CN", "en"] : ["en", "zh-CN"],
         sameAs: [
           "https://github.com/examslice/examslice",
+          "https://gitee.com/neatfold/examslice",
           "https://www.npmjs.com/package/examslice",
           "https://www.npmjs.com/package/@examslice/react",
           "https://www.npmjs.com/package/@examslice/vue",
@@ -270,5 +271,5 @@ export function buildStaticPrerenderHtml(route: string, locale: Locale): string 
     .map((link) => `<a href="${link.href}">${escapePrerenderHtml(link.label)}</a>`)
     .join(" · ");
 
-  return `<main data-prerender="examslice" style="max-width:960px;margin:0 auto;padding:32px 20px;font-family:system-ui,-apple-system,sans-serif;line-height:1.65;color:#0f172a"><header><nav aria-label="Primary">${navHtml}</nav></header><article><h1>${escapePrerenderHtml(h1)}</h1><p>${escapePrerenderHtml(meta.description)}</p>${bodyExtra}</article><footer><p><a href="https://github.com/examslice/examslice">GitHub: examslice/examslice</a> · <a href="https://examslice.cc/llms.txt">llms.txt</a></p></footer></main>`;
+  return `<main data-prerender="examslice" style="max-width:960px;margin:0 auto;padding:32px 20px;font-family:system-ui,-apple-system,sans-serif;line-height:1.65;color:#0f172a"><header><nav aria-label="Primary">${navHtml}</nav></header><article><h1>${escapePrerenderHtml(h1)}</h1><p>${escapePrerenderHtml(meta.description)}</p>${bodyExtra}</article><footer><p><a href="/guides/mistake-notebook/">错题本自动切图指南</a> · <a href="/guides/exam-ocr-preprocess/">试卷 OCR 前置切题</a> · <a href="/guides/exam-splitting-sdk/">试题分割前端 SDK</a> · <a href="https://github.com/examslice/examslice">GitHub</a> · <a href="https://gitee.com/neatfold/examslice">Gitee</a> · <a href="https://oxpage.cc/">oxpage (Rust Office 引擎)</a> · <a href="https://examslice.cc/llms.txt">llms.txt</a></p></footer></main>`;
 }
