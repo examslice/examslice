@@ -208,6 +208,23 @@ describe("@examslice/webgpu", () => {
     expect(rec.dims[2]).toBe(48);
     expect(rec.dims[3] % 8).toBe(0);
 
+    // Unaligned maxima must not be crossed by 32/8 rounding or padding:
+    // a scaled det side of 112 used to round up to 128, and a rec raw width
+    // capped at 100 used to pad up to 104.
+    const wide: RgbaImage = {
+      width: 224,
+      height: 112,
+      data: new Uint8ClampedArray(224 * 112 * 4).fill(200),
+    };
+    expect(prepareOcrDetTensor(wide, 112).dims).toEqual([1, 3, 64, 96]);
+    const strip: RgbaImage = {
+      width: 200,
+      height: 24,
+      data: new Uint8ClampedArray(200 * 24 * 4).fill(200),
+    };
+    expect(prepareOcrRecTensor(strip, 48, 100).dims).toEqual([1, 3, 48, 96]);
+    expect(prepareOcrRecBatchTensor([strip], 48, 100).dims).toEqual([1, 3, 48, 96]);
+
     const rawLayout = new Float32Array([
       2,
       0.95,
