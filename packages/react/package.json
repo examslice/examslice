@@ -1,0 +1,62 @@
+{
+  "name": "@examslice/react",
+  "version": "0.1.8",
+  "description": "React hooks and interactive bounding-box canvas component for ExamSlice local-first WebGPU exam splitting",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "keywords": [
+    "examslice",
+    "react",
+    "hooks",
+    "webgpu",
+    "onnx",
+    "ocr",
+    "exam",
+    "question-splitting",
+    "document-layout"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/examslice/examslice.git",
+    "directory": "packages/react"
+  },
+  "homepage": "https://examslice.cc",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check-types": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "lint": "tsc -p tsconfig.json --noEmit",
+    "clean": "rm -rf dist coverage"
+  },
+  "dependencies": {
+    "examslice": "workspace:*"
+  },
+  "peerDependencies": {
+    "react": ">=18.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "happy-dom": "^17.4.4",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.4"
+  }
+}

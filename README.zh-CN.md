@@ -91,6 +91,44 @@ const result = await slicer.sliceImage(imageData, {
 console.log(result.nodes); // 大题 -> 主试题 -> 小问 -> 附图
 ```
 
+### React 与 Vue 3 框架 SDK
+
+官方提供轻量 React / Vue 3 适配包，内置自动释放 WebGPU/ONNX 显存的 Hook / Composable（`useExamSlicer`）与零样式依赖的交互式切框画布组件（`<ExamSliceCanvas />`）：
+
+```bash
+# React 18 / 19
+pnpm add @examslice/react
+
+# Vue 3
+pnpm add @examslice/vue
+```
+
+<details>
+<summary><strong>⚛️ React 接入（<code>@examslice/react</code>）与 💚 Vue 3 接入（<code>@examslice/vue</code>）</strong></summary>
+
+```tsx
+// React（完整示例见 examples/react-vite）
+import { ExamSliceCanvas, useExamSlicer } from "@examslice/react";
+
+const { status, nodes, result, slice, updateNodeBox } = useExamSlicer({
+  config: { mirror: "modelscope", preferredBackend: "auto" },
+});
+await slice(file); // 直接支持 File / Blob / HTMLImageElement / Canvas / ImageData
+```
+
+```vue
+<!-- Vue 3（完整示例见 examples/vue-vite） -->
+<script setup lang="ts">
+import { ExamSliceCanvas, useExamSlicer } from "@examslice/vue";
+
+const { status, nodes, result, slice, updateNodeBox } = useExamSlicer({
+  config: { mirror: "modelscope", preferredBackend: "auto" },
+});
+</script>
+```
+
+</details>
+
 <details>
 <summary><strong>🧵 Web Worker 与纯 CPU（WASM）模式配置</strong></summary>
 
@@ -151,6 +189,8 @@ const cpuSlicer = createExamSlicer({
 | 包名 | 说明 |
 | :--- | :--- |
 | [`examslice`](./packages/examslice) | 统一浏览器 SDK 入口（`examslice` + `examslice/worker`） |
+| [`@examslice/react`](./packages/react) | React 18/19 `useExamSlicer` Hook 与交互式切框画布 `<ExamSliceCanvas />` |
+| [`@examslice/vue`](./packages/vue) | Vue 3 `useExamSlicer` Composable 与交互式切框画布 `<ExamSliceCanvas />` |
 | [`@examslice/core`](./packages/core) | 零依赖 TS 几何、递归 XY-Cut、防黏连与交互改框树编辑器 |
 | [`@examslice/webgpu`](./packages/webgpu) | `onnxruntime-web` WebGPU/CPU WASM 运行时、OPFS 缓存与 SHA-256 校验 |
 | [`@examslice/studio`](./apps/studio) | 多页面 React + shadcn/ui 演示站（`/` · `/playground` · `/docs` · `/compare`） |

@@ -56,7 +56,7 @@ jobs:
       - name: Pack and preview releases
         run: |
           mkdir -p "$RUNNER_TEMP/releases"
-          for pkg in core webgpu examslice; do
+          for pkg in core webgpu examslice react vue; do
             archive="$RUNNER_TEMP/releases/$pkg.tgz"
             pnpm --dir "packages/$pkg" pack --out "$archive"
             npm publish "$archive" --access public --ignore-scripts --dry-run
@@ -94,7 +94,7 @@ jobs:
         run: |
           set -euo pipefail
           pending=()
-          for archive in core.tgz webgpu.tgz examslice.tgz; do
+          for archive in core.tgz webgpu.tgz examslice.tgz react.tgz vue.tgz; do
             manifest="$(tar -xOf "$archive" package/package.json)"
             name="$(printf '%s' "$manifest" | jq -er .name)"
             version="$(printf '%s' "$manifest" | jq -er .version)"

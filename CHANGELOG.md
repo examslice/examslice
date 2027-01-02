@@ -5,6 +5,19 @@ All notable changes to **ExamSlice** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.8] - 2027-01-02
+
+### Added
+- **Official React 18/19 SDK (`@examslice/react`)**:
+  - `useExamSlicer()` hook managing WebGPU/WASM model initialization, progress events, direct browser input decoding (`File`, `Blob`, `HTMLImageElement`, `HTMLCanvasElement`, `ImageBitmap`, `ImageData`, `RgbaImage`), request cancellation, staleness guards, reactive tree-editing helpers (`updateNodeBox`, `mergeNodes`, `deleteNode`, `addManualNode`), and React Strict-Mode-safe auto-disposal.
+  - Zero-CSS-dependency interactive `<ExamSliceCanvas />` SVG overlay supporting multi-column boxes, figure highlights, single/multi selection, corner drag-resize handles, and manual box drawing.
+- **Official Vue 3 SDK (`@examslice/vue`)**:
+  - `useExamSlicer()` Composition API composable with `ShallowRef`/`ComputedRef` reactivity, automatic `onScopeDispose` cleanup, cancellation & staleness guards, and reactive tree-editing helpers.
+  - Zero-CSS-dependency interactive `<ExamSliceCanvas />` Vue 3 component with typed emits (`select`, `hover`, `update:bbox`, `add-box`).
+- **Framework Examples & Docs**:
+  - Added runnable starter templates in `examples/react-vite` and `examples/vue-vite`.
+  - Added a dedicated **React & Vue SDK** section to Studio `/docs`, updated `README.md` / `README.zh-CN.md`, and wired `@examslice/react` & `@examslice/vue` into automated npm provenance releases.
+
 ## [0.1.7] - 2027-01-02
 
 ### Fixed

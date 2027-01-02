@@ -91,6 +91,44 @@ const result = await slicer.sliceImage(imageData, {
 console.log(result.nodes); // Section -> Question -> Sub-Question -> Figure
 ```
 
+### React & Vue 3 SDKs
+
+Official lightweight framework adapters include auto-disposing runtime hooks/composables (`useExamSlicer`) and a zero-CSS interactive SVG bounding-box editor (`<ExamSliceCanvas />`):
+
+```bash
+# React 18 / 19
+pnpm add @examslice/react
+
+# Vue 3
+pnpm add @examslice/vue
+```
+
+<details>
+<summary><strong>⚛️ React Example (<code>@examslice/react</code>) &amp; 💚 Vue 3 Example (<code>@examslice/vue</code>)</strong></summary>
+
+```tsx
+// React (see examples/react-vite)
+import { ExamSliceCanvas, useExamSlicer } from "@examslice/react";
+
+const { status, nodes, result, slice, updateNodeBox } = useExamSlicer({
+  config: { mirror: "huggingface", preferredBackend: "auto" },
+});
+await slice(file); // accepts File, Blob, HTMLImageElement, Canvas, ImageData, RgbaImage
+```
+
+```vue
+<!-- Vue 3 (see examples/vue-vite) -->
+<script setup lang="ts">
+import { ExamSliceCanvas, useExamSlicer } from "@examslice/vue";
+
+const { status, nodes, result, slice, updateNodeBox } = useExamSlicer({
+  config: { mirror: "huggingface", preferredBackend: "auto" },
+});
+</script>
+```
+
+</details>
+
 <details>
 <summary><strong>🧵 Off-Thread Web Worker & Pure CPU (WASM) Configuration</strong></summary>
 
@@ -151,6 +189,8 @@ Evaluated on the identical 12-page multi-subject validation set (`ccace/chinese-
 | Package | Description |
 | :--- | :--- |
 | [`examslice`](./packages/examslice) | Unified browser SDK (`examslice` + `examslice/worker`) |
+| [`@examslice/react`](./packages/react) | React 18/19 `useExamSlicer` hook & interactive `<ExamSliceCanvas />` |
+| [`@examslice/vue`](./packages/vue) | Vue 3 `useExamSlicer` composable & interactive `<ExamSliceCanvas />` |
 | [`@examslice/core`](./packages/core) | Zero-dependency TS geometry, Recursive XY-Cut, anti-merge & tree editors |
 | [`@examslice/webgpu`](./packages/webgpu) | `onnxruntime-web` WebGPU/WASM runtime, OPFS cache & SHA-256 loader |
 | [`@examslice/studio`](./apps/studio) | Multi-page React + shadcn/ui Studio (`/`, `/playground`, `/docs`, `/compare`) |

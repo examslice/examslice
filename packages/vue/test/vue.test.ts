@@ -1,0 +1,326 @@
+import type {
+  BBox,
+  ExecutionBackend,
+  PageSliceResult,
+  QuestionNode,
+  RgbaImage,
+  SliceProgressEvent,
+} from "examslice";
+import { createApp, effectScope, h, nextTick } from "vue";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  ExamSliceCanvas,
+  useExamSlicer,
+  type ExamSliceRuntimeLike,
+} from "../src/index.js";
+
+function makeSampleNodes(): QuestionNode[] {
+  return [
+    {
+      id: "S1",
+      nodeType: "section",
+      label: "一、选择题",
+      blockIds: ["b0"],
+      sharedRefIds: [],
+      bboxes: [[20, 20, 980, 90]],
+      figureBboxes: [],
+      text: "一、选择题",
+      children: [
+        {
+          id: "Q1",
+          nodeType: "question",
+          label: "第 1 题",
+          blockIds: ["b1"],
+          sharedRefIds: [],
+          bboxes: [[40, 110, 480, 340]],
+          figureBboxes: [[280, 150, 460, 310]],
+          text: "1. 已知函数 f(x)...",
+          children: [],
+        },
+        {
+          id: "Q2",
+          nodeType: "question",
+          label: "第 2 题",
+          blockIds: ["b2"],
+          sharedRefIds: [],
+          bboxes: [
+            [40, 360, 480, 520],
+            [520, 110, 960, 260],
+          ],
+          figureBboxes: [],
+          text: "2. 如图...",
+          children: [],
+        },
+      ],
+    },
+  ];
+}
+
+function makeFakeResult(nodes: QuestionNode[] = makeSampleNodes()): PageSliceResult {
+  return {
+    schemaVersion: "0.1.0",
+    imageWidth: 1000,
+    imageHeight: 1400,
+    backendUsed: "webgpu",
+    atomicBlocks: [],
+    ignoredBlockIds: [],
+    nodes,
+    stageTimings: [{ stage: "layout", durationMs: 36 }],
+    warnings: [],
+  };
+}
+
+function makeRgba(width = 16, height = 16): RgbaImage {
+  return { width, height, data: new Uint8ClampedArray(width * height * 4) };
+}
+
+function createMockRuntime(overrides: Partial<ExamSliceRuntimeLike> = {}): {
+  runtime: ExamSliceRuntimeLike;
+  disposeSpy: ReturnType<typeof vi.fn>;
+  initSpy: ReturnType<typeof vi.fn>;
+  sliceImageSpy: ReturnType<typeof vi.fn>;
+} {
+  const disposeSpy = vi.fn(async () => {});
+  const initSpy = vi.fn(
+    async (opts?: { onProgress?: (ev: SliceProgressEvent) => void }): Promise<ExecutionBackend> => {
+      opts?.onProgress?.({ stage: "load_models", message: "Loading...", progress: 0.5 });
+      return "webgpu";
+    },
+  );
+  const sliceImageSpy = vi.fn(
+    async (
+      _image: RgbaImage,
+      opts?: { onProgress?: (ev: SliceProgressEvent) => void },
+    ): Promise<PageSliceResult> => {
+      opts?.onProgress?.({ stage: "done", message: "Done", progress: 1 });
+      return makeFakeResult();
+    },
+  );
+
+  const runtime: ExamSliceRuntimeLike = {
+    probeCapability: vi.fn(async () => ({
+      webgpuSupported: true,
+      wasmSupported: true,
+      sharedArrayBufferSupported: false,
+      recommendedBackend: "webgpu" as const,
+      adapterSummary: "Mock GPU",
+    })),
+    initModels: initSpy,
+    sliceImage: sliceImageSpy,
+    sliceBlocks: vi.fn(async () => makeFakeResult()),
+    dispose: disposeSpy,
+    ...overrides,
+  };
+
+  return { runtime, disposeSpy, initSpy, sliceImageSpy };
+}
+
+describe("@examslice/vue", () => {
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+  });
+
+  afterEach(() => {
+    container.remove();
+  });
+
+  it("initializes, slices, supports tree edits, and auto-disposes via effectScope", async () => {
+    const { runtime, disposeSpy, initSpy } = createMockRuntime();
+    const scope = effectScope();
+    const slicer = scope.run(() => useExamSlicer({ runtimeFactory: () => runtime }))!;
+
+    expect(slicer.status.value).toBe("idle");
+    expect(slicer.isLoading.value).toBe(false);
+
+    const backend = await slicer.init();
+    expect(backend).toBe("webgpu");
+    expect(initSpy).toHaveBeenCalledTimes(1);
+    expect(slicer.status.value).toBe("ready");
+
+    await slicer.slice(makeRgba());
+    expect(slicer.result.value?.imageWidth).toBe(1000);
+    expect(slicer.nodes.value[0]?.children).toHaveLength(2);
+
+    slicer.updateNodeBox("Q1", [50, 120, 490, 350], 0);
+    expect(slicer.nodes.value[0]?.children[0]?.bboxes[0]).toEqual([50, 120, 490, 350]);
+
+    slicer.mergeNodes(["Q1", "Q2"]);
+    expect(slicer.nodes.value[0]?.children).toHaveLength(1);
+
+    slicer.addManualNode([120, 620, 420, 820]);
+    expect(slicer.nodes.value).toHaveLength(2);
+    const manualId = slicer.nodes.value[1]!.id;
+
+    slicer.deleteNode(manualId);
+    expect(slicer.nodes.value).toHaveLength(1);
+
+    scope.stop();
+    expect(disposeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("discards stale overlapping slice results cleanly", async () => {
+    let resolveFirst!: (res: PageSliceResult) => void;
+    let callCount = 0;
+    const { runtime } = createMockRuntime({
+      sliceImage: vi.fn(async () => {
+        callCount += 1;
+        if (callCount === 1) {
+          return new Promise<PageSliceResult>((resolve) => {
+            resolveFirst = resolve;
+          });
+        }
+        return makeFakeResult([
+          {
+            id: "Q_NEWEST",
+            nodeType: "question",
+            label: "Newest",
+            blockIds: [],
+            sharedRefIds: [],
+            bboxes: [[10, 10, 180, 180]],
+            figureBboxes: [],
+            text: "newest",
+            children: [],
+          },
+        ]);
+      }),
+    });
+
+    const scope = effectScope();
+    const slicer = scope.run(() => useExamSlicer({ runtimeFactory: () => runtime }))!;
+
+    const first = slicer.slice(makeRgba()).catch(() => makeFakeResult([]));
+    await Promise.resolve();
+    await slicer.slice(makeRgba());
+    expect(slicer.nodes.value[0]?.id).toBe("Q_NEWEST");
+
+    resolveFirst(makeFakeResult());
+    await first;
+    expect(slicer.nodes.value[0]?.id).toBe("Q_NEWEST");
+
+    scope.stop();
+  });
+
+  it("renders ExamSliceCanvas with boxes, figures, selection, and editable resize handles", async () => {
+    const onSelect = vi.fn();
+    const onUpdateBbox = vi.fn();
+    const nodes = makeSampleNodes();
+
+    const app = createApp({
+      render() {
+        return h(ExamSliceCanvas, {
+          imageSrc: "data:image/png;base64,iVBORw0KGgo=",
+          imageWidth: 1000,
+          imageHeight: 1400,
+          nodes,
+          selectedIds: ["Q1"],
+          editable: true,
+          onSelect,
+          "onUpdate:bbox": onUpdateBbox,
+        });
+      },
+    });
+    app.mount(container);
+    await nextTick();
+
+    expect(container.querySelectorAll("[data-node-id]").length).toBe(3);
+    expect(container.querySelectorAll("[data-figure-box]").length).toBe(1);
+    expect(container.querySelectorAll('[data-handle^="Q1-0-"]').length).toBe(4);
+
+    const q2Rect = container.querySelector('[data-node-id="Q2"] rect');
+    q2Rect?.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true }),
+    );
+    expect(onSelect).toHaveBeenCalledWith("Q2", { multi: true });
+
+    const svg = container.querySelector("svg")!;
+    vi.spyOn(svg, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 500,
+      height: 700,
+      right: 500,
+      bottom: 700,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    const seHandle = container.querySelector('[data-handle="Q1-0-se"]')!;
+    seHandle.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 1 }));
+    await nextTick();
+    svg.dispatchEvent(
+      new PointerEvent("pointermove", { bubbles: true, pointerId: 1, clientX: 300, clientY: 250 }),
+    );
+    await nextTick();
+    svg.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1 }));
+    await nextTick();
+
+    const expectedBbox: BBox = [40, 110, 600, 500];
+    expect(onUpdateBbox).toHaveBeenCalledWith("Q1", expectedBbox, 0);
+
+    app.unmount();
+  });
+
+  it("supports drawMode manual box creation and error/reset recovery", async () => {
+    const onAddBox = vi.fn();
+    const app = createApp({
+      render() {
+        return h(ExamSliceCanvas, {
+          imageSrc: "data:image/png;base64,iVBORw0KGgo=",
+          imageWidth: 1000,
+          imageHeight: 1000,
+          nodes: [],
+          editable: true,
+          drawMode: true,
+          onAddBox,
+        });
+      },
+    });
+    app.mount(container);
+    await nextTick();
+
+    const svg = container.querySelector("svg")!;
+    vi.spyOn(svg, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 500,
+      height: 500,
+      right: 500,
+      bottom: 500,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    svg.dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 2, clientX: 50, clientY: 60 }),
+    );
+    await nextTick();
+    svg.dispatchEvent(
+      new PointerEvent("pointermove", { bubbles: true, pointerId: 2, clientX: 200, clientY: 210 }),
+    );
+    await nextTick();
+    svg.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 2 }));
+    await nextTick();
+    expect(onAddBox).toHaveBeenCalledWith([100, 120, 400, 420]);
+    app.unmount();
+
+    const { runtime } = createMockRuntime({
+      sliceImage: vi.fn(async () => {
+        throw new Error("vue-boom");
+      }),
+    });
+    const scope = effectScope();
+    const slicer = scope.run(() => useExamSlicer({ runtimeFactory: () => runtime }))!;
+    await expect(slicer.slice(makeRgba())).rejects.toThrow("vue-boom");
+    expect(slicer.status.value).toBe("error");
+    expect(slicer.error.value?.message).toBe("vue-boom");
+    slicer.reset();
+    expect(slicer.status.value).toBe("idle");
+    expect(slicer.error.value).toBeNull();
+    scope.stop();
+  });
+});

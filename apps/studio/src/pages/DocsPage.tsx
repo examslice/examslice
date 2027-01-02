@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import {
   ArrowLeft,
   ArrowRight,
+  Boxes,
   Cpu,
   Edit3,
   Gauge,
@@ -28,6 +29,7 @@ import { useStudio } from "../context/StudioContext.js";
 
 type DocSectionId =
   | "quickstart"
+  | "frameworks"
   | "runtime"
   | "worker"
   | "schema"
@@ -67,6 +69,75 @@ const result = await slicer.sliceImage(imageData, {
 });
 
 console.log(result.nodes); // Section -> Question -> Sub-Question -> Figure`;
+
+const CODE_REACT = `import { useState } from "react";
+import { ExamSliceCanvas, useExamSlicer } from "@examslice/react";
+
+export function ExamSplitter() {
+  const { status, nodes, result, slice, updateNodeBox } = useExamSlicer({
+    config: { mirror: "modelscope", preferredBackend: "auto" },
+  });
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+
+  async function onUpload(file: File) {
+    setImageUrl(URL.createObjectURL(file));
+    await slice(file); // accepts File, Blob, HTMLImageElement, Canvas, ImageData
+  }
+
+  return (
+    <>
+      <input type="file" accept="image/*" onChange={(e) => e.target.files?.[0] && void onUpload(e.target.files[0])} />
+      <p>Status: {status}</p>
+      {imageUrl && result && (
+        <ExamSliceCanvas
+          imageSrc={imageUrl}
+          imageWidth={result.imageWidth}
+          imageHeight={result.imageHeight}
+          nodes={nodes}
+          selectedIds={selectedIds}
+          editable
+          onSelect={(id) => setSelectedIds([id])}
+          onUpdateBbox={updateNodeBox}
+        />
+      )}
+    </>
+  );
+}`;
+
+const CODE_VUE = `<script setup lang="ts">
+import { ref } from "vue";
+import { ExamSliceCanvas, useExamSlicer } from "@examslice/vue";
+
+const { status, nodes, result, slice, updateNodeBox } = useExamSlicer({
+  config: { mirror: "modelscope", preferredBackend: "auto" },
+});
+const imageUrl = ref<string | null>(null);
+const selectedIds = ref<string[]>([]);
+
+async function onUpload(e: Event) {
+  const file = (e.target as HTMLInputElement).files?.[0];
+  if (!file) return;
+  imageUrl.value = URL.createObjectURL(file);
+  await slice(file);
+}
+</script>
+
+<template>
+  <input type="file" accept="image/*" @change="onUpload" />
+  <p>Status: {{ status }}</p>
+  <ExamSliceCanvas
+    v-if="imageUrl && result"
+    :image-src="imageUrl"
+    :image-width="result.imageWidth"
+    :image-height="result.imageHeight"
+    :nodes="nodes"
+    :selected-ids="selectedIds"
+    editable
+    @select="(id) => (selectedIds = [id])"
+    @update:bbox="updateNodeBox"
+  />
+</template>`;
 
 const CODE_WORKER = `import "examslice/worker";`;
 
@@ -180,6 +251,7 @@ export function DocsPage() {
     icon: typeof Terminal;
   }> = [
     { id: "quickstart", labelZh: "快速开始", labelEn: "Quick Start", icon: Terminal },
+    { id: "frameworks", labelZh: "React 与 Vue SDK", labelEn: "React & Vue SDK", icon: Boxes },
     { id: "runtime", labelZh: "GPU 与 CPU (WASM)", labelEn: "GPU & CPU (WASM)", icon: Gauge },
     { id: "worker", labelZh: "Web Worker", labelEn: "Web Worker", icon: Layers },
     { id: "schema", labelZh: "数据结构", labelEn: "Schema", icon: GitBranch },
@@ -305,6 +377,34 @@ export function DocsPage() {
                   </Table>
                 </CardContent>
               </Card>
+            </>
+          ) : null}
+
+          {activeId === "frameworks" ? (
+            <>
+              <div className="space-y-1.5">
+                <Badge variant="blue" className="font-mono text-[11px]">
+                  @examslice/react · @examslice/vue
+                </Badge>
+                <h1 className="text-2xl font-bold tracking-tight">
+                  {locale === "zh" ? "React 与 Vue 3 官方 SDK" : "Official React & Vue 3 SDKs"}
+                </h1>
+                <p className="text-sm text-muted-foreground">
+                  {locale === "zh"
+                    ? "自动管理 ONNX / WebGPU 会话生命周期与显存释放，直接支持 File / Blob / Canvas 输入，并内置零样式依赖的交互式切框画布组件。"
+                    : "Automatic ONNX/WebGPU lifecycle disposal, direct File/Blob/Canvas decoding, and a zero-CSS interactive SVG bounding-box canvas."}
+                </p>
+              </div>
+
+              <CodeBlock
+                code={`# React 18 / 19\npnpm add @examslice/react\n\n# Vue 3\npnpm add @examslice/vue`}
+                language="bash"
+                filename="Terminal"
+                showLineNumbers={false}
+              />
+
+              <CodeBlock code={CODE_REACT} language="tsx" filename="ExamSplitter.tsx" />
+              <CodeBlock code={CODE_VUE} language="html" filename="ExamSplitter.vue" />
             </>
           ) : null}
 
