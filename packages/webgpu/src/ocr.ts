@@ -32,14 +32,17 @@ export function decodeOcrDetHeatmap(
   if (![scaleX, scaleY].every((v) => Number.isFinite(v) && v > 0)) {
     throw new RangeError("Invalid OCR scales");
   }
-  const thresh = options.binarizeThreshold ?? 0.3;
-  const boxThresh = options.boxThreshold ?? 0.52;
-  const minPx = options.minBoxPixels ?? 10;
-  const unclipRatio = options.unclipRatio ?? 1.45;
-  const maxCandidates = options.maxCandidates ?? 600;
+  const finiteOr = (value: number | undefined, fallback: number): number =>
+    typeof value === "number" && Number.isFinite(value) ? value : fallback;
+  const thresh = finiteOr(options.binarizeThreshold, 0.3);
+  const boxThresh = finiteOr(options.boxThreshold, 0.52);
+  const minPx = Math.max(1, Math.floor(finiteOr(options.minBoxPixels, 10)));
+  const unclipRatio = Math.max(1, finiteOr(options.unclipRatio, 1.45));
+  const maxCandidates = Math.max(0, Math.floor(finiteOr(options.maxCandidates, 600)));
 
   const total = mapWidth * mapHeight;
   if (probMap.length < total) throw new RangeError("Truncated OCR heatmap");
+  if (maxCandidates === 0) return [];
   const active = (i: number) => Number.isFinite(probMap[i]) && probMap[i]! > thresh;
   const visited = new Uint8Array(total);
   const queue = new Int32Array(total);
@@ -165,6 +168,20 @@ export function decodeCtcGreedy(
   vocabSize: number,
   dict: readonly string[],
 ): { text: string; confidence: number } {
+  if (
+    !Number.isSafeInteger(timeSteps) ||
+    !Number.isSafeInteger(vocabSize) ||
+    timeSteps < 0 ||
+    vocabSize < 0
+  ) {
+    throw new RangeError("Invalid CTC tensor dimensions");
+  }
+  if (timeSteps === 0 || vocabSize === 0) {
+    return { text: "", confidence: 0 };
+  }
+  if (logits.length < timeSteps * vocabSize) {
+    throw new RangeError("Truncated CTC logits");
+  }
   let prevIdx = 0;
   let text = "";
   let scoreSum = 0;
@@ -209,7 +226,20 @@ export function decodeCtcGreedyBatch(
   vocabSize: number,
   dict: readonly string[],
 ): Array<{ text: string; confidence: number }> {
+  if (
+    !Number.isSafeInteger(batchSize) ||
+    !Number.isSafeInteger(timeSteps) ||
+    !Number.isSafeInteger(vocabSize) ||
+    batchSize < 0 ||
+    timeSteps < 0 ||
+    vocabSize < 0
+  ) {
+    throw new RangeError("Invalid CTC batch tensor dimensions");
+  }
   const sampleStride = timeSteps * vocabSize;
+  if (logits.length < batchSize * sampleStride) {
+    throw new RangeError("Truncated CTC batch logits");
+  }
   const out: Array<{ text: string; confidence: number }> = [];
   for (let b = 0; b < batchSize; b += 1) {
     const slice = logits.subarray(b * sampleStride, (b + 1) * sampleStride);

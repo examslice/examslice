@@ -872,4 +872,33 @@ describe("notice, heading and edit regressions", () => {
     expect(() => addManualQuestionNode([], [0, 0, Infinity, 2], 10, 10)).toThrow();
     expect(() => updateNodeBbox(nodes, "Q1", [5, 5, 4, 4], 10, 10)).toThrow();
   });
+
+  it("merges wide-and-narrow same-column fragments using cumulative column bounds", () => {
+    const { nodes } = group("1. Stem", "2. Next");
+    nodes[0]!.bboxes = [
+      [50, 100, 120, 130], // narrow header on left
+      [50, 135, 450, 195], // full-column stem
+    ];
+    nodes[1]!.bboxes = [[220, 200, 450, 250]]; // right-indented option inside the same column
+    const [merged] = mergeQuestionNodes(nodes, ["Q1", "Q2"]);
+    expect(merged?.bboxes).toEqual([[50, 100, 450, 250]]);
+  });
+
+  it("generates unique manual question IDs across same-millisecond delete-and-add cycles", () => {
+    const nowSpy = () => 1_700_000_000_000;
+    const origNow = Date.now;
+    Date.now = nowSpy;
+    try {
+      let nodes = addManualQuestionNode([], [10, 10, 100, 40], 500, 500);
+      nodes = addManualQuestionNode(nodes, [10, 50, 100, 80], 500, 500);
+      // Delete the first manual question so countQuestions drops back to 1
+      const firstId = nodes[0]!.id;
+      nodes = deleteQuestionNode(nodes, firstId);
+      nodes = addManualQuestionNode(nodes, [10, 90, 100, 120], 500, 500);
+      const ids = nodes.map((n) => n.id);
+      expect(new Set(ids).size).toBe(ids.length);
+    } finally {
+      Date.now = origNow;
+    }
+  });
 });

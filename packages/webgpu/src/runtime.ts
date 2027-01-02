@@ -561,12 +561,15 @@ export class ExamSliceRuntime {
         throw new Error('ExamSlice `mode: "pro"` requires `options.imageDataUrl`');
       }
       options.onProgress?.({ stage: "pro_cloud", message: "Slicing via ExamSlice Pro Cloud..." });
-      const [meta, base64] = options.imageDataUrl.split(",", 2);
-      const mimeMatch = /^data:([^;]+);base64$/i.exec(meta ?? "");
+      const commaIdx = options.imageDataUrl.indexOf(",");
+      const meta = commaIdx >= 0 ? options.imageDataUrl.slice(0, commaIdx) : "";
+      const base64 =
+        commaIdx >= 0 ? options.imageDataUrl.slice(commaIdx + 1) : options.imageDataUrl;
+      const mimeMatch = /^data:([^;,\s]+)(?:;[^;,]*)*;base64$/i.exec(meta);
       const client = new ProCloudClient(this.pro, this.fetchFn);
       const proRes = await client.sliceImage(
         {
-          imageBase64: base64 ?? options.imageDataUrl,
+          imageBase64: base64,
           mimeType: mimeMatch?.[1] ?? "image/jpeg",
           imageWidth: image.width,
           imageHeight: image.height,
@@ -687,7 +690,11 @@ export class ExamSliceRuntime {
         .sort((a, b) => a.aspect - b.aspect);
 
       const defaultBatch = sessions.ocrRec.backend === "webgpu" ? 8 : 1;
-      const batchSize = Math.max(1, Math.min(16, options.ocrRecBatchSize ?? defaultBatch));
+      const rawBatch = options.ocrRecBatchSize;
+      const batchSize =
+        typeof rawBatch === "number" && Number.isFinite(rawBatch)
+          ? Math.max(1, Math.min(16, Math.trunc(rawBatch)))
+          : defaultBatch;
       const tRec0 = performance.now();
       const decodedByOrig = new Map<number, OcrLine>();
 

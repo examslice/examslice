@@ -2677,4 +2677,102 @@ describe("remote contract validation", () => {
       /exceeded 4 bytes/,
     );
   });
+
+  it("handles negative/NaN OCR heatmap options and validates CTC logit bounds", () => {
+    const mapW = 32;
+    const mapH = 32;
+    const prob = new Float32Array(mapW * mapH);
+    for (let y = 10; y <= 14; y += 1) {
+      for (let x = 4; x <= 20; x += 1) {
+        prob[y * mapW + x] = 0.9;
+      }
+    }
+    expect(decodeOcrDetHeatmap(prob, mapW, mapH, 4, 4, 128, 128, { maxCandidates: -1 })).toEqual(
+      [],
+    );
+    expect(decodeOcrDetHeatmap(prob, mapW, mapH, 4, 4, 128, 128, { maxCandidates: 0 })).toEqual([]);
+    expect(
+      decodeOcrDetHeatmap(prob, mapW, mapH, 4, 4, 128, 128, {
+        binarizeThreshold: Number.NaN,
+        boxThreshold: Number.NaN,
+        unclipRatio: Number.NaN,
+        minBoxPixels: Number.NaN,
+        maxCandidates: Number.NaN,
+      }).length,
+    ).toBe(1);
+
+    const dict = parseOcrCharacterDict("1\nA\n");
+    expect(decodeCtcGreedy(new Float32Array(0), 0, 4, dict)).toEqual({ text: "", confidence: 0 });
+    expect(() => decodeCtcGreedy(new Float32Array(3), 2, 4, dict)).toThrow(/Truncated CTC logits/);
+    expect(() => decodeCtcGreedy(new Float32Array(8), -1, 4, dict)).toThrow(/Invalid CTC/);
+    expect(() => decodeCtcGreedyBatch(new Float32Array(4), 2, 2, 4, dict)).toThrow(
+      /Truncated CTC batch logits/,
+    );
+    expect(() => decodeCtcGreedyBatch(new Float32Array(8), -1, 2, 4, dict)).toThrow(/Invalid CTC/);
+  });
+
+  it("sanitizes non-finite/fractional ocrRecBatchSize and parameterized Pro Data URLs", async () => {
+    const recBatchSizes: number[] = [];
+    const heatmap = new Float32Array(32 * 32);
+    for (let y = 4; y <= 8; y += 1) {
+      for (let x = 4; x <= 20; x += 1) heatmap[y * 32 + x] = 0.95;
+    }
+    for (let y = 16; y <= 20; y += 1) {
+      for (let x = 4; x <= 20; x += 1) heatmap[y * 32 + x] = 0.95;
+    }
+    vi.spyOn(ort.InferenceSession, "create").mockImplementation(async () => {
+      return {
+        release: vi.fn(async () => {}),
+        run: async (feeds: Record<string, ort.Tensor>) => {
+          if ("im_shape" in feeds) return layout;
+          const x = feeds.x;
+          if (x && x.dims[2] === 48) {
+            const b = Number(x.dims[0]);
+            recBatchSizes.push(b);
+            const logits = new Float32Array(b * 2 * 4);
+            for (let i = 0; i < b; i += 1) {
+              logits[i * 8 + 1] = 0.99;
+              logits[i * 8 + 4 + 2] = 0.99;
+            }
+            return { fetch_name_0: new ort.Tensor("float32", logits, [b, 2, 4]) };
+          }
+          return { fetch_name_0: new ort.Tensor("float32", heatmap, [1, 1, 32, 32]) };
+        },
+      } as unknown as ort.InferenceSession;
+    });
+
+    const runtime = new ExamSliceRuntime({ ...config, fetchFn: modelFetch });
+    const page: RgbaImage = {
+      width: 128,
+      height: 128,
+      data: new Uint8ClampedArray(128 * 128 * 4).fill(255),
+    };
+    await runtime.sliceImage(page, {
+      enableOcr: true,
+      enableNeuralGrouper: false,
+      ocrDetMaxSide: 32,
+      ocrRecBatchSize: Number.NaN,
+    });
+    expect(recBatchSizes.length).toBeGreaterThan(0);
+    expect(recBatchSizes.every((b) => Number.isInteger(b) && b >= 1)).toBe(true);
+    await runtime.dispose();
+
+    let sentMime = "";
+    const proRuntime = new ExamSliceRuntime({
+      mode: "pro",
+      pro: { apiKey: "test" },
+      fetchFn: async (_url, init) => {
+        const body = JSON.parse(String(init?.body)) as { mimeType: string };
+        sentMime = body.mimeType;
+        return Response.json({
+          code: 0,
+          data: { imageWidth: 128, imageHeight: 128, nodes: [] },
+        });
+      },
+    });
+    await proRuntime.sliceImage(page, {
+      imageDataUrl: "data:image/png;charset=utf-8;base64,AA==",
+    });
+    expect(sentMime).toBe("image/png");
+  });
 });

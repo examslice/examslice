@@ -118,18 +118,23 @@ function sameColumn(a: BBox, b: BBox): boolean {
   return overlap >= Math.min(a[2] - a[0], b[2] - b[0]) / 2;
 }
 
-function mergeFragments(boxes: BBox[]): BBox[] {
-  const columns: BBox[][] = [];
-  for (const box of boxes.sort((a, b) => a[0] - b[0])) {
-    const column = columns.find((group) => sameColumn(group[0]!, box));
-    if (column) column.push(box);
-    else columns.push([box]);
+function mergeFragments(boxes: readonly BBox[]): BBox[] {
+  const columns: { minX: number; maxX: number; boxes: BBox[] }[] = [];
+  for (const box of [...boxes].sort((a, b) => a[0] - b[0])) {
+    const column = columns.find((group) => sameColumn([group.minX, 0, group.maxX, 1], box));
+    if (column) {
+      column.minX = Math.min(column.minX, box[0]);
+      column.maxX = Math.max(column.maxX, box[2]);
+      column.boxes.push(box);
+    } else {
+      columns.push({ minX: box[0], maxX: box[2], boxes: [box] });
+    }
   }
   return columns.flatMap((column) => {
     const spans: BBox[] = [];
-    for (const box of column.sort((a, b) => a[1] - b[1])) {
+    for (const box of column.boxes.sort((a, b) => a[1] - b[1])) {
       const previous = spans.at(-1);
-      if (previous && sameColumn(previous, box)) {
+      if (previous) {
         const height = Math.min(previous[3] - previous[1], box[3] - box[1]);
         const maxGap = Math.min(20, Math.max(4, height / 4));
         if (box[1] - previous[3] <= maxGap) {
@@ -220,8 +225,15 @@ export function addManualQuestionNode(
   pageWidth: number,
   pageHeight: number,
 ): QuestionNode[] {
+  const existingIds = new Set(flattenNodes(nodes).map((node) => node.id));
   const nextNum = countQuestions(nodes) + 1;
-  const id = `Q_manual_${Date.now().toString(36)}_${nextNum}`;
+  const stamp = Date.now().toString(36);
+  let suffix = nextNum;
+  let id = `Q_manual_${stamp}_${suffix}`;
+  while (existingIds.has(id)) {
+    suffix += 1;
+    id = `Q_manual_${stamp}_${suffix}`;
+  }
   const clamped = checkedPageBbox(bbox, pageWidth, pageHeight);
   return [
     ...nodes,
