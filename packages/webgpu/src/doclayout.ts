@@ -1,4 +1,4 @@
-import { bboxIou, clampBbox, type AtomicBlock, type BBox, type BlockType } from "@examslice/core";
+import { bboxIou, clampBbox, validatePageSize, type AtomicBlock, type BBox, type BlockType } from "@examslice/core";
 
 /**
  * Exact 20-class label table from `PP-DocLayout_plus-L/inference.yml`.
@@ -66,6 +66,7 @@ export function decodeDocLayoutDetections(
   imageHeight: number,
   options: DocLayoutDecodeOptions = {},
 ): AtomicBlock[] {
+  validatePageSize(imageWidth, imageHeight);
   const scoreThreshold = options.scoreThreshold ?? 0.42;
   const nmsIouThreshold = options.nmsIouThreshold ?? 0.55;
   const rowCount = Math.floor(rawBoxes.length / 6);
@@ -79,6 +80,7 @@ export function decodeDocLayoutDetections(
   const candidates: Candidate[] = [];
   for (let i = 0; i < rowCount; i += 1) {
     const base = i * 6;
+    if (!rawBoxes.subarray(base, base + 6).every(Number.isFinite)) continue;
     const classId = Math.round(rawBoxes[base] ?? -1);
     const score = rawBoxes[base + 1] ?? 0;
     if (score < scoreThreshold || classId < 0 || classId >= PP_DOCLAYOUT_PLUS_L_LABELS.length) {

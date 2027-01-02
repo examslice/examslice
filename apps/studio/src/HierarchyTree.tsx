@@ -4,7 +4,7 @@ import { ChevronDown, ChevronRight, Download, Image as ImageIcon } from "lucide-
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { buildCropPreviewDataUrl, exportQuestionCropPng, formatBboxSize } from "./cropUtils.js";
+import { buildCropPreviewDataUrl, formatBboxSize } from "./cropUtils.js";
 import type { Copy } from "./i18n.js";
 
 interface HierarchyTreeProps {
@@ -15,7 +15,9 @@ interface HierarchyTreeProps {
   hoveredId: string | null;
   collapsedIds: Set<string>;
   showCrops: boolean;
+  previewNodes: QuestionNode[];
   copy: Copy;
+  onExportCrop: (image: ImageData, boxes: BBox[], filename: string) => void;
   onSelect: (nodeId: string, multi: boolean) => void;
   onHover: (nodeId: string | null) => void;
   onToggleCollapse: (nodeId: string) => void;
@@ -25,6 +27,7 @@ function collectPreviewMap(
   nodes: QuestionNode[],
   imageData: ImageData | null,
   enabled: boolean,
+  collapsedIds: Set<string>,
 ): Map<string, string> {
   const map = new Map<string, string>();
   if (!imageData || !enabled) return map;
@@ -39,7 +42,7 @@ function collectPreviewMap(
         const figUrl = buildCropPreviewDataUrl(imageData, [figBox], 240);
         if (figUrl) map.set(`${node.id}::fig::${idx}`, figUrl);
       });
-      if (node.children.length > 0) {
+      if (!collapsedIds.has(node.id) && node.children.length > 0) {
         visit(node.children);
       }
     }
@@ -56,15 +59,23 @@ export function HierarchyTree({
   hoveredId,
   collapsedIds,
   showCrops,
+  previewNodes,
   copy,
+  onExportCrop,
   onSelect,
   onHover,
   onToggleCollapse,
 }: HierarchyTreeProps) {
-  const previewMap = useMemo(
-    () => collectPreviewMap(nodes, imageData, showCrops),
-    [nodes, imageData, showCrops],
-  );
+  const { previewMap, previewError } = useMemo(() => {
+    try {
+      return { previewMap: collectPreviewMap(previewNodes, imageData, showCrops, collapsedIds) };
+    } catch (error) {
+      return {
+        previewMap: new Map<string, string>(),
+        previewError: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }, [previewNodes, imageData, showCrops, collapsedIds]);
 
   const typeMeta = (nodeType: QuestionNode["nodeType"]) => {
     if (nodeType === "section") {
@@ -131,6 +142,7 @@ export function HierarchyTree({
                 <button
                   type="button"
                   aria-label="Toggle children"
+                  aria-expanded={!isCollapsed}
                   className="inline-flex size-5 items-center justify-center rounded hover:bg-muted text-muted-foreground transition-colors cursor-pointer"
                   onClick={(e) => {
                     e.stopPropagation();
@@ -188,7 +200,7 @@ export function HierarchyTree({
                   className="h-6 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
                   onClick={(e) => {
                     e.stopPropagation();
-                    void exportQuestionCropPng(
+                    onExportCrop(
                       imageData,
                       node.bboxes,
                       `p${pageIndex + 1}_${node.id}.png`,
@@ -224,7 +236,7 @@ export function HierarchyTree({
                     className="inline-flex items-center gap-1.5 rounded-md border border-rose-200/80 bg-rose-50/60 px-2 py-1 text-[11px] font-medium text-rose-700 transition-colors hover:bg-rose-100/80 cursor-pointer"
                     onClick={(e) => {
                       e.stopPropagation();
-                      void exportQuestionCropPng(
+                      onExportCrop(
                         imageData,
                         [figBox],
                         `p${pageIndex + 1}_${node.id}_fig${fIdx + 1}.png`,
@@ -258,5 +270,10 @@ export function HierarchyTree({
     );
   };
 
-  return <ul className="space-y-2">{nodes.map((node) => renderBranch(node, 0))}</ul>;
+  return (
+    <>
+      {previewError ? <p role="alert" className="text-xs text-destructive">{previewError}</p> : null}
+      <ul className="space-y-2">{nodes.map((node) => renderBranch(node, 0))}</ul>
+    </>
+  );
 }

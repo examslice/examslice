@@ -5,7 +5,7 @@ Thank you for your interest in contributing to **ExamSlice**!
 ## Development Setup
 
 Requirements:
-- Node.js `>= 20`
+- Node.js `>=22.13.0` (required by Studio’s PDF renderer)
 - pnpm `>= 9` (repo uses `pnpm@11`)
 
 ```bash
@@ -15,6 +15,11 @@ pnpm test
 pnpm build
 pnpm dev
 ```
+
+Studio downloads and verifies the models on first use. For local development with
+pre-downloaded models, place the required artifacts listed in `models/manifest.json`
+under `models/` before starting Vite. Studio enables Local Dev when the files match
+their expected sizes.
 
 ## Workspace Structure
 

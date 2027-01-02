@@ -68,36 +68,61 @@ const result = await slicer.sliceImage(imageData, {
 
 console.log(result.nodes); // Section -> Question -> Sub-Question -> Figure`;
 
-const CODE_WORKER = `// slicer.worker.ts
-import "examslice/worker";
+const CODE_WORKER = `import "examslice/worker";`;
 
-// main.ts
-import type { WorkerRequest, WorkerResponse } from "examslice/worker";
+const CODE_MAIN = `import type { WorkerRequest, WorkerResponse } from "examslice/worker";
 
-const worker = new Worker(new URL("./slicer.worker.ts", import.meta.url), {
-  type: "module",
-});
+export async function slice(imageData: ImageData) {
+  const worker = new Worker(new URL("./slicer.worker.ts", import.meta.url), {
+    type: "module",
+  });
 
-worker.addEventListener("message", (event: MessageEvent<WorkerResponse>) => {
-  const msg = event.data;
-  if (msg.type === "result") console.log(msg.result.nodes);
-});
+  let crashed = false;
+  // One request at a time in this example.
+  function send(req: WorkerRequest, transfer: Transferable[] = []) {
+    return new Promise<WorkerResponse>((resolve, reject) => {
+      const fail = (message: string) => {
+        crashed = true;
+        reject(new Error(message));
+      };
+      worker.onerror = (event) => fail(event.message);
+      worker.onmessageerror = () => fail("Invalid worker message");
+      worker.onmessage = ({ data }: MessageEvent<WorkerResponse>) => {
+        if (data.id !== req.id || data.type === "progress") return;
+        if (data.type === "error") reject(new Error(data.message));
+        else resolve(data);
+      };
+      worker.postMessage(req, transfer);
+    });
+  }
 
-worker.postMessage({
-  id: "init-1",
-  type: "init",
-  config: { mirror: "modelscope", preferredBackend: "auto" },
-} satisfies WorkerRequest);
+  try {
+    const ready = await send({
+      id: "init-1",
+      type: "init",
+      config: { mirror: "modelscope", preferredBackend: "auto" },
+    });
+    if (ready.type !== "ready") throw new Error("Worker did not initialize");
 
-const buffer = imageData.data.slice().buffer;
-worker.postMessage(
-  {
-    id: "slice-1",
-    type: "sliceImage",
-    image: { width: imageData.width, height: imageData.height, buffer },
-  } satisfies WorkerRequest,
-  [buffer],
-);`;
+    const buffer = imageData.data.slice().buffer;
+    const reply = await send({
+      id: "slice-1",
+      type: "sliceImage",
+      image: { width: imageData.width, height: imageData.height, buffer },
+    }, [buffer]);
+    if (reply.type !== "result") throw new Error("Missing slice result");
+    return reply.result;
+  } catch (error) {
+    console.error("Slice failed", error);
+    throw error;
+  } finally {
+    try {
+      if (!crashed) await send({ id: "dispose-1", type: "dispose" });
+    } finally {
+      worker.terminate();
+    }
+  }
+}`;
 
 const CODE_SCHEMA = `export type BBox = readonly [x1: number, y1: number, x2: number, y2: number];
 export type QuestionNodeType = "section" | "material" | "question" | "sub_question";
@@ -111,6 +136,7 @@ export interface QuestionNode {
   children: QuestionNode[];
   blockIds: string[];
   sharedRefIds: string[];
+  text: string;
 }`;
 
 const CODE_EDITING = `import {
@@ -120,9 +146,9 @@ const CODE_EDITING = `import {
   updateNodeBbox,
 } from "examslice";
 
-let next = updateNodeBbox(nodes, "q_3", [100, 200, 620, 480], pageW, pageH, 0);
-next = mergeQuestionNodes(next, ["q_3", "q_4"]);
-next = deleteQuestionNode(next, "q_9");
+let next = updateNodeBbox(nodes, "Q3", [100, 200, 620, 480], pageW, pageH, 0);
+next = mergeQuestionNodes(next, ["Q3", "Q4"]);
+next = deleteQuestionNode(next, "Q9");
 next = addManualQuestionNode(next, [80, 120, 500, 320], pageW, pageH);`;
 
 const CODE_SELFHOST = `const slicer = createExamSlicer({
@@ -322,7 +348,7 @@ export function DocsPage() {
                       </TableRow>
                       <TableRow>
                         <TableCell className="whitespace-nowrap font-mono text-xs font-semibold text-foreground">
-                          wasm (多线程 CPU)
+                          {locale === "zh" ? "wasm (多线程 CPU)" : "wasm (multi-threaded CPU)"}
                         </TableCell>
                         <TableCell className="text-xs text-muted-foreground">
                           {locale === "zh" ? "任意现代 CPU（需开启 COOP/COEP）" : "Any CPU (COOP/COEP enabled)"}
@@ -332,7 +358,7 @@ export function DocsPage() {
                       </TableRow>
                       <TableRow>
                         <TableCell className="whitespace-nowrap font-mono text-xs font-semibold text-foreground">
-                          wasm (单线程 CPU)
+                          {locale === "zh" ? "wasm (单线程 CPU)" : "wasm (single-threaded CPU)"}
                         </TableCell>
                         <TableCell className="text-xs text-muted-foreground">
                           {locale === "zh" ? "任意浏览器（零响应头要求）" : "Any browser (no headers needed)"}
@@ -347,7 +373,7 @@ export function DocsPage() {
 
               <CodeBlock code={CODE_RUNTIME} language="typescript" filename="backend-config.ts" />
               <CodeBlock
-                code={`# 启用多线程 CPU WASM SIMD 所需的 HTTP 响应头（Vite / Nginx）\nCross-Origin-Opener-Policy: same-origin\nCross-Origin-Embedder-Policy: require-corp`}
+                code={`# ${locale === "zh" ? "多线程 CPU WASM SIMD 所需的 HTTP 响应头" : "Headers for multi-threaded CPU WASM SIMD"} (Vite / Nginx)\nCross-Origin-Opener-Policy: same-origin\nCross-Origin-Embedder-Policy: require-corp`}
                 language="bash"
                 filename="headers.conf"
                 showLineNumbers={false}
@@ -369,6 +395,7 @@ export function DocsPage() {
                 </p>
               </div>
               <CodeBlock code={CODE_WORKER} language="typescript" filename="slicer.worker.ts" />
+              <CodeBlock code={CODE_MAIN} language="typescript" filename="main.ts" />
             </>
           ) : null}
 
@@ -499,8 +526,8 @@ export function DocsPage() {
                     {
                       qZh: "浏览器支持情况？",
                       qEn: "Browser compatibility?",
-                      aZh: "Chrome / Edge 113+ 及启用 WebGPU 的现代浏览器可获 GPU 加速；不支持时自动降级至 WASM。",
-                      aEn: "Chrome / Edge 113+ and WebGPU browsers use GPU acceleration; others fall back to WASM automatically.",
+                      aZh: "Chrome / Edge 113+ 及启用 WebGPU 的现代浏览器可获 GPU 加速；不支持时自动降级至 WASM。PDF 渲染需 Chrome / Edge 119+ 或支持 Promise.withResolvers 的浏览器。",
+                      aEn: "Chrome / Edge 113+ and WebGPU browsers use GPU acceleration; others fall back to WASM automatically. PDF rendering requires Chrome / Edge 119+ or another browser with Promise.withResolvers.",
                     },
                     {
                       qZh: "试卷数据会上传吗？",

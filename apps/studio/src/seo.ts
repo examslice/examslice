@@ -73,7 +73,7 @@ export function applyDocumentSeo(pathname: string, locale: Locale): void {
       name: "ExamSlice",
       applicationCategory: "DeveloperApplication",
       operatingSystem: "Web Browser (WebGPU, WebAssembly CPU)",
-      softwareVersion: "0.1.0",
+      softwareVersion: __EXAMSLICE_VERSION__,
       license: "https://www.apache.org/licenses/LICENSE-2.0",
       url: canonicalUrl,
       codeRepository: "https://github.com/examslice/examslice",

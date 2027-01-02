@@ -26,8 +26,8 @@ export function Layout() {
 
   const baseRoute = stripLocalePrefix(location.pathname);
   const isPlayground = baseRoute === "/playground";
-  const enRoute = buildLocalizedPath(`${baseRoute}${location.search}`, "en");
-  const zhRoute = buildLocalizedPath(`${baseRoute}${location.search}`, "zh");
+  const enRoute = buildLocalizedPath(`${baseRoute}${location.search}${location.hash}`, "en");
+  const zhRoute = buildLocalizedPath(`${baseRoute}${location.search}${location.hash}`, "zh");
 
   useEffect(() => {
     applyDocumentSeo(location.pathname, locale);
@@ -96,15 +96,13 @@ export function Layout() {
 
             {/* Right: [ EN | 中文 ] segmented pill + circular GitHub mark + mobile menu toggle */}
             <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-              <div
-                role="tablist"
+              <nav
                 aria-label="Language"
                 className="inline-flex items-center rounded-full bg-muted/85 p-0.5 text-[11.5px] sm:text-xs font-medium"
               >
                 <Link
                   to={zhRoute}
-                  role="tab"
-                  aria-selected={locale === "zh"}
+                  aria-current={locale === "zh" ? "page" : undefined}
                   hrefLang="zh-CN"
                   className={cn(
                     "rounded-full px-2 py-1 sm:px-2.5 transition-all",
@@ -117,8 +115,7 @@ export function Layout() {
                 </Link>
                 <Link
                   to={enRoute}
-                  role="tab"
-                  aria-selected={locale === "en"}
+                  aria-current={locale === "en" ? "page" : undefined}
                   hrefLang="en"
                   className={cn(
                     "rounded-full px-2 py-1 sm:px-2.5 transition-all",
@@ -129,7 +126,7 @@ export function Layout() {
                 >
                   EN
                 </Link>
-              </div>
+              </nav>
 
               <a
                 href="https://github.com/examslice/examslice"

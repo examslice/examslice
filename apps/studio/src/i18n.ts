@@ -25,6 +25,8 @@ export interface Copy {
   runtimeTitle: string;
   runtimeDesc: string;
   mirrorLabel: string;
+  firstDownloadHint: string;
+  copyFailed: string;
   backendLabel: string;
   backendAuto: string;
   samplesLabel: string;
@@ -99,6 +101,8 @@ export const COPY: Record<Locale, Copy> = {
     runtimeTitle: "推理引擎",
     runtimeDesc: "权重经 SHA-256 校验，缓存于本地 OPFS。",
     mirrorLabel: "权重下载源",
+    firstDownloadHint: "首次下载约 145 MB 模型。浏览器支持 OPFS 时会自动缓存，后续可直接使用。",
+    copyFailed: "复制失败",
     backendLabel: "计算后端",
     backendAuto: "自动（WebGPU → CPU）",
     samplesLabel: "样例：",
@@ -108,7 +112,7 @@ export const COPY: Record<Locale, Copy> = {
     sampleMixed: "上单下双",
     sampleComprehensive: "多问附图",
     layerSections: "大题",
-    layerQuestions: "主题",
+    layerQuestions: "主题与材料",
     layerSubQuestions: "小问",
     layerFigures: "附图",
     addBox: "加框",
@@ -135,7 +139,7 @@ export const COPY: Record<Locale, Copy> = {
     badgeSubQuestion: "小问",
     badgeFigure: "附图",
     badgeCrossCol: (n) => `跨栏 ${n}段`,
-    badgeChildren: (n) => `${n} 小问`,
+    badgeChildren: (n) => `${n} 个子节点`,
     badgeFigCount: (n) => `${n} 附图`,
     exportPng: "题图",
     exportFigPng: (idx) => `图${idx}`,
@@ -170,6 +174,8 @@ export const COPY: Record<Locale, Copy> = {
     runtimeTitle: "Local Runtime",
     runtimeDesc: "SHA-256 verified weights cached in OPFS.",
     mirrorLabel: "Model Mirror",
+    firstDownloadHint: "The first download is about 145 MB. Browsers with OPFS cache the models for future visits.",
+    copyFailed: "Copy failed",
     backendLabel: "Compute Backend",
     backendAuto: "Auto (WebGPU → CPU)",
     samplesLabel: "Samples:",
@@ -179,7 +185,7 @@ export const COPY: Record<Locale, Copy> = {
     sampleMixed: "1+2 Mixed",
     sampleComprehensive: "Multi-Part",
     layerSections: "Sections",
-    layerQuestions: "Questions",
+    layerQuestions: "Questions & materials",
     layerSubQuestions: "Sub-Q",
     layerFigures: "Figures",
     addBox: "Add",
@@ -206,7 +212,7 @@ export const COPY: Record<Locale, Copy> = {
     badgeSubQuestion: "Sub-Q",
     badgeFigure: "Figure",
     badgeCrossCol: (n) => `${n}-seg`,
-    badgeChildren: (n) => `${n} sub`,
+    badgeChildren: (n) => `${n} child${n === 1 ? "" : "ren"}`,
     badgeFigCount: (n) => `${n} fig`,
     exportPng: "PNG",
     exportFigPng: (idx) => `Fig ${idx}`,

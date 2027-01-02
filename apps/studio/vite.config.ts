@@ -7,6 +7,17 @@ import { defineConfig, type Plugin } from "vite";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const LOCAL_MODELS_DIR = path.resolve(__dirname, "../../models");
+const { version } = JSON.parse(
+  fs.readFileSync(path.resolve(__dirname, "package.json"), "utf8"),
+) as { version: string };
+const manifest = JSON.parse(
+  fs.readFileSync(path.join(LOCAL_MODELS_DIR, "manifest.json"), "utf8"),
+) as { artifacts: { filename: string; required: boolean; sizeBytes: number }[] };
+const localModelsAvailable = manifest.artifacts.every(({ filename, required, sizeBytes }) => {
+  if (!required) return true;
+  const stat = fs.statSync(path.join(LOCAL_MODELS_DIR, filename), { throwIfNoEntry: false });
+  return stat?.isFile() && stat.size === sizeBytes;
+});
 const SITE_ORIGIN = "https://examslice.cc";
 const ortPkg = JSON.parse(
   fs.readFileSync(path.resolve(__dirname, "node_modules/onnxruntime-web/package.json"), "utf8"),
@@ -136,7 +147,7 @@ function generateMultilingualSeoHtmlPlugin(): Plugin {
             name: "ExamSlice",
             applicationCategory: "DeveloperApplication",
             operatingSystem: "Web Browser (WebGPU, WebAssembly CPU)",
-            softwareVersion: "0.1.5",
+            softwareVersion: version,
             license: "https://www.apache.org/licenses/LICENSE-2.0",
             url: canonicalUrl,
             codeRepository: "https://github.com/examslice/examslice",
@@ -245,6 +256,10 @@ function generateMultilingualSeoHtmlPlugin(): Plugin {
 
 export default defineConfig({
   plugins: [
+    {
+      name: "examslice-html-version",
+      transformIndexHtml: (html) => html.replaceAll("__EXAMSLICE_VERSION__", version),
+    },
     react(),
     tailwindcss(),
     serveLocalModelsPlugin(),
@@ -252,6 +267,8 @@ export default defineConfig({
     generateMultilingualSeoHtmlPlugin(),
   ],
   define: {
+    __EXAMSLICE_VERSION__: JSON.stringify(version),
+    __LOCAL_MODELS_AVAILABLE__: JSON.stringify(localModelsAvailable),
     __ORT_WASM_CDN_URL__: JSON.stringify(ORT_WASM_CDN_URL),
   },
   resolve: {
@@ -275,6 +292,13 @@ export default defineConfig({
   },
   build: {
     target: "es2022",
+    rollupOptions: {
+      // The SDK barrel also exports the inference runtime. Studio runs ONNX
+      // exclusively in the separately bundled worker, never on the UI thread.
+      treeshake: {
+        moduleSideEffects: (id) => !id.includes("/onnxruntime-web/dist/"),
+      },
+    },
     outDir: "dist",
   },
 });

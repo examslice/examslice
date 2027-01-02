@@ -8,7 +8,7 @@ import type { DemoSampleId } from "../demoSamples.js";
 import type { Locale } from "../i18n.js";
 
 type ShowcasePreset = "two-col" | "three-col" | "asymmetric" | "mixed";
-type HighlightNode = "s1" | "m1" | "q1" | "q2" | "q3" | "fig1" | "sub1" | "sub2";
+type HighlightNode = "s1" | "m1" | "q1" | "q2" | "q3" | "q4" | "fig1" | "sub1" | "sub2";
 
 interface PresetMeta {
   id: ShowcasePreset;
@@ -39,8 +39,8 @@ const PRESETS: readonly PresetMeta[] = [
     tabEn: "A3 3-Column",
     tagZh: "A3 三栏 · 递归 XY-Cut",
     tagEn: "A3 3-Col · XY-Cut",
-    cycle: ["s1", "q1", "q2", "fig1", "sub1", "sub2", "q3"],
-    stats: { sections: 2, questions: 4, subQuestions: 2, figures: 1 },
+    cycle: ["s1", "q1", "q2", "q3", "fig1", "sub1", "sub2", "q4"],
+    stats: { sections: 1, questions: 4, subQuestions: 2, figures: 1 },
   },
   {
     id: "asymmetric",
@@ -91,6 +91,8 @@ export function HeroSliceShowcase({ locale }: HeroSliceShowcaseProps) {
     return () => window.clearInterval(timer);
   }, [isPaused, meta]);
 
+  const nestedQuestion = presetId === "three-col" ? "q3" : "q2";
+  const finalQuestion = presetId === "three-col" ? "q4" : "q3";
   const isHi = (id: HighlightNode) => activeNode === id;
 
   return (
@@ -389,7 +391,13 @@ export function HeroSliceShowcase({ locale }: HeroSliceShowcaseProps) {
                     <div className="text-[8.5px] text-slate-600">A.10  B.12  C.14  D.16</div>
                   </div>
 
-                  <div className="relative rounded border-2 border-primary/80 bg-primary/[0.02] px-2 pt-3 pb-1.5 space-y-1">
+                  <div
+                    onMouseEnter={() => setActiveNode("q2")}
+                    className={cn(
+                      "relative rounded border-2 border-primary/80 bg-primary/[0.02] px-2 pt-3 pb-1.5 space-y-1 cursor-pointer",
+                      isHi("q2") && "bg-primary/[0.11] ring-2 ring-primary/35",
+                    )}
+                  >
                     <span className="absolute -top-2 left-1.5 rounded bg-primary px-1 py-px text-[8px] font-semibold text-white">
                       {locale === "zh" ? "第2题" : "Q2"}
                     </span>
@@ -407,10 +415,10 @@ export function HeroSliceShowcase({ locale }: HeroSliceShowcaseProps) {
                 {/* Col 2 */}
                 <div className="space-y-2.5">
                   <div
-                    onMouseEnter={() => setActiveNode("q2")}
+                    onMouseEnter={() => setActiveNode("q3")}
                     className={cn(
                       "relative rounded border-2 border-primary bg-primary/[0.03] px-2 pt-3 pb-2 cursor-pointer transition-all space-y-1.5",
-                      isHi("q2") && "bg-primary/[0.11] ring-2 ring-primary/35",
+                      isHi("q3") && "bg-primary/[0.11] ring-2 ring-primary/35",
                     )}
                   >
                     <span className="absolute -top-2 left-1.5 rounded bg-primary px-1 py-px text-[8px] font-semibold text-white">
@@ -450,10 +458,10 @@ export function HeroSliceShowcase({ locale }: HeroSliceShowcaseProps) {
                 {/* Col 3 */}
                 <div className="space-y-2.5">
                   <div
-                    onMouseEnter={() => setActiveNode("q2")}
+                    onMouseEnter={() => setActiveNode("q3")}
                     className={cn(
                       "relative rounded border-2 border-primary bg-primary/[0.03] px-2 pt-3 pb-2 cursor-pointer transition-all space-y-1.5",
-                      isHi("q2") && "bg-primary/[0.11] ring-2 ring-primary/35",
+                      isHi("q3") && "bg-primary/[0.11] ring-2 ring-primary/35",
                     )}
                   >
                     <span className="absolute -top-2 left-1.5 rounded bg-primary px-1 py-px text-[8px] font-semibold text-white">
@@ -486,10 +494,10 @@ export function HeroSliceShowcase({ locale }: HeroSliceShowcaseProps) {
                   </div>
 
                   <div
-                    onMouseEnter={() => setActiveNode("q3")}
+                    onMouseEnter={() => setActiveNode("q4")}
                     className={cn(
                       "relative rounded border-2 border-primary bg-primary/[0.03] px-2 pt-3 pb-2 cursor-pointer transition-all",
-                      isHi("q3") && "bg-primary/[0.11] ring-2 ring-primary/35",
+                      isHi("q4") && "bg-primary/[0.11] ring-2 ring-primary/35",
                     )}
                   >
                     <span className="absolute -top-2 left-1.5 rounded bg-primary px-1 py-px text-[8px] font-semibold text-white">
@@ -884,12 +892,28 @@ export function HeroSliceShowcase({ locale }: HeroSliceShowcaseProps) {
                 </div>
               </div>
 
-              {/* Q2 (with nested sub-questions + cross-col / figure badge) */}
+              {presetId === "three-col" ? (
+                <div
+                  onMouseEnter={() => setActiveNode("q2")}
+                  className={cn(
+                    "flex items-center gap-1.5 rounded-lg border border-border border-l-[3px] border-l-primary bg-card px-2.5 py-1.5 cursor-pointer",
+                    isHi("q2") && "ring-2 ring-primary/35 border-primary/50 bg-blue-50/60",
+                  )}
+                >
+                  <span className="size-1.5 rounded-full bg-primary" />
+                  <Badge variant="blue" className="px-1.5 py-0 text-[10px]">
+                    {locale === "zh" ? "主题" : "Q"}
+                  </Badge>
+                  <span className="font-semibold">{locale === "zh" ? "第 2 题" : "Question 2"}</span>
+                </div>
+              ) : null}
+
+              {/* Question (with nested sub-questions + cross-col / figure badge) */}
               <div
-                onMouseEnter={() => setActiveNode("q2")}
+                onMouseEnter={() => setActiveNode(nestedQuestion)}
                 className={cn(
                   "rounded-lg border border-border border-l-[3px] border-l-primary bg-card px-2.5 py-2 transition-all cursor-pointer",
-                  isHi("q2") && "ring-2 ring-primary/35 border-primary/50 bg-blue-50/60",
+                  isHi(nestedQuestion) && "ring-2 ring-primary/35 border-primary/50 bg-blue-50/60",
                 )}
               >
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -960,12 +984,12 @@ export function HeroSliceShowcase({ locale }: HeroSliceShowcaseProps) {
                 </div>
               </div>
 
-              {/* Q3 */}
+              {/* Last question */}
               <div
-                onMouseEnter={() => setActiveNode("q3")}
+                onMouseEnter={() => setActiveNode(finalQuestion)}
                 className={cn(
                   "rounded-lg border border-border border-l-[3px] border-l-primary bg-card px-2.5 py-1.5 transition-all cursor-pointer",
-                  isHi("q3") && "ring-2 ring-primary/35 border-primary/50 bg-blue-50/60",
+                  isHi(finalQuestion) && "ring-2 ring-primary/35 border-primary/50 bg-blue-50/60",
                 )}
               >
                 <div className="flex items-center gap-1.5">

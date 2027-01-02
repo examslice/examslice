@@ -1,3 +1,4 @@
+import { abortable, readBoundedBytes } from "./response.js";
 import type { ModelCache } from "./cache.js";
 import {
   DEFAULT_MODEL_MANIFEST,
@@ -26,6 +27,11 @@ export interface ModelLoaderOptions {
   cache: ModelCache;
   verifySha256?: boolean;
   fetchFn?: typeof fetch;
+  signal?: AbortSignal;
+  /** Per-artifact deadline in milliseconds (default 180000). */
+  timeoutMs?: number;
+  /** Ceiling for unchecked or unknown-size artifacts (default 256 MiB). */
+  maxBytes?: number;
   onProgress?: (progress: ModelLoadProgress) => void;
 }
 
@@ -41,6 +47,31 @@ async function computeSha256Hex(bytes: Uint8Array): Promise<string | null> {
     .join("");
 }
 
+interface PendingLoad {
+  controller: AbortController;
+  progress: Set<(event: ModelLoadProgress) => void>;
+  bytes: Promise<Uint8Array>;
+}
+
+const pendingLoads = new WeakMap<ModelCache, Map<string, PendingLoad>>();
+
+// Never persist query parameters, credentials or opaque path tokens in filenames.
+function sourceIdentity(url: string): string {
+  const source = new URL(url, globalThis.location?.href ?? "https://local.invalid/");
+  return source.origin + source.pathname;
+}
+
+async function sourceNamespace(source: string): Promise<string> {
+  const bytes = new TextEncoder().encode(source);
+  const digest = await computeSha256Hex(bytes);
+  if (digest) return digest;
+  // Non-secure development contexts may lack SubtleCrypto. FNV-1a is
+  // sufficient for cache naming only and never used for verification.
+  let hash = 0xcbf29ce484222325n;
+  for (const byte of bytes) hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
+  return hash.toString(16);
+}
+
 /**
  * Fetches ONNX / dictionary artifacts with OPFS/Memory caching, streaming progress,
  * and optional SHA-256 integrity verification.
@@ -51,6 +82,9 @@ export class ModelLoader {
   readonly baseUrl?: string;
   readonly cache: ModelCache;
   readonly verifySha256: boolean;
+  private readonly signal?: AbortSignal;
+  private readonly timeoutMs: number;
+  private readonly maxBytes: number;
   private readonly fetchFn: typeof fetch;
   private readonly onProgress?: (progress: ModelLoadProgress) => void;
 
@@ -62,6 +96,13 @@ export class ModelLoader {
     this.verifySha256 = options.verifySha256 ?? true;
     this.fetchFn = options.fetchFn ?? globalThis.fetch.bind(globalThis);
     this.onProgress = options.onProgress;
+    this.signal = options.signal;
+    this.timeoutMs = options.timeoutMs ?? 180_000;
+    this.maxBytes = options.maxBytes ?? 256 * 1024 * 1024;
+    if (!Number.isSafeInteger(this.maxBytes) || this.maxBytes <= 0 ||
+        !Number.isSafeInteger(this.timeoutMs) || this.timeoutMs <= 0 || this.timeoutMs > 2_147_483_647) {
+      throw new RangeError("Invalid model download limit");
+    }
   }
 
   /**
@@ -102,25 +143,86 @@ export class ModelLoader {
   }
 
   resolveUrl(artifact: ModelArtifact): string {
-    if (this.baseUrl) {
-      return `${this.baseUrl.replace(/\/+$/, "")}/${artifact.filename}`;
-    }
-    return resolveArtifactUrl(artifact, this.manifest, this.mirror);
+    if (!this.baseUrl) return resolveArtifactUrl(artifact, this.manifest, this.mirror);
+    const base = this.baseUrl.split(/[?#]/, 1)[0]!;
+    return `${base.replace(/\/+$/, "")}/${artifact.filename}${this.baseUrl.slice(base.length)}`;
   }
 
   async loadBytes(artifactId: string): Promise<Uint8Array> {
+    this.signal?.throwIfAborted();
     const artifact = this.getArtifact(artifactId);
-    const cacheKey = `${artifact.filename}__${artifact.sha256.slice(0, 12) || "v1"}`;
+    const url = this.resolveUrl(artifact);
+    const source = this.verifySha256 ? null : sourceIdentity(url);
+    const limit = this.verifySha256 && artifact.sizeBytes > 0 ? artifact.sizeBytes : this.maxBytes;
+    const key = JSON.stringify([source, artifact.filename, artifact.sha256, limit]);
+    const pending = pendingLoads.get(this.cache) ?? new Map<string, PendingLoad>();
+    pendingLoads.set(this.cache, pending);
+    let load = pending.get(key);
+    const joined = Boolean(load);
+    if (!load) {
+      const controller = new AbortController();
+      const progress = new Set<(event: ModelLoadProgress) => void>();
+      const bytes = this.readArtifact(artifact, source, url, limit, controller.signal, (event) => {
+        for (const notify of progress) notify(event);
+        controller.signal.throwIfAborted();
+      }).finally(() => {
+        if (pending.get(key)?.controller === controller) pending.delete(key);
+      });
+      load = { controller, progress, bytes };
+      pending.set(key, load);
+    }
 
-    const cached = await this.cache.get(cacheKey);
-    if (cached && cached.byteLength > 0) {
+    // Each subscriber owns its deadline. Abort the underlying fetch only
+    // when the last subscriber leaves.
+    const caller = new AbortController();
+    const abort = () => caller.abort(this.signal?.reason);
+    this.signal?.addEventListener("abort", abort, { once: true });
+    const timer = setTimeout(() => caller.abort(new DOMException("Model download timed out", "TimeoutError")), this.timeoutMs);
+    const notify = (event: ModelLoadProgress) => {
+      try {
+        this.onProgress?.(event);
+      } catch (err) {
+        caller.abort(err);
+      }
+    };
+    load.progress.add(notify);
+    try {
+      const bytes = await abortable(load.bytes, caller.signal);
+      return joined ? new Uint8Array(bytes) : bytes;
+    } finally {
+      clearTimeout(timer);
+      this.signal?.removeEventListener("abort", abort);
+      load.progress.delete(notify);
+      if (!load.progress.size && pending.get(key) === load) {
+        pending.delete(key);
+        load.controller.abort(caller.signal.reason);
+      }
+    }
+  }
+
+  private async readArtifact(
+    artifact: ModelArtifact, source: string | null, url: string, limit: number,
+    signal: AbortSignal, progress: (event: ModelLoadProgress) => void,
+  ): Promise<Uint8Array> {
+    const namespace = source === null ? "" : `unchecked_${await sourceNamespace(source)}__`;
+    const cacheKey = `${namespace}${artifact.filename}__${artifact.sha256.slice(0, 12) || "v1"}`;
+    signal.throwIfAborted();
+    let cached: Uint8Array | null = null;
+    try {
+      cached = await this.cache.get(cacheKey);
+    } catch {
+      console.warn("ExamSlice cache read failed, downloading model");
+    }
+    signal.throwIfAborted();
+    if (cached && cached.byteLength > 0 && cached.byteLength <= limit) {
       // A cache hit must pass the same integrity check as a download. A
       // truncated OPFS write or a stale entry would otherwise be returned
       // forever and the artifact could never recover without the user
       // manually clearing site storage.
       const cacheProblem = await this.verifyBytes(artifact, cached);
+      signal.throwIfAborted();
       if (cacheProblem === null) {
-        this.onProgress?.({
+        progress({
           artifactId: artifact.id,
           filename: artifact.filename,
           loadedBytes: cached.byteLength,
@@ -136,51 +238,16 @@ export class ModelLoader {
       }
     }
 
-    const url = this.resolveUrl(artifact);
-    const resp = await this.fetchFn(url);
+    signal.throwIfAborted();
+    const resp = await abortable(this.fetchFn(url, { signal }), signal);
     if (!resp.ok) {
-      throw new Error(`Failed to fetch model ${artifact.filename} (${resp.status} ${resp.statusText}) from ${url}`);
+      void resp.body?.cancel().catch(() => undefined);
+      throw new Error(`Failed to fetch model ${artifact.filename} (${resp.status})`);
     }
-
-    const totalBytes =
-      Number(resp.headers.get("content-length") ?? 0) || artifact.sizeBytes || 0;
-
-    let bytes: Uint8Array;
-    if (resp.body && typeof resp.body.getReader === "function") {
-      const reader = resp.body.getReader();
-      const chunks: Uint8Array[] = [];
-      let loaded = 0;
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) {
-          chunks.push(value);
-          loaded += value.byteLength;
-          this.onProgress?.({
-            artifactId: artifact.id,
-            filename: artifact.filename,
-            loadedBytes: loaded,
-            totalBytes,
-            fromCache: false,
-          });
-        }
-      }
-      bytes = new Uint8Array(loaded);
-      let offset = 0;
-      for (const chunk of chunks) {
-        bytes.set(chunk, offset);
-        offset += chunk.byteLength;
-      }
-    } else {
-      bytes = new Uint8Array(await resp.arrayBuffer());
-      this.onProgress?.({
-        artifactId: artifact.id,
-        filename: artifact.filename,
-        loadedBytes: bytes.byteLength,
-        totalBytes: totalBytes || bytes.byteLength,
-        fromCache: false,
-      });
-    }
+    const totalBytes = Number(resp.headers.get("content-length")) || artifact.sizeBytes || 0;
+    const bytes = await readBoundedBytes(resp, limit, signal, (loadedBytes) => {
+      progress({ artifactId: artifact.id, filename: artifact.filename, loadedBytes, totalBytes, fromCache: false });
+    });
 
     const downloadProblem = await this.verifyBytes(artifact, bytes);
     if (downloadProblem !== null) {
@@ -189,7 +256,12 @@ export class ModelLoader {
       throw new Error(downloadProblem);
     }
 
-    await this.cache.set(cacheKey, bytes);
+    signal.throwIfAborted();
+    try {
+      await this.cache.set(cacheKey, bytes);
+    } catch {
+      console.warn("ExamSlice cache write failed, using downloaded model without persistence");
+    }
     return bytes;
   }
 

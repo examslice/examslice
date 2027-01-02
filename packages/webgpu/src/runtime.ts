@@ -2,7 +2,10 @@ import {
   assignColumnsAndOrder,
   attachOcrAndSplitMergedBlocks,
   bboxIoa,
+  checkedPageBbox,
+  validatePageSize,
   groupBlocksDeterministic,
+  flattenNodes,
   type AtomicBlock,
   type ExecutionBackend,
   type OcrLine,
@@ -15,6 +18,7 @@ import { MemoryModelCache, OpfsModelCache, type ModelCache } from "./cache.js";
 import { detectWebGpuCapability, type WebGpuCapability } from "./capability.js";
 import { decodeDocLayoutDetections } from "./doclayout.js";
 import {
+  GROUPER_BLOCK_TYPES,
   decodeNeuralGroupTree,
   featurizeBlocksForGrouper,
   parseGrouperVocab,
@@ -22,6 +26,7 @@ import {
 } from "./grouper.js";
 import {
   cropRgba,
+  validateRgbaImage,
   prepareDocLayoutTensor,
   prepareOcrDetTensor,
   prepareOcrRecBatchTensor,
@@ -74,6 +79,10 @@ export interface WebGpuRuntimeConfig {
   wasmPaths?: string;
   wasmNumThreads?: number;
   verifySha256?: boolean;
+  /** Download deadline and size ceiling for unchecked model artifacts. */
+  timeoutMs?: number;
+  maxBytes?: number;
+  signal?: AbortSignal;
   cache?: ModelCache;
   fetchFn?: typeof fetch;
   preferredBackend?: ExecutionBackend | "auto";
@@ -118,22 +127,42 @@ export interface ImageSliceRunOptions extends SliceOptions {
   onProgress?: (event: SliceProgressEvent) => void;
 }
 
-interface LoadedSessions {
+interface SessionSlot {
+  session: ort.InferenceSession | null;
   backend: ExecutionBackend;
-  layout: ort.InferenceSession;
-  layoutBytes: Uint8Array;
-  layoutBackend: ExecutionBackend;
-  ocrDet: ort.InferenceSession;
-  ocrDetBytes: Uint8Array;
-  ocrDetBackend: ExecutionBackend;
-  ocrRec: ort.InferenceSession;
-  ocrRecBytes: Uint8Array;
-  ocrRecBackend: ExecutionBackend;
+  bytes: Uint8Array;
+  runs: Set<Promise<ort.InferenceSession.OnnxValueMapType>>;
+  fallback?: Promise<ort.InferenceSession>;
+}
+
+interface LoadedSessions {
+  requested: ExecutionBackend;
+  layout: SessionSlot;
+  ocrDet: SessionSlot;
+  ocrRec: SessionSlot;
   ocrDict: string[];
-  grouper: ort.InferenceSession | null;
-  grouperBytes: Uint8Array | null;
-  grouperBackend: ExecutionBackend;
+  grouper: SessionSlot | null;
   grouperVocab: GrouperVocabConfig | null;
+}
+
+interface InitOptions {
+  preferredBackend?: ExecutionBackend | "auto";
+  onProgress?: (event: SliceProgressEvent) => void;
+  signal?: AbortSignal;
+}
+
+function sessionSlots(sessions: LoadedSessions): SessionSlot[] {
+  const { layout, ocrDet, ocrRec, grouper } = sessions;
+  return grouper ? [layout, ocrDet, ocrRec, grouper] : [layout, ocrDet, ocrRec];
+}
+
+function effectiveBackend(sessions: LoadedSessions): ExecutionBackend {
+  return sessionSlots(sessions).some((slot) => slot.session && slot.backend === "webgpu")
+    ? "webgpu" : "wasm";
+}
+
+async function releaseSessions(sessions: ort.InferenceSession[]): Promise<void> {
+  await Promise.allSettled(sessions.map(async (session) => session.release()));
 }
 
 /**
@@ -154,6 +183,10 @@ export class ExamSliceRuntime {
   private readonly wasmNumThreads?: number;
   private readonly verifySha256: boolean;
   private readonly fetchFn?: typeof fetch;
+  private readonly downloads: Pick<WebGpuRuntimeConfig, "timeoutMs" | "maxBytes" | "signal">;
+  private lifecycle: Promise<void> = Promise.resolve();
+  private pending?: { backend: ExecutionBackend | "auto"; promise: Promise<LoadedSessions> };
+  private readonly activeSlices = new Set<Promise<PageSliceResult>>();
   private capability: WebGpuCapability | null = null;
   private sessions: LoadedSessions | null = null;
 
@@ -167,6 +200,7 @@ export class ExamSliceRuntime {
     this.wasmNumThreads = config.wasmNumThreads;
     this.verifySha256 = config.verifySha256 ?? true;
     this.fetchFn = config.fetchFn;
+    this.downloads = { timeoutMs: config.timeoutMs, maxBytes: config.maxBytes, signal: config.signal };
     this.cache =
       config.cache ??
       (typeof navigator !== "undefined" && Boolean(navigator.storage?.getDirectory)
@@ -228,22 +262,42 @@ export class ExamSliceRuntime {
   /**
    * Downloads (or loads from OPFS cache) and initializes the ONNX sessions.
    */
-  async initModels(options?: {
-    preferredBackend?: ExecutionBackend | "auto";
-    onProgress?: (event: SliceProgressEvent) => void;
-  }): Promise<ExecutionBackend> {
-    if (this.mode === "pro") {
-      return "webgpu";
-    }
+  async initModels(options: InitOptions = {}): Promise<ExecutionBackend> {
+    if (this.mode === "pro") return "webgpu";
+    return effectiveBackend(await this.acquireSessions(options));
+  }
 
-    const targetBackend = await this.resolveBackend(options?.preferredBackend);
-    if (this.sessions && this.sessions.backend === targetBackend) {
-      return this.sessions.backend;
-    }
+  // Register admission synchronously, before capability detection or any await.
+  // Only transitions drain earlier slices. Slices sharing a backend run concurrently.
+  private acquireSessions(options: InitOptions): Promise<LoadedSessions> {
+    const backend = options.preferredBackend ?? this.preferredBackend;
+    if (this.pending?.backend === backend) return this.pending.promise;
+    const earlier = [...this.activeSlices];
+    const promise = this.lifecycle.then(async () => {
+      const target = await this.resolveBackend(backend);
+      if (this.sessions?.requested === target && sessionSlots(this.sessions).every((s) => s.session)) {
+        return this.sessions;
+      }
+      await this.releaseAfter(earlier);
+      this.sessions = await this.initialize(target, options);
+      return this.sessions;
+    });
+    this.pending = { backend, promise };
+    const clear = () => {
+      if (this.pending?.promise === promise) this.pending = undefined;
+    };
+    this.lifecycle = promise.then(clear, clear);
+    return promise;
+  }
 
-    await this.dispose();
-
+  private async initialize(targetBackend: ExecutionBackend, options: InitOptions): Promise<LoadedSessions> {
+    const controller = new AbortController();
+    const signals = [controller.signal, this.downloads.signal, options.signal]
+      .filter((signal): signal is AbortSignal => signal !== undefined);
+    const signal = AbortSignal.any(signals);
     const loader = new ModelLoader({
+      ...this.downloads,
+      signal,
       manifest: this.manifest,
       mirror: this.mirror,
       baseUrl: this.modelBaseUrl,
@@ -267,125 +321,94 @@ export class ExamSliceRuntime {
       this.manifest.artifacts.some((a) => a.id === "grouper") &&
       this.manifest.artifacts.some((a) => a.id === "grouper-vocab");
 
-    const [layoutBytes, detBytes, recBytes, dictText, grouperBytes, grouperVocabText] =
-      await Promise.all([
-        loader.loadBytes("layout"),
-        loader.loadBytes("ocr-det"),
-        loader.loadBytes("ocr-rec"),
-        loader.loadText("ocr-dict"),
-        hasGrouperArtifact ? loader.loadBytes("grouper").catch(() => null) : Promise.resolve(null),
-        hasGrouperArtifact
-          ? loader.loadText("grouper-vocab").catch(() => null)
-          : Promise.resolve(null),
-      ]);
-
-    const layoutRes = await this.createOrtSession(layoutBytes, targetBackend);
-    const detRes = await this.createOrtSession(detBytes, targetBackend);
-    const recRes = await this.createOrtSession(recBytes, targetBackend);
-    const grouperRes = grouperBytes
-      ? await this.createOrtSession(grouperBytes, targetBackend)
-      : null;
-
-    const effectiveBackend: ExecutionBackend =
-      layoutRes.backend === "webgpu" ||
-      detRes.backend === "webgpu" ||
-      recRes.backend === "webgpu" ||
-      grouperRes?.backend === "webgpu"
-        ? "webgpu"
-        : "wasm";
-
-    this.sessions = {
-      backend: effectiveBackend,
-      layout: layoutRes.session,
-      layoutBytes,
-      layoutBackend: layoutRes.backend,
-      ocrDet: detRes.session,
-      ocrDetBytes: detBytes,
-      ocrDetBackend: detRes.backend,
-      ocrRec: recRes.session,
-      ocrRecBytes: recBytes,
-      ocrRecBackend: recRes.backend,
-      ocrDict: parseOcrCharacterDict(dictText),
-      grouper: grouperRes?.session ?? null,
-      grouperBytes,
-      grouperBackend: grouperRes?.backend ?? "wasm",
-      grouperVocab: grouperVocabText ? parseGrouperVocab(grouperVocabText) : null,
+    const acquired: ort.InferenceSession[] = [];
+    const acquire = async (bytes: Uint8Array): Promise<SessionSlot> => {
+      signal.throwIfAborted();
+      const created = await this.createOrtSession(bytes, targetBackend);
+      acquired.push(created.session);
+      return { ...created, bytes, runs: new Set() };
     };
-    return effectiveBackend;
+    try {
+      const [layoutBytes, detBytes, recBytes, dictText, grouperBytes, grouperVocabText] =
+        await Promise.all([
+          loader.loadBytes("layout"),
+          loader.loadBytes("ocr-det"),
+          loader.loadBytes("ocr-rec"),
+          loader.loadText("ocr-dict"),
+          hasGrouperArtifact ? loader.loadBytes("grouper") : null,
+          hasGrouperArtifact ? loader.loadText("grouper-vocab") : null,
+        ]);
+      const ocrDict = parseOcrCharacterDict(dictText);
+      const grouperVocab = grouperVocabText === null ? null : parseGrouperVocab(grouperVocabText);
+      const layout = await acquire(layoutBytes);
+      const ocrDet = await acquire(detBytes);
+      const ocrRec = await acquire(recBytes);
+      const grouper = grouperBytes ? await acquire(grouperBytes) : null;
+      signal.throwIfAborted();
+      return { requested: targetBackend, layout, ocrDet, ocrRec, ocrDict, grouper, grouperVocab };
+    } catch (err) {
+      controller.abort();
+      await releaseSessions(acquired);
+      throw err;
+    }
   }
 
   private async runWithWebGpuFallback(
-    slot: "layout" | "ocrDet" | "ocrRec" | "grouper",
+    sessions: LoadedSessions,
+    name: "layout" | "ocrDet" | "ocrRec" | "grouper",
     feeds: Record<string, ort.Tensor>,
     warnings: string[],
   ): Promise<ort.InferenceSession.OnnxValueMapType> {
-    const sessions = this.sessions;
-    if (!sessions) {
-      throw new Error("ExamSlice ONNX sessions are not initialized");
-    }
-    const session = sessions[slot];
-    if (!session) {
-      throw new Error(`ExamSlice ONNX session '${slot}' is unavailable`);
-    }
-    const backendKey =
-      slot === "layout"
-        ? "layoutBackend"
-        : slot === "ocrDet"
-          ? "ocrDetBackend"
-          : slot === "ocrRec"
-            ? "ocrRecBackend"
-            : "grouperBackend";
-    const bytesKey =
-      slot === "layout"
-        ? "layoutBytes"
-        : slot === "ocrDet"
-          ? "ocrDetBytes"
-          : slot === "ocrRec"
-            ? "ocrRecBytes"
-            : "grouperBytes";
-
+    const slot = sessions[name];
+    if (!slot?.session) throw new Error(`ExamSlice ONNX session '${name}' is unavailable`);
+    if (slot.fallback) return (await slot.fallback).run(feeds);
+    const current = slot.session;
+    const run = Promise.resolve().then(() => current.run(feeds));
+    slot.runs.add(run);
     try {
-      return await session.run(feeds);
+      return await run;
     } catch (err) {
-      if (sessions[backendKey] !== "webgpu") {
-        throw err;
-      }
-      const rawBytes = sessions[bytesKey];
-      if (!rawBytes) {
-        throw err;
-      }
-      // Runtime WebGPU kernel error (e.g. driver/op limitation): transparently fall back to WASM.
+      if (slot.backend !== "webgpu") throw err;
       const reason = err instanceof Error ? err.message : String(err);
-      warnings.push(`webgpu_runtime_fallback_${slot}:${reason.slice(0, 120)}`);
-      await session.release().catch(() => undefined);
-      const fallback = await this.createOrtSession(rawBytes, "wasm");
-      sessions[slot] = fallback.session;
-      sessions[backendKey] = "wasm";
-      if (
-        sessions.layoutBackend !== "webgpu" &&
-        sessions.ocrDetBackend !== "webgpu" &&
-        sessions.ocrRecBackend !== "webgpu" &&
-        sessions.grouperBackend !== "webgpu"
-      ) {
-        sessions.backend = "wasm";
-      }
-      return await fallback.session.run(feeds);
+      warnings.push(`webgpu_runtime_fallback_${name}:${reason.slice(0, 120)}`);
+      slot.fallback ??= this.replaceWithWasm(slot, current);
+      return (await slot.fallback).run(feeds);
+    } finally {
+      slot.runs.delete(run);
     }
   }
 
-  /**
-   * Releases active ONNX sessions to free GPU/WASM memory.
-   */
-  async dispose(): Promise<void> {
+  private async replaceWithWasm(slot: SessionSlot, previous: ort.InferenceSession): Promise<ort.InferenceSession> {
+    // Wait for raw GPU runs only. Their callers may themselves await this replacement.
+    await Promise.allSettled(slot.runs);
+    try {
+      const replacement = await this.createOrtSession(slot.bytes, "wasm");
+      slot.session = replacement.session;
+      slot.backend = replacement.backend;
+      return replacement.session;
+    } catch (err) {
+      slot.session = null;
+      throw err;
+    } finally {
+      await releaseSessions([previous]);
+      slot.fallback = undefined;
+    }
+  }
+
+  private async releaseAfter(slices: Promise<PageSliceResult>[]): Promise<void> {
+    await Promise.allSettled(slices);
     if (!this.sessions) return;
-    const prev = this.sessions;
+    const slots = sessionSlots(this.sessions);
     this.sessions = null;
-    await Promise.allSettled([
-      prev.layout.release(),
-      prev.ocrDet.release(),
-      prev.ocrRec.release(),
-      prev.grouper?.release() ?? Promise.resolve(),
-    ]);
+    await releaseSessions(slots.flatMap((slot) => slot.session ? [slot.session] : []));
+  }
+
+  /** Drain all previously admitted slices and release their sessions. */
+  dispose(): Promise<void> {
+    this.pending = undefined;
+    const earlier = [...this.activeSlices];
+    this.lifecycle = this.lifecycle.then(() => this.releaseAfter(earlier));
+    return this.lifecycle;
   }
 
   /**
@@ -397,6 +420,7 @@ export class ExamSliceRuntime {
     image: RgbaImage,
     options: ImageSliceRunOptions = {},
   ): Promise<PageSliceResult> {
+    validateRgbaImage(image);
     if (this.mode === "pro") {
       if (!isProCloudConfigured(this.pro)) {
         throw new Error('ExamSlice `mode: "pro"` requires `pro: { apiKey }`');
@@ -422,29 +446,31 @@ export class ExamSliceRuntime {
       return proRes;
     }
 
-    const stageTimings: StageTiming[] = [];
-    const warnings: string[] = [];
-
-    const tInit0 = performance.now();
-    const backendUsed = await this.initModels({
-      preferredBackend: options.preferredBackend,
-      onProgress: options.onProgress,
-    });
-    stageTimings.push({
-      stage: "init_models",
-      durationMs: Math.round((performance.now() - tInit0) * 100) / 100,
-    });
-
-    const sessions = this.sessions;
-    if (!sessions) {
-      throw new Error("ExamSlice ONNX sessions failed to initialize");
+    const start = performance.now();
+    const run = this.acquireSessions(options).then((sessions) => this.sliceLocal(image, options, sessions, start));
+    this.activeSlices.add(run);
+    try {
+      return await run;
+    } finally {
+      this.activeSlices.delete(run);
     }
+  }
+
+  private async sliceLocal(
+    image: RgbaImage, options: ImageSliceRunOptions, sessions: LoadedSessions, start: number,
+  ): Promise<PageSliceResult> {
+    const stageTimings: StageTiming[] = [{
+      stage: "init_models",
+      durationMs: Math.round((performance.now() - start) * 100) / 100,
+    }];
+    const warnings: string[] = [];
 
     // Stage 1: PP-DocLayout-Plus-L
     options.onProgress?.({ stage: "layout", message: "Running PP-DocLayout..." });
     const tLayout0 = performance.now();
     const layoutPrep = prepareDocLayoutTensor(image, 800);
     const layoutOut = await this.runWithWebGpuFallback(
+      sessions,
       "layout",
       {
         im_shape: new ort.Tensor("float32", layoutPrep.imShape, [1, 2]),
@@ -472,6 +498,7 @@ export class ExamSliceRuntime {
         image.width / Math.max(image.height, 1) >= 1.25 && image.width >= 1400 ? 1280 : 960;
       const detPrep = prepareOcrDetTensor(image, options.ocrDetMaxSide ?? defaultDetMaxSide);
       const detOut = await this.runWithWebGpuFallback(
+        sessions,
         "ocrDet",
         {
           x: new ort.Tensor("float32", detPrep.tensorData, detPrep.dims),
@@ -513,7 +540,7 @@ export class ExamSliceRuntime {
         }))
         .sort((a, b) => a.aspect - b.aspect);
 
-      const defaultBatch = backendUsed === "webgpu" ? 8 : 1;
+      const defaultBatch = sessions.ocrRec.backend === "webgpu" ? 8 : 1;
       const batchSize = Math.max(1, Math.min(16, options.ocrRecBatchSize ?? defaultBatch));
       const tRec0 = performance.now();
       const decodedByOrig = new Map<number, OcrLine>();
@@ -530,6 +557,7 @@ export class ExamSliceRuntime {
         });
 
         const recOut = await this.runWithWebGpuFallback(
+          sessions,
           "ocrRec",
           {
             x: new ort.Tensor("float32", batchPrep.tensorData, batchPrep.dims),
@@ -588,7 +616,7 @@ export class ExamSliceRuntime {
 
     options.onProgress?.({ stage: "group", message: "Grouping exam questions..." });
     const tOrder0 = performance.now();
-    const ordered = assignColumnsAndOrder(atomicBlocks, image.width);
+    let ordered = assignColumnsAndOrder(atomicBlocks, image.width);
     stageTimings.push({
       stage: "column_order",
       durationMs: Math.round((performance.now() - tOrder0) * 100) / 100,
@@ -614,6 +642,7 @@ export class ExamSliceRuntime {
           sessions.grouperVocab,
         );
         const gOut = await this.runWithWebGpuFallback(
+          sessions,
           "grouper",
           {
             block_types: new ort.Tensor("int64", feats.blockTypes, [1, feats.numBlocks]),
@@ -641,13 +670,24 @@ export class ExamSliceRuntime {
             attT.data,
             matT.data,
             ordT?.data instanceof Float32Array ? ordT.data : undefined,
+            { enableOcr: options.enableOcr },
           );
+          const accounted = new Set([
+            ...decodedTree.ignoredBlockIds,
+            ...flattenNodes(decodedTree.nodes).flatMap((node) => node.blockIds),
+          ]);
+          if (ordered.some((block) => !accounted.has(block.id))) {
+            throw new Error("Neural grouping omitted input blocks");
+          }
+          ordered = decodedTree.orderedBlocks;
           nodes = decodedTree.nodes;
           ignoredBlockIds = decodedTree.ignoredBlockIds;
           stageTimings.push({
             stage: "neural_grouper",
             durationMs: Math.round((performance.now() - tGroup0) * 100) / 100,
           });
+        } else {
+          throw new Error("Missing neural grouping outputs");
         }
       } catch (err) {
         warnings.push(
@@ -657,7 +697,7 @@ export class ExamSliceRuntime {
     }
 
     if (nodes.length === 0 && ignoredBlockIds.length === 0) {
-      const detRes = groupBlocksDeterministic(ordered);
+      const detRes = groupBlocksDeterministic(ordered, { enableOcr: options.enableOcr });
       nodes = detRes.nodes;
       ignoredBlockIds = detRes.ignoredBlockIds;
       stageTimings.push({
@@ -680,6 +720,7 @@ export class ExamSliceRuntime {
           imageDataUrl: options.imageDataUrl,
           atomicBlocks: ordered,
           draftNodes: nodes,
+          draftIgnoredBlockIds: ignoredBlockIds,
         });
         nodes = refined.nodes;
         ignoredBlockIds = refined.ignoredBlockIds;
@@ -705,7 +746,7 @@ export class ExamSliceRuntime {
       schemaVersion: "0.1.0",
       imageWidth: image.width,
       imageHeight: image.height,
-      backendUsed: sessions.backend,
+      backendUsed: effectiveBackend(sessions),
       atomicBlocks: ordered,
       ignoredBlockIds,
       nodes,
@@ -722,11 +763,22 @@ export class ExamSliceRuntime {
     input: PrecomputedPageInput,
     options: SliceOptions = {},
   ): Promise<PageSliceResult> {
+    validatePageSize(input.imageWidth, input.imageHeight);
+    const ids = new Set<string>();
+    const blocks = input.blocks.map((block) => {
+      if (typeof block.id !== "string" || !block.id.trim() || ids.has(block.id) ||
+          !Number.isFinite(block.confidence) || typeof block.text !== "string" ||
+          !GROUPER_BLOCK_TYPES.includes(block.blockType)) {
+        throw new Error("Invalid or duplicate precomputed block");
+      }
+      ids.add(block.id);
+      return { ...block, bbox: checkedPageBbox(block.bbox, input.imageWidth, input.imageHeight) };
+    });
     const backendUsed = await this.resolveBackend(options.preferredBackend);
     const stageTimings: StageTiming[] = [];
 
     const tOrder0 = performance.now();
-    const ordered = assignColumnsAndOrder(input.blocks, input.imageWidth);
+    const ordered = assignColumnsAndOrder(blocks, input.imageWidth);
     stageTimings.push({
       stage: "column_order",
       durationMs: Math.round((performance.now() - tOrder0) * 100) / 100,

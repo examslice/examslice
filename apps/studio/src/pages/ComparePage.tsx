@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useClipboard } from "../useClipboard.js";
 import { Link } from "react-router-dom";
 import { AlertTriangle, ArrowRight, Check, Copy, Mail, MessageCircle, Sparkles, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -213,6 +213,7 @@ function MatrixCell({
   if (typeof value === "boolean") {
     return value ? (
       <span
+        role="img"
         className={
           accent
             ? "inline-flex size-6 items-center justify-center rounded-full bg-primary/12 text-primary"
@@ -224,6 +225,7 @@ function MatrixCell({
       </span>
     ) : (
       <span
+        role="img"
         className="inline-flex size-6 items-center justify-center rounded-full bg-muted text-muted-foreground/55"
         aria-label="Not included"
       >
@@ -240,17 +242,7 @@ function MatrixCell({
 
 export function ComparePage() {
   const { locale, copy, localizedPath } = useStudio();
-  const [emailCopied, setEmailCopied] = useState(false);
-
-  const handleCopyEmail = async () => {
-    try {
-      await navigator.clipboard.writeText("ooxpage@gmail.com");
-      setEmailCopied(true);
-      window.setTimeout(() => setEmailCopied(false), 1600);
-    } catch {
-      // ignore clipboard errors
-    }
-  };
+  const clipboard = useClipboard();
 
   return (
     <div className="mx-auto max-w-[1040px] px-4 py-10 sm:px-6 space-y-8">
@@ -531,10 +523,10 @@ export function ComparePage() {
                   type="button"
                   size="xs"
                   variant="outline"
-                  onClick={() => void handleCopyEmail()}
+                  onClick={() => void clipboard.write("ooxpage@gmail.com")}
                   className="h-7 flex-1 rounded-full px-3 sm:flex-initial"
                 >
-                  {emailCopied ? (
+                  {clipboard.status === "copied" ? (
                     <>
                       <Check className="size-3 text-emerald-600" />
                       {copy.copied}
@@ -542,7 +534,7 @@ export function ComparePage() {
                   ) : (
                     <>
                       <Copy className="size-3" />
-                      {copy.copyCode}
+                      {clipboard.status === "failed" ? copy.copyFailed : copy.copyCode}
                     </>
                   )}
                 </Button>

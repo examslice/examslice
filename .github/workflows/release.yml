@@ -7,36 +7,42 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Run pnpm publish --dry-run without uploading to npm"
+        description: "Verify and preview packages without publishing (uncheck only on a release tag)"
         type: boolean
-        default: false
+        default: true
 
 permissions:
-  contents: write
-  id-token: write
+  contents: read
 
 concurrency:
   group: release
   cancel-in-progress: false
 
 jobs:
-  publish:
+  verify:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          fetch-depth: 0
+          persist-credentials: false
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-          registry-url: "https://registry.npmjs.org"
           cache: pnpm
+
+      - name: Require a matching version tag for publication
+        if: github.event_name == 'push' || inputs.dry_run == false
+        run: |
+          version="$(node -p "require('./packages/examslice/package.json').version")"
+          if [[ "$GITHUB_REF" != "refs/tags/v$version" ]]; then
+            echo "::error::Publication requires the release tag v$version"
+            exit 1
+          fi
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -47,56 +53,77 @@ jobs:
           pnpm test
           pnpm build
 
-      - name: Verify tag matches package version
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Pack and preview releases
         run: |
-          TAG_VER="${GITHUB_REF_NAME#v}"
-          PKG_VER="$(node -p "require('./packages/examslice/package.json').version")"
-          echo "Tag version: ${TAG_VER}, package version: ${PKG_VER}"
-          if [ "${TAG_VER}" != "${PKG_VER}" ]; then
-            echo "::error::Git tag v${TAG_VER} does not match packages/examslice/package.json version (${PKG_VER})"
-            exit 1
-          fi
+          mkdir -p "$RUNNER_TEMP/releases"
+          for pkg in core webgpu examslice; do
+            archive="$RUNNER_TEMP/releases/$pkg.tgz"
+            pnpm --dir "packages/$pkg" pack --out "$archive"
+            npm publish "$archive" --access public --ignore-scripts --dry-run
+          done
 
-      - name: Publish packages to npm (topological & idempotent)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: github.event_name == 'push' || inputs.dry_run == false
+        with:
+          name: releases
+          path: ${{ runner.temp }}/releases/*.tgz
+          if-no-files-found: error
+
+  publish:
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.dry_run == false)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: releases
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Preflight all versions before publishing in dependency order
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           IS_PRIVATE: ${{ github.event.repository.private }}
-          DRY_RUN: ${{ inputs.dry_run || false }}
+        shell: bash
         run: |
-          PROVENANCE_FLAG=""
-          if [ "${IS_PRIVATE}" != "true" ]; then
-            PROVENANCE_FLAG="--provenance"
-          fi
-
-          DRY_FLAG=""
-          if [ "${DRY_RUN}" = "true" ]; then
-            DRY_FLAG="--dry-run"
-          fi
-
-          for pkg_dir in packages/core packages/webgpu packages/examslice; do
-            PKG_NAME="$(node -p "require('./${pkg_dir}/package.json').name")"
-            PKG_VER="$(node -p "require('./${pkg_dir}/package.json').version")"
-
-            PUBLISHED_VER="$(npm view "${PKG_NAME}@${PKG_VER}" version 2>/dev/null || true)"
-            if [ "${DRY_RUN}" != "true" ] && [ "${PUBLISHED_VER}" = "${PKG_VER}" ]; then
-              echo "Skipping ${PKG_NAME}@${PKG_VER} (already published)"
-              continue
-            fi
-
-            if [ "${DRY_RUN}" != "true" ] && [ -z "${NODE_AUTH_TOKEN}" ]; then
-              echo "::error::Missing NPM_TOKEN repository secret. Add an npm token under Settings -> Secrets and variables -> Actions."
+          set -euo pipefail
+          pending=()
+          for archive in core.tgz webgpu.tgz examslice.tgz; do
+            manifest="$(tar -xOf "$archive" package/package.json)"
+            name="$(printf '%s' "$manifest" | jq -er .name)"
+            version="$(printf '%s' "$manifest" | jq -er .version)"
+            spec="$name@$version"
+            errors="$RUNNER_TEMP/npm-view.log"
+            if found="$(npm view "$spec" version --fetch-retries=2 2>"$errors")"; then
+              if [[ "$found" != "$version" ]]; then
+                echo "::error::Unexpected registry response for $spec"
+                exit 1
+              fi
+              echo "Skipping $spec (already published)"
+            elif grep -Eq '^npm (error|ERR!) code E404$' "$errors"; then
+              pending+=("$archive")
+            else
+              cat "$errors" >&2
+              echo "::error::Could not verify $spec on npm"
               exit 1
             fi
+          done
 
-            echo "Publishing ${PKG_NAME}@${PKG_VER}..."
-            pnpm --dir "${pkg_dir}" publish --access public --no-git-checks ${PROVENANCE_FLAG} ${DRY_FLAG}
-            sleep 5
+          flags=(--access public --ignore-scripts)
+          if [[ "$IS_PRIVATE" != true ]]; then flags+=(--provenance); fi
+          for archive in "${pending[@]}"; do
+            : "${NODE_AUTH_TOKEN:?Missing NPM_TOKEN repository secret}"
+            npm publish "$archive" "${flags[@]}"
           done
 
       - name: Create GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           generate_release_notes: true
           draft: false

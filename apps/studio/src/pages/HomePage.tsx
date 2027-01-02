@@ -1,11 +1,15 @@
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, BookOpen, Cpu, GitBranch, Layers, Lock, Sparkles, Zap } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { CodeBlock } from "../components/CodeBlock.js";
 import { HeroSliceShowcase } from "../components/HeroSliceShowcase.js";
 import { useStudio } from "../context/StudioContext.js";
+
+const CodeBlock = lazy(async () => ({
+  default: (await import("../components/CodeBlock.js")).CodeBlock,
+}));
 
 const MINI_SNIPPET = `import { createExamSlicer } from "examslice";
 
@@ -19,6 +23,29 @@ console.log(result.nodes); // Section -> Question -> Sub-Question -> Figure`;
 
 export function HomePage() {
   const { locale, copy, localizedPath } = useStudio();
+
+  const snippetRef = useRef<HTMLDivElement>(null);
+  const [showCode, setShowCode] = useState(false);
+  useEffect(() => {
+    const element = snippetRef.current;
+    if (!element || !("IntersectionObserver" in window)) {
+      setShowCode(true);
+      return;
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry?.isIntersecting) return;
+      setShowCode(true);
+      observer.disconnect();
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  const plainCode = (
+    <pre className="overflow-x-auto rounded-xl bg-[#0b1120] px-4 py-9 font-mono text-xs leading-[1.65] text-slate-100">
+      {MINI_SNIPPET}
+    </pre>
+  );
 
   const pillars = [
     {
@@ -138,25 +165,29 @@ export function HomePage() {
               ))}
             </div>
 
-            <div className="min-w-0 lg:col-span-7">
-              <CodeBlock
-                code={MINI_SNIPPET}
-                language="typescript"
-                filename="slice.ts"
-                headerRight={
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    asChild
-                    className="h-6 px-2 text-[11px] text-slate-300 hover:bg-slate-800 hover:text-white"
-                  >
-                    <Link to={localizedPath("/docs")}>
-                      {locale === "zh" ? "文档" : "Docs"}
-                      <ArrowRight className="size-3" />
-                    </Link>
-                  </Button>
-                }
-              />
+            <div ref={snippetRef} className="min-w-0 lg:col-span-7">
+              {showCode ? (
+                <Suspense fallback={plainCode}>
+                  <CodeBlock
+                    code={MINI_SNIPPET}
+                    language="typescript"
+                    filename="slice.ts"
+                    headerRight={
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        asChild
+                        className="h-6 px-2 text-[11px] text-slate-300 hover:bg-slate-800 hover:text-white"
+                      >
+                        <Link to={localizedPath("/docs")}>
+                          {locale === "zh" ? "文档" : "Docs"}
+                          <ArrowRight className="size-3" />
+                        </Link>
+                      </Button>
+                    }
+                  />
+                </Suspense>
+              ) : plainCode}
             </div>
           </div>
         </div>

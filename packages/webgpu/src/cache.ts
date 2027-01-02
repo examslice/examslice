@@ -31,17 +31,24 @@ export class MemoryModelCache implements ModelCache {
  */
 export class OpfsModelCache implements ModelCache {
   private readonly dirName: string;
+  private unavailable = false;
 
   constructor(dirName = "examslice-models") {
     this.dirName = dirName;
   }
 
   private async getDir(): Promise<FileSystemDirectoryHandle | null> {
-    if (typeof navigator === "undefined" || !navigator.storage?.getDirectory) {
+    if (this.unavailable || typeof navigator === "undefined" || !navigator.storage?.getDirectory) {
       return null;
     }
-    const root = await navigator.storage.getDirectory();
-    return root.getDirectoryHandle(this.dirName, { create: true });
+    try {
+      const root = await navigator.storage.getDirectory();
+      return await root.getDirectoryHandle(this.dirName, { create: true });
+    } catch {
+      if (!this.unavailable) console.warn("ExamSlice OPFS unavailable, continuing without persistence");
+      this.unavailable = true;
+      return null;
+    }
   }
 
   async get(key: string): Promise<Uint8Array | null> {

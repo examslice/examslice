@@ -1,118 +1,144 @@
-import type { PageSliceResult } from "examslice";
 import type {
   ImageSliceRunOptions,
+  PageSliceResult,
   SliceProgressEvent,
-  WebGpuRuntimeConfig,
 } from "examslice";
 import type { WorkerRequest, WorkerResponse } from "examslice/worker";
+
+type ProgressHandler = (event: SliceProgressEvent) => void;
+type Reply = Extract<WorkerResponse, { type: "ready" | "result" }>;
+
+interface PendingRequest {
+  expected: Reply["type"];
+  resolve: (message: Reply) => void;
+  reject: (error: Error) => void;
+  onProgress?: ProgressHandler;
+}
 
 export class StudioWorkerClient {
   private worker: Worker | null = null;
   private reqCounter = 0;
+  private pending = new Map<number, PendingRequest>();
+  private initialization: { key: string; promise: Promise<string> } | null = null;
 
-  private ensureWorker(): Worker {
-    if (!this.worker) {
-      this.worker = new Worker(new URL("./slicer.worker.ts", import.meta.url), {
-        type: "module",
-      });
+  private onMessage = ({ data }: MessageEvent<WorkerResponse>) => {
+    if (data.type === "error" && !data.id) {
+      this.reset(new Error(data.message));
+      return;
     }
-    return this.worker;
+    const id = Number(data.id);
+    const request = this.pending.get(id);
+    if (!request) return;
+    if (data.type === "progress") {
+      request.onProgress?.(data.event);
+      return;
+    }
+    if (data.type === "error" || data.type === "disposed") {
+      this.reset(new Error(data.type === "error" ? data.message : "Worker disposed"));
+      return;
+    }
+    if (data.type !== request.expected) {
+      this.reset(new Error(`Expected worker response: ${request.expected}`));
+      return;
+    }
+    this.pending.delete(id);
+    request.resolve(data);
+  };
+
+  private onError = (event: ErrorEvent) => {
+    this.reset(new Error(event.message || "ExamSlice worker crashed"));
+  };
+
+  private onMessageError = () => {
+    this.reset(new Error("ExamSlice worker message deserialization error"));
+  };
+
+  private reset(error: Error): void {
+    const worker = this.worker;
+    this.worker = null;
+    this.initialization = null;
+    for (const request of this.pending.values()) request.reject(error);
+    this.pending.clear();
+    if (worker) {
+      worker.removeEventListener("message", this.onMessage);
+      worker.removeEventListener("error", this.onError);
+      worker.removeEventListener("messageerror", this.onMessageError);
+      worker.terminate();
+    }
   }
 
-  async init(
-    config: Omit<WebGpuRuntimeConfig, "cache" | "fetchFn">,
-    onProgress?: (event: SliceProgressEvent) => void,
-  ): Promise<string> {
-    const worker = this.ensureWorker();
-    const id = `req_${++this.reqCounter}`;
+  private request(
+    message: WorkerRequest,
+    onProgress?: ProgressHandler,
+    transfer: Transferable[] = [],
+  ): Promise<Reply> {
     return new Promise((resolve, reject) => {
-      const cleanup = () => {
-        worker.removeEventListener("message", handler);
-        worker.removeEventListener("error", onErr);
-        worker.removeEventListener("messageerror", onMsgErr);
-      };
-      const onErr = (ev: ErrorEvent) => {
-        cleanup();
-        reject(new Error(ev.message || "ExamSlice worker crashed"));
-      };
-      const onMsgErr = () => {
-        cleanup();
-        reject(new Error("ExamSlice worker message deserialization error"));
-      };
-      const handler = (ev: MessageEvent<WorkerResponse>) => {
-        const msg = ev.data;
-        if (msg.id !== id) return;
-        if (msg.type === "progress") {
-          onProgress?.(msg.event);
-        } else if (msg.type === "ready") {
-          cleanup();
-          resolve(msg.backend);
-        } else if (msg.type === "error") {
-          cleanup();
-          reject(new Error(msg.message));
+      this.pending.set(Number(message.id), {
+        expected: message.type === "init" ? "ready" : "result",
+        resolve,
+        reject,
+        onProgress,
+      });
+      try {
+        if (!this.worker) {
+          this.worker = new Worker(new URL("./slicer.worker.ts", import.meta.url), {
+            type: "module",
+          });
+          this.worker.addEventListener("message", this.onMessage);
+          this.worker.addEventListener("error", this.onError);
+          this.worker.addEventListener("messageerror", this.onMessageError);
         }
-      };
-      worker.addEventListener("message", handler);
-      worker.addEventListener("error", onErr);
-      worker.addEventListener("messageerror", onMsgErr);
-      const req: WorkerRequest = { id, type: "init", config };
-      worker.postMessage(req);
+        this.worker.postMessage(message, transfer);
+      } catch (error) {
+        this.reset(error instanceof Error ? error : new Error(String(error)));
+      }
     });
+  }
+
+  init(
+    config: Extract<WorkerRequest, { type: "init" }>["config"],
+    onProgress?: ProgressHandler,
+  ): Promise<string> {
+    const key = JSON.stringify([
+      config.mirror, config.modelBaseUrl, config.preferredBackend, config.verifySha256,
+      config.wasmPaths, config.wasmNumThreads, config.mode,
+    ]);
+    if (this.initialization?.key === key) return this.initialization.promise;
+    if (this.initialization) this.dispose();
+
+    const promise = this.request(
+      { id: String(++this.reqCounter), type: "init", config },
+      onProgress,
+    ).then((reply) => {
+      if (reply.type !== "ready") throw new Error("Expected worker readiness");
+      return reply.backend;
+    });
+    // Construction and posting can fail synchronously and reset the worker.
+    if (this.worker) this.initialization = { key, promise };
+    return promise;
   }
 
   async sliceImageData(
     imageData: ImageData,
     options: Omit<ImageSliceRunOptions, "onProgress"> = {},
-    onProgress?: (event: SliceProgressEvent) => void,
+    onProgress?: ProgressHandler,
   ): Promise<PageSliceResult> {
-    const worker = this.ensureWorker();
-    const id = `req_${++this.reqCounter}`;
-    const copy = new Uint8ClampedArray(imageData.data.length);
-    copy.set(imageData.data);
-    const buffer = copy.buffer;
-
-    return new Promise((resolve, reject) => {
-      const cleanup = () => {
-        worker.removeEventListener("message", handler);
-        worker.removeEventListener("error", onErr);
-        worker.removeEventListener("messageerror", onMsgErr);
-      };
-      const onErr = (ev: ErrorEvent) => {
-        cleanup();
-        reject(new Error(ev.message || "ExamSlice worker crashed"));
-      };
-      const onMsgErr = () => {
-        cleanup();
-        reject(new Error("ExamSlice worker message deserialization error"));
-      };
-      const handler = (ev: MessageEvent<WorkerResponse>) => {
-        const msg = ev.data;
-        if (msg.id !== id) return;
-        if (msg.type === "progress") {
-          onProgress?.(msg.event);
-        } else if (msg.type === "result") {
-          cleanup();
-          resolve(msg.result);
-        } else if (msg.type === "error") {
-          cleanup();
-          reject(new Error(msg.message));
-        }
-      };
-      worker.addEventListener("message", handler);
-      worker.addEventListener("error", onErr);
-      worker.addEventListener("messageerror", onMsgErr);
-      const req: WorkerRequest = {
-        id,
+    const buffer = imageData.data.slice().buffer;
+    const reply = await this.request(
+      {
+        id: String(++this.reqCounter),
         type: "sliceImage",
         image: { width: imageData.width, height: imageData.height, buffer },
         options,
-      };
-      worker.postMessage(req, [buffer]);
-    });
+      },
+      onProgress,
+      [buffer],
+    );
+    if (reply.type !== "result") throw new Error("Expected worker slice result");
+    return reply.result;
   }
 
   dispose(): void {
-    this.worker?.terminate();
-    this.worker = null;
+    this.reset(new Error("ExamSlice worker disposed"));
   }
 }

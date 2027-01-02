@@ -1,4 +1,4 @@
-import { clampBbox, type BBox } from "@examslice/core";
+import { clampBbox, validatePageSize, type BBox } from "@examslice/core";
 
 export interface DbBoxCandidate {
   bbox: BBox;
@@ -27,6 +27,11 @@ export function decodeOcrDetHeatmap(
   origHeight: number,
   options: DbPostProcessOptions = {},
 ): DbBoxCandidate[] {
+  validatePageSize(mapWidth, mapHeight);
+  validatePageSize(origWidth, origHeight);
+  if (![scaleX, scaleY].every((v) => Number.isFinite(v) && v > 0)) {
+    throw new RangeError("Invalid OCR scales");
+  }
   const thresh = options.binarizeThreshold ?? 0.3;
   const boxThresh = options.boxThreshold ?? 0.52;
   const minPx = options.minBoxPixels ?? 10;
@@ -34,12 +39,14 @@ export function decodeOcrDetHeatmap(
   const maxCandidates = options.maxCandidates ?? 600;
 
   const total = mapWidth * mapHeight;
+  if (probMap.length < total) throw new RangeError("Truncated OCR heatmap");
+  const active = (i: number) => Number.isFinite(probMap[i]) && probMap[i]! > thresh;
   const visited = new Uint8Array(total);
   const queue = new Int32Array(total);
   const candidates: DbBoxCandidate[] = [];
 
   for (let idx = 0; idx < total; idx += 1) {
-    if (visited[idx] || (probMap[idx] ?? 0) <= thresh) {
+    if (visited[idx] || !active(idx)) {
       continue;
     }
 
@@ -68,28 +75,28 @@ export function decodeOcrDetHeatmap(
 
       if (cx > 0) {
         const left = cur - 1;
-        if (!visited[left] && (probMap[left] ?? 0) > thresh) {
+        if (!visited[left] && active(left)) {
           visited[left] = 1;
           queue[tail++] = left;
         }
       }
       if (cx + 1 < mapWidth) {
         const right = cur + 1;
-        if (!visited[right] && (probMap[right] ?? 0) > thresh) {
+        if (!visited[right] && active(right)) {
           visited[right] = 1;
           queue[tail++] = right;
         }
       }
       if (cy > 0) {
         const up = cur - mapWidth;
-        if (!visited[up] && (probMap[up] ?? 0) > thresh) {
+        if (!visited[up] && active(up)) {
           visited[up] = 1;
           queue[tail++] = up;
         }
       }
       if (cy + 1 < mapHeight) {
         const down = cur + mapWidth;
-        if (!visited[down] && (probMap[down] ?? 0) > thresh) {
+        if (!visited[down] && active(down)) {
           visited[down] = 1;
           queue[tail++] = down;
         }
@@ -102,7 +109,7 @@ export function decodeOcrDetHeatmap(
     if (bw < 3 || bh < 3) continue;
 
     const meanScore = scoreSum / count;
-    if (meanScore < boxThresh) continue;
+    if (!Number.isFinite(meanScore) || meanScore < boxThresh) continue;
 
     // Approximate DBNet polygon unclip distance: d = area * unclipRatio / perimeter
     const area = bw * bh;
@@ -114,6 +121,7 @@ export function decodeOcrDetHeatmap(
     const x2 = (maxX + 1 + pad) * scaleX;
     const y2 = (maxY + 1 + pad) * scaleY;
 
+    if (![x1, y1, x2, y2].every(Number.isFinite)) continue;
     const clamped = clampBbox([x1, y1, x2, y2], origWidth, origHeight);
     if (clamped[2] - clamped[0] >= 6 && clamped[3] - clamped[1] >= 6) {
       candidates.push({
@@ -162,10 +170,10 @@ export function decodeCtcGreedy(
   for (let t = 0; t < timeSteps; t += 1) {
     const offset = t * vocabSize;
     let bestIdx = 0;
-    let bestVal = logits[offset] ?? -Infinity;
-    for (let c = 1; c < vocabSize; c += 1) {
+    let bestVal = -Infinity;
+    for (let c = 0; c < vocabSize; c += 1) {
       const v = logits[offset + c] ?? -Infinity;
-      if (v > bestVal) {
+      if (Number.isFinite(v) && v > bestVal) {
         bestVal = v;
         bestIdx = c;
       }

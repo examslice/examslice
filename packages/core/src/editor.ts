@@ -1,4 +1,4 @@
-import { clampBbox, unionBboxes } from "./geometry.js";
+import { checkedPageBbox, unionBboxes } from "./geometry.js";
 import type { BBox, QuestionNode } from "./types.js";
 
 /**
@@ -49,9 +49,12 @@ export function updateNodeBbox(
   pageHeight: number,
   boxIndex = 0,
 ): QuestionNode[] {
-  const clamped = clampBbox(nextBbox, pageWidth, pageHeight);
+  const clamped = checkedPageBbox(nextBbox, pageWidth, pageHeight);
   return nodes.map((node) => {
     if (node.id === nodeId) {
+      if (!Number.isInteger(boxIndex) || boxIndex < 0 || boxIndex >= node.bboxes.length) {
+        throw new RangeError("Invalid bounding box fragment index");
+      }
       const nextBoxes = [...node.bboxes];
       nextBoxes[boxIndex] = clamped;
       return {
@@ -67,6 +70,17 @@ export function updateNodeBbox(
     }
     return node;
   });
+}
+
+function cleanReferences(nodes: QuestionNode[], replacements = new Map<string, string>()): QuestionNode[] {
+  const ids = new Set(flattenNodes(nodes).map((node) => node.id));
+  const clean = (node: QuestionNode): QuestionNode => ({
+    ...node,
+    sharedRefIds: [...new Set(node.sharedRefIds.map((id) => replacements.get(id) ?? id))]
+      .filter((id) => id !== node.id && ids.has(id)),
+    children: node.children.map(clean),
+  });
+  return nodes.map(clean);
 }
 
 /**
@@ -88,41 +102,52 @@ export function mergeQuestionNodes(
     return [...nodes];
   }
 
-  const allBoxes = targets.flatMap((n) => n.bboxes);
-  const mergedBbox = unionBboxes(allBoxes);
+  // A question often aggregates its children's blocks already. Consume each
+  // selected subtree once and lift surviving children to the merged node.
+  const children: QuestionNode[] = [];
+  const prune = (list: readonly QuestionNode[]): QuestionNode[] =>
+    list.flatMap((node) => {
+      const remaining = prune(node.children);
+      return idSet.has(node.id) ? remaining : [{ ...node, children: remaining }];
+    });
+  const roots = (list: readonly QuestionNode[]): QuestionNode[] =>
+    list.flatMap((node) => idSet.has(node.id) ? [node] : roots(node.children));
+  for (const root of roots(nodes)) children.push(...prune(root.children));
+
+  const blockIds = new Set<string>();
+  const texts = new Set<string>();
+  const seenLines = new Set<string>();
+  for (const node of targets) {
+    if (!node.blockIds.length || node.blockIds.some((id) => !blockIds.has(id))) {
+      const overlapping = node.blockIds.some((id) => blockIds.has(id));
+      const lines = node.text.trim().split("\n");
+      const text = overlapping ? lines.filter((line) => !seenLines.has(line)).join("\n") : node.text.trim();
+      if (text) texts.add(text);
+      for (const line of lines) seenLines.add(line);
+    }
+    for (const id of node.blockIds) blockIds.add(id);
+  }
+  const mergedBbox = unionBboxes(targets.flatMap((n) => n.bboxes));
   const combined: QuestionNode = {
     ...first,
     nodeType: "question",
-    blockIds: targets.flatMap((n) => n.blockIds),
-    sharedRefIds: Array.from(new Set(targets.flatMap((n) => n.sharedRefIds))),
+    blockIds: [...blockIds],
+    sharedRefIds: targets.flatMap((n) => n.sharedRefIds),
     bboxes: mergedBbox ? [mergedBbox] : [],
-    figureBboxes: targets.flatMap((n) => n.figureBboxes),
-    text: targets
-      .map((n) => n.text.trim())
-      .filter(Boolean)
-      .join("\n"),
-    children: targets.flatMap((n) => n.children.filter((c) => !idSet.has(c.id))),
+    figureBboxes: [...new Map(targets.flatMap((n) =>
+      n.figureBboxes.map((box) => [box.join(","), box] as const))).values()],
+    text: [...texts].join("\n"),
+    children,
   };
 
-  let inserted = false;
-  const transform = (list: readonly QuestionNode[]): QuestionNode[] => {
-    const out: QuestionNode[] = [];
-    for (const node of list) {
-      if (idSet.has(node.id)) {
-        if (!inserted) {
-          out.push(combined);
-          inserted = true;
-        }
-        continue;
-      }
-      out.push(
-        node.children.length > 0 ? { ...node, children: transform(node.children) } : node,
-      );
-    }
-    return out;
-  };
+  const transform = (list: readonly QuestionNode[]): QuestionNode[] =>
+    list.flatMap((node) => {
+      if (node === first) return [combined];
+      if (idSet.has(node.id)) return [];
+      return [{ ...node, children: transform(node.children) }];
+    });
 
-  return transform(nodes);
+  return cleanReferences(transform(nodes), new Map(targets.map((node) => [node.id, first.id])));
 }
 
 /**
@@ -132,16 +157,10 @@ export function deleteQuestionNode(
   nodes: readonly QuestionNode[],
   nodeId: string,
 ): QuestionNode[] {
-  const out: QuestionNode[] = [];
-  for (const node of nodes) {
-    if (node.id === nodeId) continue;
-    out.push(
-      node.children.length > 0
-        ? { ...node, children: deleteQuestionNode(node.children, nodeId) }
-        : node,
-    );
-  }
-  return out;
+  const remove = (list: readonly QuestionNode[]): QuestionNode[] =>
+    list.filter((node) => node.id !== nodeId)
+      .map((node) => ({ ...node, children: remove(node.children) }));
+  return cleanReferences(remove(nodes));
 }
 
 /**
@@ -155,7 +174,7 @@ export function addManualQuestionNode(
 ): QuestionNode[] {
   const nextNum = countQuestions(nodes) + 1;
   const id = `Q_manual_${Date.now().toString(36)}_${nextNum}`;
-  const clamped = clampBbox(bbox, pageWidth, pageHeight);
+  const clamped = checkedPageBbox(bbox, pageWidth, pageHeight);
   return [
     ...nodes,
     {

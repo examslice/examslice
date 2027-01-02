@@ -1,4 +1,8 @@
-import type { AtomicBlock, BBox, PageSliceResult, QuestionNode } from "@examslice/core";
+import {
+  isValidBbox, validatePageSize, type AtomicBlock, type BBox, type PageSliceResult, type QuestionNode,
+} from "@examslice/core";
+import { GROUPER_BLOCK_TYPES } from "./grouper.js";
+import { readBoundedJson } from "./response.js";
 
 export interface ProCloudConfig {
   /**
@@ -7,6 +11,7 @@ export interface ProCloudConfig {
   endpointUrl?: string;
   apiKey: string;
   timeoutMs?: number;
+  maxResponseBytes?: number;
 }
 
 export interface ProSliceImagePayload {
@@ -22,18 +27,38 @@ export function isProCloudConfigured(config?: ProCloudConfig | null): config is 
   return Boolean(config && config.apiKey.trim().length > 0);
 }
 
-interface RawProResponse {
-  code?: number;
-  message?: string;
-  data?: {
-    imageWidth?: number;
-    imageHeight?: number;
-    atomicBlocks?: AtomicBlock[];
-    ignoredBlockIds?: string[];
-    nodes?: QuestionNode[];
-    warnings?: string[];
-    stageTimings?: Array<{ stage: string; durationMs: number }>;
-  };
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function strings(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((s) => typeof s === "string");
+}
+
+function box(value: unknown): value is BBox {
+  return Array.isArray(value) && value.length === 4 && isValidBbox(value as unknown as BBox);
+}
+
+function validBlock(value: unknown): value is AtomicBlock {
+  return record(value) && typeof value.id === "string" && !!value.id.trim() &&
+    GROUPER_BLOCK_TYPES.some((type) => type === value.blockType) &&
+    typeof value.text === "string" && Number.isFinite(value.confidence) && box(value.bbox) &&
+    (value.columnIndex === undefined || Number.isInteger(value.columnIndex)) &&
+    (value.readingOrder === undefined || Number.isInteger(value.readingOrder));
+}
+
+function validNodes(value: unknown, seen = new Set<string>(), depth = 0): value is QuestionNode[] {
+  return depth <= 32 && Array.isArray(value) && value.every((node: unknown) => {
+    if (!record(node) || typeof node.id !== "string" || !node.id.trim() || seen.has(node.id)) return false;
+    seen.add(node.id);
+    return (node.nodeType === "section" || node.nodeType === "material" ||
+            node.nodeType === "question" || node.nodeType === "sub_question") &&
+      typeof node.label === "string" && typeof node.text === "string" &&
+      strings(node.blockIds) && strings(node.sharedRefIds) &&
+      Array.isArray(node.bboxes) && node.bboxes.every(box) &&
+      Array.isArray(node.figureBboxes) && node.figureBboxes.every(box) &&
+      validNodes(node.children, seen, depth + 1);
+  });
 }
 
 /**
@@ -78,33 +103,26 @@ export class ProCloudClient {
         throw new Error(`ExamSlice Pro Cloud request failed (${resp.status} ${resp.statusText})`);
       }
 
-      const envelope = (await resp.json()) as RawProResponse;
-      if (typeof envelope.code === "number" && envelope.code !== 0) {
-        throw new Error(
-          `ExamSlice Pro Cloud error (${envelope.code}): ${envelope.message ?? "unknown"}`,
-        );
+      const envelope = await readBoundedJson(resp, controller.signal, this.config.maxResponseBytes);
+      if (!record(envelope) || envelope.code !== 0 || !record(envelope.data)) {
+        throw new Error("Invalid ExamSlice Pro Cloud response envelope");
       }
-
-      const data = envelope.data;
-      if (!data || !Array.isArray(data.nodes)) {
-        throw new Error("ExamSlice Pro Cloud response missing `data.nodes`");
+      const {
+        imageWidth = payload.imageWidth, imageHeight = payload.imageHeight,
+        nodes, atomicBlocks = [], ignoredBlockIds = [], stageTimings = [], warnings = [],
+      } = envelope.data;
+      if (typeof imageWidth !== "number" || typeof imageHeight !== "number" ||
+          !validNodes(nodes) || !Array.isArray(atomicBlocks) || !atomicBlocks.every(validBlock) ||
+          !strings(ignoredBlockIds) || !strings(warnings) || !Array.isArray(stageTimings) ||
+          !stageTimings.every((t) => record(t) && typeof t.stage === "string" &&
+            typeof t.durationMs === "number" && Number.isFinite(t.durationMs) && t.durationMs >= 0)) {
+        throw new Error("Invalid ExamSlice Pro Cloud page data");
       }
-
+      validatePageSize(imageWidth, imageHeight);
       return {
         schemaVersion: "0.1.0",
-        imageWidth: data.imageWidth ?? payload.imageWidth,
-        imageHeight: data.imageHeight ?? payload.imageHeight,
-        backendUsed: "webgpu",
-        atomicBlocks: Array.isArray(data.atomicBlocks) ? data.atomicBlocks : [],
-        ignoredBlockIds: Array.isArray(data.ignoredBlockIds) ? data.ignoredBlockIds : [],
-        nodes: data.nodes.map((n) => ({
-          ...n,
-          bboxes: (n.bboxes ?? []) as BBox[],
-          figureBboxes: (n.figureBboxes ?? []) as BBox[],
-          children: n.children ?? [],
-        })),
-        stageTimings: Array.isArray(data.stageTimings) ? data.stageTimings : [],
-        warnings: Array.isArray(data.warnings) ? data.warnings : [],
+        imageWidth, imageHeight, backendUsed: "webgpu",
+        atomicBlocks, ignoredBlockIds, nodes, stageTimings, warnings,
       };
     } finally {
       clearTimeout(timer);

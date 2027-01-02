@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
+import { useClipboard } from "../useClipboard.js";
 import { Highlight, type Language, type PrismTheme } from "prism-react-renderer";
 import { Check, Copy as CopyIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -79,20 +80,10 @@ export function CodeBlock({
   framed = true,
 }: CodeBlockProps) {
   const { copy } = useStudio();
-  const [copied, setCopied] = useState(false);
+  const clipboard = useClipboard();
 
   const trimmed = code.trimEnd();
   const langLabel = LANG_BADGE[language] ?? language.toUpperCase();
-
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(trimmed);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // Clipboard unavailable
-    }
-  };
 
   return (
     <div
@@ -124,10 +115,10 @@ export function CodeBlock({
             type="button"
             variant="ghost"
             size="xs"
-            onClick={() => void handleCopy()}
+            onClick={() => void clipboard.write(trimmed)}
             className="h-6 px-2 text-[11px] text-slate-300 hover:bg-slate-800 hover:text-white"
           >
-            {copied ? (
+            {clipboard.status === "copied" ? (
               <>
                 <Check className="size-3 text-emerald-400" />
                 {copy.copied}
@@ -135,7 +126,7 @@ export function CodeBlock({
             ) : (
               <>
                 <CopyIcon className="size-3" />
-                {copy.copyCode}
+                {clipboard.status === "failed" ? copy.copyFailed : copy.copyCode}
               </>
             )}
           </Button>

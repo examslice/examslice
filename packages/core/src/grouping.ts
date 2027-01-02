@@ -1,4 +1,4 @@
-import { unionBboxes } from "./geometry.js";
+import { isValidBbox, unionBboxes } from "./geometry.js";
 import type { AtomicBlock, BBox, QuestionNode } from "./types.js";
 
 /**
@@ -11,8 +11,11 @@ const TOP_LEVEL_ARABIC_Q_RE =
  * Matches standard top-level exam section headers (`一、选择题`, `第Ⅰ卷`) for the
  * lightweight deterministic fallback when the neural ONNX grouper is disabled.
  */
-const SECTION_HEADER_RE =
-  /^\s*(?:[一二三四五六七八九十]+[、.．]|第\s*[一二三四五六七八九十\d]+\s*[部分节大题])/;
+export const SECTION_HEADER_RE =
+  /^\s*(?:[一二三四五六七八九十]+\s*[、.．]|第\s*[一二三四五六七八九十\dⅠ-ⅫIVX]+\s*(?:部分|大题|节|卷)|Part\s+[IVX\dⅠ-Ⅻ]+(?![a-z\d])|Section\s+(?:[A-Z]|\d+)\b)/i;
+
+const NOTICE_INSTRUCTION_RE = /答题卡|填涂|不得|字迹|试卷共|答题前|考生务必|准考证|考试结束|请将答案/;
+const QUESTION_CUE_RE = /计算|已知|求解|求证|求值|解答|解方程|下列|如图|证明|[?？=＋+×÷]|\b(?:solve|calculate|find|what|which)\b/i;
 
 const CHOICE_OPTION_RE = /^\s*[A-H]\s*[.、．)）](?!\s*\d{1,2}\s*[.、．])/;
 const SUBQUESTION_RE = /^\s*(?:[（(]\s*(\d{1,3})\s*[)）]|([①②③④⑤⑥⑦⑧⑨⑩]))/;
@@ -21,8 +24,8 @@ const EXAM_PREAMBLE_CUE_RE =
   /(?:注意事项|考试时间|时间\s*[：:]\s*\d+|满分\s*[：:]?\s*\d+|卷面分|本试卷共|答题卡|准考证号|试卷类型|机密★|启用前|统一模拟考试|招生全国统一考试|期末|期中|联考|姓名[：:]|班级[：:]|考号[：:]|座位号|绝密★|请将答案|不得在草稿纸|考试结束后|(?:^|\s)评价(?:\s|$)|年级[上下]册)/;
 const BINDING_MARGIN_RE =
   /(?:密封线|弥封线|装订线|准考证号|考\s*号|学\s*号|班\s*级|姓\s*名|密\s*封|弥\s*封|装\s*订)/;
-const FIRST_SECTION_HEADING_RE =
-  /^\s*(?:一\s*[、.．]|第\s*[一1ⅠI]\s*[部分节卷大题]|Part\s+(?:I|1)\b|Section\s+(?:A|1)\b)/i;
+export const FIRST_SECTION_HEADING_RE =
+  /^\s*(?:一\s*[、.．]|第\s*[一1ⅠI]\s*(?:部分|大题|节|卷)|Part\s+(?:I|1)\b|Section\s+(?:A|1)\b)/i;
 
 export interface DeterministicGroupResult {
   nodes: QuestionNode[];
@@ -33,7 +36,7 @@ export interface DeterministicGroupResult {
  * Computes per-column union bounding boxes so cross-column questions produce
  * clean separate fragments (`[col0Box, col1Box]`) instead of one giant page-wide rectangle.
  */
-function buildPerColumnBboxes(blocks: readonly AtomicBlock[]): BBox[] {
+export function buildPerColumnBboxes(blocks: readonly AtomicBlock[]): BBox[] {
   const byCol = new Map<number, BBox[]>();
   for (const b of blocks) {
     const col = b.columnIndex ?? 0;
@@ -119,7 +122,11 @@ function extractSubQuestionChildren(
  */
 export function groupBlocksDeterministic(
   orderedBlocks: readonly AtomicBlock[],
+  options: { enableOcr?: boolean } = {},
 ): DeterministicGroupResult {
+  if (orderedBlocks.some((block) => !isValidBbox(block.bbox) || !Number.isFinite(block.confidence))) {
+    throw new RangeError("Invalid block geometry or confidence");
+  }
   const topNodes: QuestionNode[] = [];
   const ignoredBlockIds: string[] = [];
 
@@ -129,7 +136,7 @@ export function groupBlocksDeterministic(
   let qCounter = 0;
   let secCounter = 0;
   let seenSectionOrQuestion = false;
-  let inNoticePreamble = false;
+  let noticeLinesLeft = 0;
 
   const pushQuestionNode = (qNode: QuestionNode) => {
     if (currentSection) {
@@ -185,6 +192,10 @@ export function groupBlocksDeterministic(
     }
 
     const text = blk.text.trim();
+    if (options.enableOcr === false && !text && (blk.blockType === "title" || blk.blockType === "text")) {
+      flushQuestion();
+      seenSectionOrQuestion = true;
+    }
     const isChoice = CHOICE_OPTION_RE.test(text);
     const isSubq = SUBQUESTION_RE.test(text);
     const isGraphicBanner =
@@ -207,19 +218,27 @@ export function groupBlocksDeterministic(
         (firstSecBlock.columnIndex === undefined ||
           blk.columnIndex === undefined ||
           blk.columnIndex === firstSecBlock.columnIndex);
+      // Only a short run of ambiguous prose belongs to a notice. Numbered
+      // items start questions unless they explicitly describe exam rules.
+      const noticeLine = noticeLinesLeft > 0 && (
+        NOTICE_INSTRUCTION_RE.test(text) ||
+        (text.length < 180 && !TOP_LEVEL_ARABIC_Q_RE.test(text) && !QUESTION_CUE_RE.test(text))
+      );
       if (isSection) {
         seenSectionOrQuestion = true;
-        inNoticePreamble = false;
+        noticeLinesLeft = 0;
       } else if (
         aboveFirstSecSameCol ||
         (blk.blockType !== "figure" &&
           (EXAM_PREAMBLE_CUE_RE.test(text) ||
             /^\d+\.\d+(?:\.\d+)?\s+/.test(text) ||
             (blk.blockType === "title" && !TOP_LEVEL_ARABIC_Q_RE.test(text)) ||
-            (inNoticePreamble && text.length < 180)))
+            noticeLine))
       ) {
         if (/注意事项/.test(text)) {
-          inNoticePreamble = true;
+          noticeLinesLeft = 6;
+        } else if (noticeLinesLeft > 0) {
+          noticeLinesLeft -= 1;
         }
         ignoredBlockIds.push(blk.id);
         continue;
@@ -229,7 +248,7 @@ export function groupBlocksDeterministic(
     if (isSection) {
       flushQuestion();
       seenSectionOrQuestion = true;
-      inNoticePreamble = false;
+      noticeLinesLeft = 0;
       secCounter += 1;
       const cleanLabel = text
         .replace(/^[^\u4e00-\u9fa5A-Za-z0-9]+/, "")
@@ -247,7 +266,7 @@ export function groupBlocksDeterministic(
       if (qNum > 0 && qNum <= 200) {
         flushQuestion();
         seenSectionOrQuestion = true;
-        inNoticePreamble = false;
+        noticeLinesLeft = 0;
         currentLabel = `第${qNum}题`;
         currentBlocks = [blk];
         continue;

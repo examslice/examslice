@@ -1,5 +1,7 @@
+import { readBoundedJson } from "./response.js";
 import {
-  unionBboxes,
+  buildPerColumnBboxes,
+  flattenNodes,
   type AtomicBlock,
   type BBox,
   type QuestionNode,
@@ -11,12 +13,14 @@ export interface ByokVlmConfig {
   apiKey?: string;
   model: string;
   timeoutMs?: number;
+  maxResponseBytes?: number;
 }
 
 export interface VlmRefineInput {
   imageDataUrl?: string;
   atomicBlocks: readonly AtomicBlock[];
   draftNodes: readonly QuestionNode[];
+  draftIgnoredBlockIds?: readonly string[];
 }
 
 export interface VlmRefineResult {
@@ -36,7 +40,7 @@ const GENERIC_BYOK_SYSTEM_PROMPT = [
   "Rules:",
   "1. Keep options (A/B/C/D), sub-questions ((1)/(2)), and diagrams attached to their parent question.",
   "2. Ignore running headers, page numbers, and exam cover notices in ignoredBlockIds.",
-  "3. Every content block ID should appear at most once in nodes or ignoredBlockIds.",
+  "3. Every block ID must appear exactly once in nodes or ignoredBlockIds.",
 ].join("\n");
 
 export function isByokVlmConfigured(config?: ByokVlmConfig | null): config is ByokVlmConfig {
@@ -44,19 +48,19 @@ export function isByokVlmConfigured(config?: ByokVlmConfig | null): config is By
   return config.baseUrl.trim().length > 0 && config.model.trim().length > 0;
 }
 
-interface RawVlmNode {
-  id?: unknown;
-  nodeType?: unknown;
-  label?: unknown;
-  blockIds?: unknown;
-  sharedRefIds?: unknown;
-}
-
-function normalizeNodeType(raw: unknown): QuestionNodeType {
+function nodeType(raw: unknown): QuestionNodeType {
   if (raw === "section" || raw === "material" || raw === "question" || raw === "sub_question") {
     return raw;
   }
-  return "question";
+  throw new Error("Invalid VLM node type");
+}
+
+function ids(raw: unknown): string[] {
+  if (!Array.isArray(raw) || !raw.every((id) => typeof id === "string" && id.trim()) ||
+      new Set(raw).size !== raw.length) {
+    throw new Error("Invalid or repeated VLM IDs");
+  }
+  return raw;
 }
 
 /**
@@ -84,60 +88,61 @@ export function extractJsonObjectFromText(rawText: string): Record<string, unkno
 export function materializeVlmNodes(
   payload: Record<string, unknown>,
   atomicBlocks: readonly AtomicBlock[],
+  draftNodes: readonly QuestionNode[] = [],
+  draftIgnoredBlockIds: readonly string[] = [],
 ): { nodes: QuestionNode[]; ignoredBlockIds: string[] } {
-  const blockMap = new Map<string, AtomicBlock>();
-  for (const blk of atomicBlocks) {
-    blockMap.set(blk.id, blk);
-  }
-
-  const rawNodes = Array.isArray(payload["nodes"]) ? (payload["nodes"] as RawVlmNode[]) : [];
-  const rawIgnored = Array.isArray(payload["ignoredBlockIds"])
-    ? payload["ignoredBlockIds"].filter((v): v is string => typeof v === "string" && blockMap.has(v))
-    : [];
-
+  const remaining = new Map(atomicBlocks.map((b) => [b.id, b]));
+  const content = new Set(flattenNodes(draftNodes).flatMap((n) => n.blockIds));
+  const allowedIgnored = new Set(draftIgnoredBlockIds);
+  const nodeIds = new Set<string>();
   const nodes: QuestionNode[] = [];
-  let seq = 0;
-
-  for (const rn of rawNodes) {
-    if (!rn || typeof rn !== "object") continue;
-    const ids = Array.isArray(rn.blockIds)
-      ? rn.blockIds.filter((v): v is string => typeof v === "string" && blockMap.has(v))
-      : [];
-    if (ids.length === 0) continue;
-
-    const blocks = ids
-      .map((id) => blockMap.get(id))
-      .filter((b): b is AtomicBlock => b !== undefined);
-    const merged = unionBboxes(blocks.map((b) => b.bbox));
-    const figureBboxes: BBox[] = blocks
-      .filter((b) => b.blockType === "figure")
-      .map((b) => b.bbox);
-
-    seq += 1;
-    const nodeType = normalizeNodeType(rn.nodeType);
-    const id = typeof rn.id === "string" && rn.id.trim() ? rn.id.trim() : `Q${seq}`;
-    const label = typeof rn.label === "string" && rn.label.trim() ? rn.label.trim() : id;
-    const sharedRefIds = Array.isArray(rn.sharedRefIds)
-      ? rn.sharedRefIds.filter((v): v is string => typeof v === "string")
-      : [];
-
+  const ignoredBlockIds = ids(payload.ignoredBlockIds === undefined ? [] : payload.ignoredBlockIds);
+  for (const id of ignoredBlockIds) {
+    const block = remaining.get(id);
+    if (!block || content.has(id) ||
+        (!allowedIgnored.has(id) && block.blockType !== "header" && block.blockType !== "footer")) {
+      throw new Error("Invalid ignored VLM block");
+    }
+    remaining.delete(id);
+  }
+  if (!Array.isArray(payload.nodes) || !payload.nodes.length) throw new Error("Missing VLM nodes");
+  for (const raw of payload.nodes) {
+    if (!raw || typeof raw !== "object" || typeof raw.id !== "string" ||
+        !raw.id.trim() || nodeIds.has(raw.id.trim()) ||
+        (raw.label !== undefined && typeof raw.label !== "string") ||
+        (raw.children !== undefined && (!Array.isArray(raw.children) || raw.children.length))) {
+      throw new Error("Invalid or repeated VLM node");
+    }
+    const id = raw.id.trim();
+    nodeIds.add(id);
+    const blockIds = ids(raw.blockIds);
+    if (blockIds.length === 0) throw new Error("Empty VLM node");
+    const blocks = blockIds.map((blockId) => {
+      const block = remaining.get(blockId);
+      if (!block) throw new Error("Unknown or repeated VLM block");
+      remaining.delete(blockId);
+      return block;
+    });
+    const figureBboxes: BBox[] = blocks.filter((b) => b.blockType === "figure").map((b) => b.bbox);
     nodes.push({
       id,
-      nodeType,
-      label,
-      blockIds: ids,
-      sharedRefIds,
-      bboxes: merged ? [merged] : [],
+      nodeType: nodeType(raw.nodeType),
+      label: raw.label?.trim() || id,
+      blockIds,
+      sharedRefIds: ids(raw.sharedRefIds === undefined ? [] : raw.sharedRefIds),
+      bboxes: buildPerColumnBboxes(blocks),
       figureBboxes,
-      text: blocks
-        .map((b) => b.text.trim())
-        .filter(Boolean)
-        .join("\n"),
+      text: blocks.map((b) => b.text.trim()).filter(Boolean).join("\n"),
       children: [],
     });
   }
-
-  return { nodes, ignoredBlockIds: rawIgnored };
+  for (const node of nodes) {
+    if (node.sharedRefIds.some((id) => id === node.id || !nodeIds.has(id))) {
+      throw new Error("Invalid VLM reference");
+    }
+  }
+  if (remaining.size) throw new Error("Incomplete VLM block coverage");
+  return { nodes, ignoredBlockIds };
 }
 
 /**
@@ -203,18 +208,17 @@ export class OpenAiCompatibleVlmRefiner implements VlmRefiner {
       if (!resp.ok) {
         throw new Error(`BYOK VLM request failed (${resp.status} ${resp.statusText})`);
       }
-      const data = (await resp.json()) as {
+      const data = (await readBoundedJson(resp, controller.signal, this.config.maxResponseBytes)) as {
         choices?: Array<{ message?: { content?: string } }>;
       };
-      const content = data.choices?.[0]?.message?.content;
-      if (!content) {
+      const content = data?.choices?.[0]?.message?.content;
+      if (typeof content !== "string" || !content) {
         throw new Error("BYOK VLM returned an empty message content");
       }
       const parsed = extractJsonObjectFromText(content);
-      const { nodes, ignoredBlockIds } = materializeVlmNodes(parsed, input.atomicBlocks);
-      if (nodes.length === 0) {
-        throw new Error("BYOK VLM produced zero valid question nodes");
-      }
+      const { nodes, ignoredBlockIds } = materializeVlmNodes(
+        parsed, input.atomicBlocks, input.draftNodes, input.draftIgnoredBlockIds,
+      );
       return {
         nodes,
         ignoredBlockIds,

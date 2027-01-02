@@ -1,3 +1,4 @@
+import { SECTION_HEADER_RE } from "./grouping.js";
 import { bboxArea, bboxIoa, unionBboxes } from "./geometry.js";
 import type { AtomicBlock, BBox } from "./types.js";
 
@@ -15,8 +16,6 @@ const TOP_LEVEL_ARABIC_Q_RE =
   /^\s*(?:[（(]\s*[A-Za-z]?\s*[)）]?\s*)?(\d{1,3})\s*(?:([、.．)）])|(?=[（(【\[]))(?!\d)/;
 const CHOICE_OPTION_RE = /^\s*[A-H]\s*[.、．)）](?!\s*\d{1,2}\s*[.、．])/;
 const SUBQUESTION_RE = /^\s*(?:[（(]\s*\d{1,3}\s*[)）]|[①②③④⑤⑥⑦⑧⑨⑩])/;
-const SECTION_START_RE =
-  /^\s*(?:[一二三四五六七八九十]+[、.．]|第\s*[一二三四五六七八九十\d]+\s*[部分节大题]|Part\s+[IVX\d]+)/i;
 
 function medianLineHeight(lines: readonly OcrLine[]): number {
   const heights = lines
@@ -309,7 +308,7 @@ export function attachOcrAndSplitMergedBlocks(
       const rowLeftX = firstLine ? firstLine.bbox[0] : blockLeftX;
       const isChoice = CHOICE_OPTION_RE.test(joined);
       const isSubq = SUBQUESTION_RE.test(joined);
-      const isSection = !isChoice && !isSubq && SECTION_START_RE.test(joined);
+      const isSection = !isChoice && !isSubq && SECTION_HEADER_RE.test(joined);
       const arabicMatch = !isChoice && !isSubq ? TOP_LEVEL_ARABIC_Q_RE.exec(joined) : null;
       const candNum = arabicMatch ? Number.parseInt(arabicMatch[1] ?? "0", 10) : null;
 
@@ -385,7 +384,7 @@ export function attachOcrAndSplitMergedBlocks(
       seq += 1;
       out.push({
         id: `B${seq}`,
-        blockType: SECTION_START_RE.test(grpText) ? "title" : "text",
+        blockType: SECTION_HEADER_RE.test(grpText) ? "title" : "text",
         bbox: mergedBox,
         text: grpText,
         confidence: blk.confidence,

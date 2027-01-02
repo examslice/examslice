@@ -12,6 +12,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -54,8 +55,8 @@ tags:
 
 Apache-2.0 ONNX model artifacts used by **[ExamSlice](https://github.com/examslice/examslice)** (`v0.1.5+`) for 100% browser-local WebGPU & CPU (WASM) exam-paper question splitting and multi-level nesting (`Section → Material / Question → Sub-Question → Linked Figures`).
 
-- **Live Studio (EN)**: https://examslice.cc/
-- **在线演示站 (中文)**: https://examslice.cc/zh-CN/
+- **Live Studio (EN)**: https://examslice.cc/en/
+- **在线演示站 (中文)**: https://examslice.cc/
 - **GitHub**: https://github.com/examslice/examslice
 - **npm**: `pnpm add examslice`
 - **ModelScope Mirror (CN)**: https://www.modelscope.cn/models/neatfold/examslice-models
@@ -91,8 +92,8 @@ ExamSlice Open Source (`0 VLM`, `3.35 MB` Pure-2D Layout-Graph Transformer) targ
 
 Need **Spilt Commercial Pro** (`97.7% F1@50`, hard STEM & handwritten VLM splitting, ultra-tall screenshot auto-slicing, handwriting erasure, Typst A3 sealed PDF + native OMML Word + supervision/mistake reports, crease & erasure-resistant OMR grading, millisecond-level school question banks, and live 2D/3D STEM whiteboards)?
 
-- Compare editions: https://examslice.cc/compare
-- Commercial / On-Prem Contact: `ooxpage@gmail.com` (WeChat QR available on [examslice.cc/zh-CN/compare](https://examslice.cc/zh-CN/compare))
+- Compare editions: https://examslice.cc/en/compare
+- Commercial / On-Prem Contact: `ooxpage@gmail.com` (WeChat QR available on [examslice.cc/compare](https://examslice.cc/compare))
 
 ## Attribution
 
@@ -100,27 +101,48 @@ Layout/OCR/dewarp models are derived from upstream Apache-2.0 PaddleOCR / Paddle
 """
 
 
-def verify_artifacts(manifest: dict[str, Any]) -> list[Path]:
+def verify_artifacts(manifest: dict[str, Any], *, metadata_only: bool = False) -> list[Path]:
     files: list[Path] = []
     errors: list[str] = []
-    for art in manifest.get("artifacts", []):
-        filename = art["filename"]
-        path = MODELS_DIR / filename
-        if not path.is_file():
-            errors.append(f"Missing artifact: {path}")
+    seen: set[str] = set()
+    models_dir = MODELS_DIR.resolve()
+    artifacts = manifest.get("artifacts")
+    if not isinstance(artifacts, list) or not artifacts:
+        sys.exit("[error] Expected a non-empty list of artifacts")
+
+    for art in artifacts:
+        filename = art.get("filename") if isinstance(art, dict) else None
+        if (
+            not isinstance(filename, str)
+            or not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:onnx|onnx\.data|txt|json)", filename)
+            or filename.lower() == "manifest.json"
+            or filename.lower() in seen
+        ):
+            errors.append(f"Invalid or duplicate artifact filename: {filename!r}")
+            continue
+        seen.add(filename.lower())
+        expected_size = art.get("sizeBytes")
+        expected_sha = art.get("sha256")
+        if type(expected_size) is not int or expected_size <= 0:
+            errors.append(f"Invalid sizeBytes for {filename}")
+            continue
+        if not isinstance(expected_sha, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", expected_sha):
+            errors.append(f"Invalid sha256 for {filename}")
+            continue
+        if metadata_only:
+            continue
+        path = models_dir / filename
+        if path.is_symlink() or not path.is_file() or path.resolve().parent != models_dir:
+            errors.append(f"Missing or unsafe artifact: {path}")
             continue
         actual_size = path.stat().st_size
-        expected_size = int(art.get("sizeBytes") or 0)
-        if expected_size and actual_size != expected_size:
-            errors.append(
-                f"Size mismatch for {filename}: expected {expected_size}, got {actual_size}"
-            )
+        if actual_size != expected_size:
+            errors.append(f"Size mismatch for {filename}: expected {expected_size}, got {actual_size}")
+            continue
         actual_sha = sha256_file(path)
-        expected_sha = str(art.get("sha256") or "")
-        if expected_sha and actual_sha != expected_sha:
-            errors.append(
-                f"SHA-256 mismatch for {filename}: expected {expected_sha}, got {actual_sha}"
-            )
+        if actual_sha != expected_sha.lower():
+            errors.append(f"SHA-256 mismatch for {filename}: expected {expected_sha}, got {actual_sha}")
+            continue
         print(f"[ok] {filename}: {actual_size / (1024 * 1024):.2f} MB  sha256={actual_sha[:16]}...")
         files.append(path)
 
@@ -140,20 +162,23 @@ def main() -> None:
     args = parser.parse_args()
 
     manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    artifact_files = verify_artifacts(manifest, metadata_only=args.card_only or bool(args.export_card))
     card_md = build_model_card(manifest, args.repo)
     if args.export_card:
         Path(args.export_card).write_text(card_md, encoding="utf-8")
         print(f"Exported model card to {args.export_card}")
         return
 
-    artifact_files = [] if args.card_only else verify_artifacts(manifest)
     if artifact_files:
         print(f"\nVerified {len(artifact_files)} model artifacts cleanly against {MANIFEST_PATH.name}.")
+    uploads: dict[str, bytes | Path] = {"README.md": card_md.encode("utf-8")}
+    if not args.card_only:
+        uploads.update({f.name: f for f in [MANIFEST_PATH, LICENSE_PATH, *artifact_files]})
     if args.dry_run:
         print(f"[dry-run] Would upload to https://huggingface.co/{args.repo}:")
-        for f in [MANIFEST_PATH, LICENSE_PATH, *artifact_files]:
-            print(f"  - {f.name} ({f.stat().st_size} bytes)")
-        print("  - README.md (generated model card)")
+        for name, source in uploads.items():
+            size = len(source) if isinstance(source, bytes) else source.stat().st_size
+            print(f"  - {name} ({size} bytes)")
         return
 
     token = os.environ.get("HF_TOKEN")
@@ -161,27 +186,19 @@ def main() -> None:
         print("Error: set HF_TOKEN environment variable before uploading.", file=sys.stderr)
         sys.exit(1)
 
-    from huggingface_hub import HfApi  # type: ignore[import-not-found]
+    from huggingface_hub import CommitOperationAdd, HfApi  # type: ignore[import-not-found]
 
     api = HfApi(token=token)
     api.create_repo(repo_id=args.repo, repo_type="model", exist_ok=True)
-    api.upload_file(
-        path_or_fileobj=card_md.encode("utf-8"),
-        path_in_repo="README.md",
+    api.create_commit(
         repo_id=args.repo,
         repo_type="model",
-        commit_message="docs: update ExamSlice ONNX model card",
+        operations=[
+            CommitOperationAdd(path_in_repo=name, path_or_fileobj=source)
+            for name, source in uploads.items()
+        ],
+        commit_message="docs: update model card" if args.card_only else "chore(models): update artifacts and card",
     )
-    if not args.card_only:
-        for f in [MANIFEST_PATH, LICENSE_PATH, *artifact_files]:
-            print(f"[upload] {f.name} -> {args.repo} ...")
-            api.upload_file(
-                path_or_fileobj=str(f),
-                path_in_repo=f.name,
-                repo_id=args.repo,
-                repo_type="model",
-                commit_message=f"chore(models): upload {f.name}",
-            )
     print(f"\nUpload complete: https://huggingface.co/{args.repo}")
 
 

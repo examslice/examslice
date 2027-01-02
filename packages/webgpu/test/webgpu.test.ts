@@ -1,6 +1,16 @@
-import { describe, expect, it } from "vitest";
+import * as grouper from "../src/grouper.js";
+import * as ort from "onnxruntime-web";
+import { flattenNodes, type AtomicBlock } from "@examslice/core";
+import { attachWorker, type WorkerResponse } from "../src/worker.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_MODEL_MANIFEST,
+  GROUPER_BLOCK_TYPES,
+  GROUPER_ROLES,
+  ROLE_I_SUBQ,
+  parseGrouperVocab,
+  materializeVlmNodes,
+  computeNeuralReadingOrder,
   ExamSliceRuntime,
   MemoryModelCache,
   ModelLoader,
@@ -799,5 +809,471 @@ describe("@examslice/webgpu", () => {
     expect(decoded.nodes[1]?.children.map((c) => c.label)).toEqual(["①", "②"]);
     expect(decoded.nodes[3]?.blockIds).toEqual(["Q10", "Q10_P2", "Q10_S1", "Q10_S2"]);
     expect(decoded.nodes[3]?.children.map((c) => c.label)).toEqual(["(1)", "(2)"]);
+  });
+});
+
+const vocab = {
+  schemaVersion: "0.2.0", maxCharLen: 32, geomDim: 16,
+  roles: GROUPER_ROLES, blockTypes: GROUPER_BLOCK_TYPES, vocab: { "<PAD>": 0, "<UNK>": 1 },
+};
+const image = { width: 120, height: 60, data: new Uint8ClampedArray(120 * 60 * 4) };
+const layout = { fetch_name_0: { data: new Float32Array([2, .99, 5, 5, 50, 40, 2, .95, 65, 5, 115, 40]) } };
+const empty = { fetch_name_0: { data: new Float32Array(0) } };
+const modelFetch: typeof fetch = async (url) =>
+  new Response(String(url).endsWith(".json") ? JSON.stringify(vocab) : "A");
+const config = { verifySha256: false, fetchFn: modelFetch, preferredBackend: "wasm" as const };
+
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+function mockSessions(run: (index: number) => Promise<unknown> = async () => empty, failAt = -1) {
+  const releases: ReturnType<typeof vi.fn>[] = [];
+  let next = 0;
+  const create = vi.spyOn(ort.InferenceSession, "create").mockImplementation(async () => {
+    const index = next++;
+    if (index === failAt) throw new Error("session creation failed");
+    const release = vi.fn(async () => {});
+    releases.push(release);
+    return { release, run: () => run(index) } as unknown as ort.InferenceSession;
+  });
+  return { create, releases };
+}
+
+function roleScores(roles: number[]) {
+  const scores = new Float32Array(roles.length * GROUPER_ROLES.length);
+  roles.forEach((role, i) => { scores[i * GROUPER_ROLES.length + role] = 5; });
+  return scores;
+}
+
+function block(text: string, i: number, blockType: AtomicBlock["blockType"] = "text"): AtomicBlock {
+  return { id: "B" + i, text, blockType, bbox: [10, 5 + 30 * i, 110, 30 + 30 * i], confidence: .9 };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("runtime session ownership", () => {
+  it("deduplicates cold init and drains it before dispose", async () => {
+    const { releases } = mockSessions();
+    const runtime = new ExamSliceRuntime(config);
+    await Promise.all([runtime.initModels(), runtime.initModels(), runtime.dispose()]);
+    expect(releases).toHaveLength(4);
+    for (const release of releases) expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([1, 3])("rolls back sessions before failed creation at index %i and retries", async (index) => {
+    const { releases } = mockSessions(undefined, index);
+    const runtime = new ExamSliceRuntime(config);
+    await expect(runtime.initModels()).rejects.toThrow("session creation");
+    expect(releases).toHaveLength(index);
+    for (const release of releases) expect(release).toHaveBeenCalledTimes(1);
+    await runtime.initModels();
+    await runtime.dispose();
+    expect(releases).toHaveLength(index + 4);
+    for (const release of releases) expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it("parses metadata before creating sessions", async () => {
+    const { create } = mockSessions();
+    const runtime = new ExamSliceRuntime({ ...config, fetchFn: async () => new Response("{}") });
+    await expect(runtime.initModels()).rejects.toThrow(/grouper/);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("pins a slice across OCR while switching backends and disposing", async () => {
+    const pause = deferred();
+    const entered = deferred();
+    const { releases } = mockSessions(async (index) => {
+      if (index === 0) {
+        entered.resolve();
+        await pause.promise;
+      }
+      if (index === 1) return { fetch_name_0: { data: new Float32Array(128 * 64) } };
+      return empty;
+    });
+    const runtime = new ExamSliceRuntime(config);
+    vi.spyOn(runtime, "resolveBackend").mockResolvedValueOnce("wasm").mockResolvedValue("webgpu");
+    const slice = runtime.sliceImage(image);
+    await entered.promise;
+    const change = runtime.initModels({ preferredBackend: "webgpu" });
+    const drain = runtime.dispose();
+    await Promise.resolve();
+    expect(releases[0]).not.toHaveBeenCalled();
+    pause.resolve();
+    expect((await slice).backendUsed).toBe("wasm");
+    expect(await change).toBe("webgpu");
+    await drain;
+    expect(releases).toHaveLength(8);
+    for (const release of releases) expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it("shares one WASM fallback after concurrent GPU failures and drains outstanding users", async () => {
+    const pause = deferred();
+    const entered = deferred();
+    let calls = 0;
+    const { releases, create } = mockSessions(async (index) => {
+      if (index === 0) {
+        if (++calls === 2) {
+          entered.resolve();
+          await pause.promise;
+        }
+        throw new Error("GPU failed");
+      }
+      return empty;
+    });
+    const runtime = new ExamSliceRuntime(config);
+    vi.spyOn(runtime, "resolveBackend").mockResolvedValue("webgpu");
+    const slices = [runtime.sliceImage(image, { enableOcr: false }), runtime.sliceImage(image, { enableOcr: false })];
+    await entered.promise;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(releases[0]).not.toHaveBeenCalled();
+    pause.resolve();
+    const results = await Promise.all(slices);
+    expect(results.every((res) => res.warnings[0]?.includes("fallback_layout"))).toBe(true);
+    expect(create).toHaveBeenCalledTimes(5);
+    expect(create.mock.calls[4]?.[1]).toMatchObject({ executionProviders: ["wasm"] });
+    await runtime.dispose();
+    for (const release of releases) expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it("invalidates a failed fallback and reinitializes cleanly", async () => {
+    const { releases } = mockSessions(async (index) => {
+      if (!index) throw new Error("GPU failed");
+      return empty;
+    }, 4);
+    const runtime = new ExamSliceRuntime(config);
+    vi.spyOn(runtime, "resolveBackend").mockResolvedValue("webgpu");
+    await expect(runtime.sliceImage(image, { enableOcr: false })).rejects.toThrow("session creation");
+    await runtime.sliceImage(image, { enableOcr: false });
+    await runtime.dispose();
+    expect(releases).toHaveLength(8);
+    for (const release of releases) expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it("warns and falls back when a decoder omits a block without ignoring it", async () => {
+    mockSessions(async (index) => index === 0 ? layout : {
+      role_logits: { data: roleScores([ROLE_B_QUESTION, ROLE_B_QUESTION]) },
+      attach_logits: { data: new Float32Array(4) },
+      mat_ref_logits: { data: new Float32Array(4) },
+    });
+    vi.spyOn(grouper, "decodeNeuralGroupTree").mockImplementationOnce((blocks) => ({
+      nodes: [], ignoredBlockIds: ["B1"], orderedBlocks: [...blocks].reverse(),
+    }));
+    const runtime = new ExamSliceRuntime(config);
+    const result = await runtime.sliceImage(image, { enableOcr: false });
+    expect(result.warnings[0]).toMatch(/neural_grouper_fallback:.*omitted/);
+    expect(result.nodes.flatMap((node) => node.blockIds)).toEqual(["B1", "B2"]);
+    await runtime.dispose();
+  });
+
+  it("retains layout-only text regions, forwards neural order to VLM and preserves the draft on partial output", async () => {
+    mockSessions(async (index) => index === 0 ? layout : {
+      role_logits: { data: roleScores([ROLE_B_QUESTION, ROLE_IGNORE]) },
+      order_logits: { data: new Float32Array([0, -10, 10, 0]) },
+      attach_logits: { data: new Float32Array(4) },
+      mat_ref_logits: { data: new Float32Array(4) },
+    });
+    let request = "";
+    const runtime = new ExamSliceRuntime({ ...config, fetchFn: async (url, init) => {
+      if (!String(url).endsWith("/completions")) return modelFetch(url, init);
+      request = String(init?.body);
+      const content = JSON.stringify({ nodes: [{ id: "AI", nodeType: "question", blockIds: ["B1"] }] });
+      return Response.json({ choices: [{ message: { content } }] });
+    } });
+    const result = await runtime.sliceImage(image, {
+      enableOcr: false, vlm: { baseUrl: "https://example.invalid", model: "test" },
+    });
+    expect(result.atomicBlocks.map((b) => [b.id, b.readingOrder])).toEqual([["B2", 0], ["B1", 1]]);
+    expect(request.indexOf("B2 [text]")).toBeLessThan(request.indexOf("B1 [text]"));
+    expect(result.warnings[0]).toMatch(/byok_vlm_fallback:Incomplete/);
+    expect(result.ignoredBlockIds).toEqual([]);
+    expect(result.nodes.map((n) => n.bboxes[0])).toEqual(result.atomicBlocks.map((b) => b.bbox));
+    const preview = await runtime.sliceImage(image, { enableOcr: false, enableNeuralGrouper: false });
+    expect(preview.nodes).toHaveLength(2);
+    await runtime.dispose();
+  });
+});
+
+describe("bounded downloads and cache isolation", () => {
+  it("coalesces cold loads without sharing mutable bytes or mixing unchecked sources", async () => {
+    const cache = new MemoryModelCache();
+    const write = vi.spyOn(cache, "set");
+    const fetchFn = vi.fn(async (url: RequestInfo | URL) => new Response(String(url).includes("/A/") ? "A" : "B"));
+    const loader = (baseUrl: string) => new ModelLoader({ cache, baseUrl, verifySha256: false, fetchFn });
+    const a = loader("https://user:password@example.invalid/A?token=secret");
+    const [first, second] = await Promise.all([a.loadBytes("ocr-dict"), a.loadBytes("ocr-dict")]);
+    first[0] = 0;
+    expect(second[0]).toBe(65);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(write.mock.calls[0]?.[0]).not.toMatch(/password|secret|token/);
+    expect(await loader("https://example.invalid/B").loadText("ocr-dict")).toBe("B");
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["verified", "unchecked", "progress", "timeout", "abort"])("cancels and unlocks a %s stream", async (scenario) => {
+    const cancelled = vi.fn();
+    const controller = new AbortController();
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) { c.enqueue(new Uint8Array(3)); },
+      cancel: cancelled,
+    });
+    let signal: AbortSignal | null | undefined;
+    const onProgress = vi.fn(() => {
+      if (scenario === "progress") throw new Error("progress failed");
+      if (scenario === "abort") controller.abort();
+    });
+    const loader = new ModelLoader({
+      cache: new MemoryModelCache(), signal: controller.signal, timeoutMs: scenario === "timeout" ? 20 : 1000,
+      maxBytes: scenario === "unchecked" ? 2 : 10, verifySha256: scenario === "verified",
+      manifest: { ...DEFAULT_MODEL_MANIFEST, artifacts: DEFAULT_MODEL_MANIFEST.artifacts.map((a) => ({ ...a, sizeBytes: 2 })) },
+      fetchFn: async (_, init) => {
+        signal = init?.signal;
+        return new Response(stream);
+      },
+      onProgress,
+    });
+    const pattern = scenario === "progress" ? /progress failed/ : scenario === "timeout" ? /timed out/
+      : scenario === "abort" ? /abort/i : /size mismatch/;
+    await expect(loader.loadText("ocr-dict")).rejects.toThrow(pattern);
+    await vi.waitFor(() => expect(cancelled).toHaveBeenCalledOnce());
+    expect(stream.locked).toBe(false);
+    expect(signal).toBeInstanceOf(AbortSignal);
+    if (scenario === "verified" || scenario === "unchecked") expect(onProgress).not.toHaveBeenCalled();
+    else expect(signal?.aborted).toBe(true);
+  });
+
+  it("keeps the shared request alive when only one subscriber cancels", async () => {
+    const cache = new MemoryModelCache();
+    const controller = new AbortController();
+    const gate = deferred();
+    const entered = deferred();
+    const fetchFn = vi.fn(async (_: RequestInfo | URL, init?: RequestInit) => {
+      entered.resolve();
+      await gate.promise;
+      init?.signal?.throwIfAborted();
+      return new Response("ok");
+    });
+    const options = { cache, fetchFn, verifySha256: false };
+    const a = new ModelLoader({ ...options, signal: controller.signal }).loadText("ocr-dict");
+    const b = new ModelLoader(options).loadText("ocr-dict");
+    await entered.promise;
+    controller.abort();
+    await expect(a).rejects.toThrow(/abort/i);
+    gate.resolve();
+    expect(await b).toBe("ok");
+    expect(fetchFn).toHaveBeenCalledOnce();
+  });
+
+  it("aborts sibling fetches on a failed required download", async () => {
+    const signals: AbortSignal[] = [];
+    const runtime = new ExamSliceRuntime({
+      preferredBackend: "wasm",
+      fetchFn: async (url, init) => {
+        if (String(url).includes("doclayout")) return new Response(null, { status: 404 });
+        signals.push(init!.signal!);
+        return new Promise<Response>(() => {});
+      },
+    });
+    await expect(runtime.initModels()).rejects.toThrow(/404/);
+    expect(signals).toHaveLength(5);
+    expect(signals.every((signal) => signal.aborted)).toBe(true);
+  });
+
+  it.each(["directory", "write"])("continues after OPFS %s failure", async (failure) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const abort = vi.fn(async () => {});
+    const dir = {
+      getFileHandle: async () => ({
+        getFile: async () => { throw new Error("missing"); },
+        createWritable: async () => ({
+          abort, write: async () => { throw new Error("quota"); },
+        }),
+      }),
+    };
+    vi.stubGlobal("navigator", { storage: {
+      getDirectory: async () => {
+        if (failure === "directory") throw new Error("denied");
+        return { getDirectoryHandle: async () => dir };
+      },
+    } });
+    const runtime = new ExamSliceRuntime();
+    const loader = new ModelLoader({ cache: runtime.cache, verifySha256: false, fetchFn: modelFetch });
+    expect(await loader.loadText("ocr-dict")).toBe("A");
+    expect(warn).toHaveBeenCalledOnce();
+    if (failure === "write") expect(abort).toHaveBeenCalledOnce();
+  });
+});
+
+describe("worker protocol", () => {
+  function worker() {
+    const messages: WorkerResponse[] = [];
+    const scope = {
+      onmessage: null as ((event: MessageEvent<unknown>) => void) | null,
+      postMessage: (message: WorkerResponse) => { messages.push(message); },
+    };
+    attachWorker(scope);
+    return { messages, send: (data: unknown) => scope.onmessage!(new MessageEvent("message", { data })) };
+  }
+
+  it("rejects invalid and duplicate requests and suppresses stale progress and ready", async () => {
+    const { messages, send } = worker();
+    const gate = deferred();
+    const entered = deferred();
+    const dispose = vi.spyOn(ExamSliceRuntime.prototype, "dispose");
+    vi.spyOn(ExamSliceRuntime.prototype, "initModels").mockImplementation(async (options) => {
+      entered.resolve();
+      await gate.promise;
+      options?.onProgress?.({ stage: "load_models", message: "late" });
+      return "wasm";
+    });
+    send(null);
+    send({ id: "unknown", type: "bad" });
+    send({ id: "bad", type: "sliceImage", image: null });
+    send({ id: "one", type: "init", config: {} });
+    await entered.promise;
+    send({ id: "one", type: "dispose" });
+    send({ id: "two", type: "dispose" });
+    gate.resolve();
+    await vi.waitFor(() => expect(messages.at(-1)?.type).toBe("disposed"));
+    expect(messages.map((m) => m.type)).toEqual(["error", "error", "error", "error", "error", "disposed"]);
+    expect(messages[3]).toMatchObject({ id: "", message: expect.stringMatching(/duplicate/i) });
+    expect(dispose).toHaveBeenCalledOnce();
+  });
+
+  it("disposes replaced runtimes and drains a slice using the supplied byte range", async () => {
+    const { messages, send } = worker();
+    const dispose = vi.spyOn(ExamSliceRuntime.prototype, "dispose");
+    const gate = deferred();
+    const entered = deferred();
+    vi.spyOn(ExamSliceRuntime.prototype, "initModels").mockResolvedValue("wasm");
+    const slice = vi.spyOn(ExamSliceRuntime.prototype, "sliceImage").mockImplementation(async () => {
+      entered.resolve();
+      await gate.promise;
+      return new ExamSliceRuntime().sliceBlocks({ imageWidth: 1, imageHeight: 1, blocks: [] });
+    });
+    send({ id: "a", type: "init", config: {} });
+    await vi.waitFor(() => expect(messages[0]?.type).toBe("ready"));
+    send({ id: "b", type: "init", config: {} });
+    const buffer = new Uint8Array([0, 0, 0, 0, 1, 2, 3, 255, 42]).buffer;
+    send({ id: "c", type: "sliceImage", image: { width: 1, height: 1, buffer, byteOffset: 4, byteLength: 4 } });
+    await entered.promise;
+    send({ id: "d", type: "dispose" });
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(Array.from(slice.mock.calls[0]![0].data)).toEqual([1, 2, 3, 255]);
+    gate.resolve();
+    await vi.waitFor(() => expect(messages.at(-1)?.type).toBe("disposed"));
+    expect(messages.map((m) => m.type)).toEqual(["ready", "ready", "result", "disposed"]);
+    expect(dispose).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("decoder guardrails", () => {
+  it.each([ROLE_I_MATERIAL, ROLE_I_SUBQ])("recovers an orphan role %i despite later anchors", (role) => {
+    const blocks = [block("Intro", 0), block("Another", 1), block("Last", 2)];
+    const roles = role === ROLE_I_MATERIAL
+      ? [role, ROLE_B_MATERIAL, ROLE_B_QUESTION] : [role, ROLE_B_QUESTION, ROLE_B_SUBQ];
+    const scores = new Float32Array(9);
+    const result = decodeNeuralGroupTree(blocks, roleScores(roles), scores, scores);
+    expect(result.nodes[0]?.blockIds).toEqual(["B0"]);
+    expect(new Set(flattenNodes(result.nodes).flatMap((node) => node.blockIds))).toEqual(new Set(["B0", "B1", "B2"]));
+  });
+
+  it("resolves restarted question numbers in the figure's own section", () => {
+    const blocks = [
+      block("第一卷", 0, "title"), block("1. First", 1),
+      block("第二卷", 2, "title"), block("1. Second", 3),
+      block("", 4, "figure"), block("第1题图", 5, "caption"),
+    ];
+    const scores = new Float32Array(36);
+    const result = decodeNeuralGroupTree(blocks, roleScores([
+      ROLE_B_SECTION, ROLE_B_QUESTION, ROLE_B_SECTION, ROLE_B_QUESTION, ROLE_I_QUESTION, ROLE_B_SECTION,
+    ]), scores, scores);
+    expect(result.nodes[0]?.children[0]?.blockIds).toEqual(["B1"]);
+    expect(result.nodes[1]?.children[0]?.blockIds).toEqual(["B3", "B4", "B5"]);
+  });
+
+  it("rejects incompatible metadata before tensor allocation", () => {
+    expect(parseGrouperVocab(JSON.stringify(vocab))).toEqual(vocab);
+    for (const invalid of [{ vocab: null }, { vocab: [] }, { vocab: { bad: -1 } },
+      { geomDim: 10 }, { maxCharLen: 1e12 }, { roles: [] }, { blockTypes: ["text"] }]) {
+      expect(() => parseGrouperVocab(JSON.stringify({ ...vocab, ...invalid }))).toThrow();
+    }
+  });
+
+  it("validates RGBA views before model loads and rejects invalid tensor dimensions", async () => {
+    const fetchFn = vi.fn(modelFetch);
+    const runtime = new ExamSliceRuntime({ ...config, fetchFn });
+    for (const width of [0, -1, NaN, Infinity, .5]) {
+      await expect(runtime.sliceImage({ ...image, width })).rejects.toThrow();
+    }
+    await expect(runtime.sliceImage({ ...image, data: image.data.subarray(1) })).rejects.toThrow();
+    expect(fetchFn).not.toHaveBeenCalled();
+    const data = new Uint8ClampedArray([0, 0, 0, 0, 255, 0, 0, 255]).subarray(4);
+    expect(prepareDocLayoutTensor({ width: 1, height: 1, data }, 1).imageData[0]).toBe(1);
+    expect(() => prepareOcrRecBatchTensor([{ width: 2, height: 1, data }])).toThrow();
+    expect(() => prepareDocLayoutTensor(image, 0)).toThrow();
+  });
+
+  it("filters nonfinite detections and preserves every index for invalid ordering logits", () => {
+    const boxes = new Float32Array([2, NaN, 0, 0, 90, 90, 2, .99, 0, 0, Infinity, 90]);
+    expect(decodeDocLayoutDetections(boxes, 100, 100)).toEqual([]);
+    const map = new Float32Array(16).fill(.8);
+    map[0] = NaN;
+    map[5] = Infinity;
+    expect(decodeOcrDetHeatmap(map, 4, 4, 3, 3, 12, 12)[0]?.score).toBeCloseTo(.8);
+    const blocks = [block("A", 0), { ...block("B", 1), bbox: [120, 5, 210, 30] as const }];
+    expect(computeNeuralReadingOrder(blocks, new Float32Array([0, NaN, 1, 0]))).toEqual([0, 1]);
+  });
+});
+
+describe("remote contract validation", () => {
+  const blocks = [block("1. First", 0), block("2. Second", 1)];
+  const first = { id: "Q1", nodeType: "question", blockIds: ["B0"] };
+  const second = { id: "Q2", nodeType: "question", blockIds: ["B1"] };
+  const payload = { imageWidth: 120, imageHeight: 60, imageBase64: "AA==", mimeType: "image/jpeg" };
+  const draft = materializeVlmNodes({ nodes: [first, second] }, blocks).nodes;
+
+  it("rejects ambiguous, incomplete, or contradictory refinements", () => {
+    for (const response of [
+      { nodes: [first] },
+      { nodes: [first, { ...second, id: "Q1" }] },
+      { nodes: [first, { ...second, blockIds: ["B0", "B1"] }] },
+      { nodes: [first, { ...second, blockIds: ["B1", "B1"] }] },
+      { nodes: [first, { ...second, blockIds: ["B1", "unknown"] }] },
+      { nodes: [first, { ...second, sharedRefIds: ["M9"] }] },
+      { nodes: [first, second], ignoredBlockIds: ["B1"] },
+      { nodes: [first], ignoredBlockIds: ["B1"] },
+    ]) {
+      expect(() => materializeVlmNodes(response, blocks, draft)).toThrow();
+    }
+  });
+
+  it("rejects invalid Pro envelopes, page fields and nested nodes", async () => {
+    const node = draft[0]!;
+    for (const response of [
+      { code: "FAILED", data: { nodes: [] } },
+      { data: { nodes: [] } },
+      { code: 0, data: { imageWidth: -1, nodes: [] } },
+      { code: 0, data: { nodes: [{ ...node, children: [{}] }] } },
+      { code: 0, data: { nodes: [{ ...node, bboxes: [[1, 1, 1, 1]] }] } },
+      { code: 0, data: { nodes: [], atomicBlocks: [{}] } },
+    ]) {
+      const client = new ProCloudClient({ apiKey: "test" }, async () => Response.json(response));
+      await expect(client.sliceImage(payload)).rejects.toThrow();
+    }
+  });
+
+  it("caps decoded bytes for both remote clients before parsing JSON", async () => {
+    const fetchFn = async () => new Response("超限", { headers: { "content-length": "2" } });
+    const pro = new ProCloudClient({ apiKey: "test", maxResponseBytes: 4 }, fetchFn);
+    const vlm = new OpenAiCompatibleVlmRefiner({ baseUrl: "https://example.invalid", model: "test", maxResponseBytes: 4 }, fetchFn);
+    await expect(pro.sliceImage(payload)).rejects.toThrow(/exceeded 4 bytes/);
+    await expect(vlm.refine({ atomicBlocks: blocks, draftNodes: draft })).rejects.toThrow(/exceeded 4 bytes/);
   });
 });

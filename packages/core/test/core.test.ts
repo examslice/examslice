@@ -8,6 +8,7 @@ import {
   countQuestions,
   deleteQuestionNode,
   groupBlocksDeterministic,
+  flattenNodes,
   mergeQuestionNodes,
   unionBboxes,
   updateNodeBbox,
@@ -314,5 +315,51 @@ describe("@examslice/core ordering, anti-merge & hierarchical grouping", () => {
     const sec = atomic.find((b) => b.blockType === "title");
     // SEC2 must tighten to its actual OCR line y=452..474 instead of bleeding up to y=385!
     expect(sec?.bbox[1]).toBeGreaterThanOrEqual(450);
+  });
+});
+
+describe("notice, heading and edit regressions", () => {
+  const group = (...lines: string[]) => groupBlocksDeterministic(lines.map((text, index) => ({
+    id: String(index), text, blockType: "text", confidence: 1,
+    bbox: [10, 10 + index * 30, 300, 30 + index * 30],
+  })));
+
+  it("ends a notice before unsectioned questions and keeps numbered rules in the notice", () => {
+    for (const first of ["1. 计算 1 + 1", "1. Apples", "求证 ABC"]) {
+      const result = group("注意事项：", "1. 请填涂答题卡", "2. 字迹不得潦草", first, "2. Pears");
+      expect(result.ignoredBlockIds).toEqual(["0", "1", "2"]);
+      expect(result.nodes).toHaveLength(2);
+    }
+  });
+
+  it.each(["第Ⅰ卷", "第一卷", "Part I"])("recognizes %s but excludes captions", (heading) => {
+    const { nodes } = group(heading, "1. Stem", "第1题图", "2. Next");
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0]?.nodeType).toBe("section");
+    expect(nodes[0]?.children[0]?.blockIds).toEqual(["1", "2"]);
+    expect(nodes[0]?.children).toHaveLength(2);
+  });
+
+  it("consumes selected descendants once and repairs material references", () => {
+    const { nodes } = group("第一卷", "1. Stem", "(1) Child", "2. Next");
+    const merged = mergeQuestionNodes(nodes, ["Q1", "Q1_sub1"]);
+    expect(merged[0]?.children[0]).toMatchObject({ blockIds: ["1", "2"], text: "1. Stem\n(1) Child", children: [] });
+    expect(flattenNodes(mergeQuestionNodes(nodes, ["S1", "Q1_sub1"])).map(n => n.id))
+      .toEqual(["S1", "Q1", "Q2"]);
+    const material = { ...nodes[0]!, id: "M1", nodeType: "material" as const, children: [] };
+    const refs = [material, ...nodes[0]!.children.map(n => ({ ...n, sharedRefIds: ["M1"] }))];
+    expect(mergeQuestionNodes(refs, ["M1", "Q1"])[0]?.sharedRefIds).toEqual([]);
+    expect(deleteQuestionNode(refs, "M1").every(n => n.sharedRefIds.length === 0)).toBe(true);
+    expect(refs[1]?.sharedRefIds).toEqual(["M1"]);
+  });
+
+  it("rejects invalid fragments, empty intersections and non-finite coordinates", () => {
+    const { nodes } = group("1. Stem");
+    for (const index of [-1, 0.25, 4]) {
+      expect(() => updateNodeBbox(nodes, "Q1", [1, 1, 5, 5], 10, 10, index)).toThrow();
+    }
+    expect(() => addManualQuestionNode([], [11, 1, 12, 2], 10, 10)).toThrow();
+    expect(() => addManualQuestionNode([], [0, 0, Infinity, 2], 10, 10)).toThrow();
+    expect(() => updateNodeBbox(nodes, "Q1", [5, 5, 4, 4], 10, 10)).toThrow();
   });
 });

@@ -9,6 +9,23 @@ export function downloadBlob(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+// Only the visible page needs a full-size backing store. Reuse it across crops
+// and exports without keeping an extra RGBA copy of every visited PDF page.
+let source: { image: WeakRef<ImageData>; canvas: HTMLCanvasElement } | undefined;
+const previews = new WeakMap<ImageData, Map<string, string>>();
+
+function sourceCanvas(imageData: ImageData) {
+  if (source?.image.deref() === imageData) return source.canvas;
+  const canvas = source?.canvas ?? document.createElement("canvas");
+  canvas.width = imageData.width;
+  canvas.height = imageData.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Canvas 2D context unavailable for cropping");
+  ctx.putImageData(imageData, 0, 0);
+  source = { image: new WeakRef(imageData), canvas };
+  return canvas;
+}
+
 /**
  * Renders a single-box or cross-column multi-box region into a stitched canvas.
  */
@@ -19,10 +36,7 @@ function renderStitchedBboxesCanvas(
 ): HTMLCanvasElement | null {
   if (bboxes.length === 0) return null;
 
-  const srcCanvas = document.createElement("canvas");
-  srcCanvas.width = imageData.width;
-  srcCanvas.height = imageData.height;
-  srcCanvas.getContext("2d")?.putImageData(imageData, 0, 0);
+  const srcCanvas = sourceCanvas(imageData);
 
   const rects = bboxes.map((bbox) => {
     const x1 = Math.max(0, Math.floor(bbox[0]));
@@ -41,7 +55,7 @@ function renderStitchedBboxesCanvas(
   outCanvas.width = Math.max(1, Math.round(rawW * scale));
   outCanvas.height = Math.max(1, Math.round(rawH * scale));
   const ctx = outCanvas.getContext("2d");
-  if (!ctx) return null;
+  if (!ctx) throw new Error("Canvas 2D context unavailable for cropping");
 
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, outCanvas.width, outCanvas.height);
@@ -71,9 +85,20 @@ export function buildCropPreviewDataUrl(
   bboxes: readonly BBox[],
   maxWidth = 420,
 ): string | null {
+  let cache = previews.get(imageData);
+  if (!cache) {
+    cache = new Map();
+    previews.set(imageData, cache);
+  }
+  const key = JSON.stringify([maxWidth, bboxes]);
+  const cached = cache.get(key);
+  if (cached) return cached;
   const canvas = renderStitchedBboxesCanvas(imageData, bboxes, maxWidth);
   if (!canvas) return null;
-  return canvas.toDataURL("image/jpeg", 0.82);
+  const url = canvas.toDataURL("image/jpeg", 0.82);
+  if (cache.size >= 256) cache.delete(cache.keys().next().value!);
+  cache.set(key, url);
+  return url;
 }
 
 /**
@@ -87,9 +112,8 @@ export async function exportQuestionCropPng(
   const canvas = renderStitchedBboxesCanvas(imageData, bboxes);
   if (!canvas) return;
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-  if (blob) {
-    downloadBlob(blob, filename);
-  }
+  if (!blob) throw new Error("Failed to encode PNG crop");
+  downloadBlob(blob, filename);
 }
 
 export function formatBboxSize(bboxes: readonly BBox[]): string {

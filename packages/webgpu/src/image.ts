@@ -1,4 +1,4 @@
-import type { BBox } from "@examslice/core";
+import { checkedPageBbox, validatePageSize, type BBox } from "@examslice/core";
 
 /**
  * Environment-agnostic RGBA image buffer (compatible with browser ImageData, OffscreenCanvas, and Node decoders).
@@ -9,15 +9,22 @@ export interface RgbaImage {
   data: Uint8ClampedArray;
 }
 
+export function validateRgbaImage(image: RgbaImage): void {
+  validatePageSize(image.width, image.height);
+  if (!(image.data instanceof Uint8ClampedArray) ||
+      image.data.byteLength < image.width * image.height * 4) {
+    throw new RangeError("Invalid RGBA buffer length");
+  }
+}
+
 /**
  * Bilinear resize of an RGBA image to target `(dstW, dstH)` in pure TypeScript.
  */
 export function resizeRgbaBilinear(image: RgbaImage, dstW: number, dstH: number): RgbaImage {
+  validateRgbaImage(image);
+  validatePageSize(dstW, dstH);
   const { width: srcW, height: srcH, data: src } = image;
   const out = new Uint8ClampedArray(dstW * dstH * 4);
-  if (srcW <= 0 || srcH <= 0 || dstW <= 0 || dstH <= 0) {
-    return { width: dstW, height: dstH, data: out };
-  }
 
   const scaleX = srcW / dstW;
   const scaleY = srcH / dstH;
@@ -58,6 +65,8 @@ export function resizeRgbaBilinear(image: RgbaImage, dstW: number, dstH: number)
  * Crops a rectangular region from an RGBA image (clamped to image bounds).
  */
 export function cropRgba(image: RgbaImage, bbox: BBox): RgbaImage {
+  validateRgbaImage(image);
+  bbox = checkedPageBbox(bbox, image.width, image.height);
   const x1 = Math.max(0, Math.min(image.width - 1, Math.floor(bbox[0])));
   const y1 = Math.max(0, Math.min(image.height - 1, Math.floor(bbox[1])));
   const x2 = Math.max(x1 + 1, Math.min(image.width, Math.ceil(bbox[2])));
@@ -114,6 +123,7 @@ export function prepareOcrDetTensor(image: RgbaImage, maxSide = 960): {
   scaleX: number;
   scaleY: number;
 } {
+  validatePageSize(maxSide, maxSide);
   const longSide = Math.max(image.width, image.height);
   const ratio = longSide > maxSide ? maxSide / longSide : 1.0;
   const resizeW = Math.max(32, Math.round((image.width * ratio) / 32) * 32);
@@ -161,6 +171,7 @@ export function prepareOcrRecTensor(
   tensorData: Float32Array;
   dims: [1, 3, number, number];
 } {
+  validatePageSize(targetHeight, maxWidth);
   const aspect = crop.width / Math.max(crop.height, 1);
   const rawW = Math.max(32, Math.min(maxWidth, Math.ceil(targetHeight * aspect)));
   const targetW = Math.ceil(rawW / 8) * 8;
@@ -201,6 +212,7 @@ export function prepareOcrRecBatchTensor(
   tensorData: Float32Array;
   dims: [number, 3, number, number];
 } {
+  validatePageSize(targetHeight, maxWidth);
   const batchSize = crops.length;
   if (batchSize === 0) {
     return { tensorData: new Float32Array(0), dims: [0, 3, targetHeight, 32] };
@@ -209,6 +221,7 @@ export function prepareOcrRecBatchTensor(
   const resizedWidths: number[] = [];
   let maxRawW = 32;
   for (const crop of crops) {
+    validateRgbaImage(crop);
     const aspect = crop.width / Math.max(crop.height, 1);
     const rawW = Math.max(32, Math.min(maxWidth, Math.ceil(targetHeight * aspect)));
     resizedWidths.push(rawW);

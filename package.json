@@ -6,7 +6,7 @@
   "license": "Apache-2.0",
   "packageManager": "pnpm@11.25.0",
   "engines": {
-    "node": ">=20.0.0",
+    "node": ">=22.13.0",
     "pnpm": ">=9.0.0"
   },
   "scripts": {
@@ -14,13 +14,15 @@
     "build": "turbo run build",
     "test": "turbo run test",
     "check-types": "turbo run check-types",
-    "lint": "turbo run lint",
+    "lint": "biome lint packages apps/studio/src apps/studio/test",
+    "format": "biome format --write packages apps/studio/src apps/studio/test",
     "changeset": "changeset",
     "version-packages": "changeset version",
     "release": "turbo run build && changeset publish",
     "clean": "turbo run clean && rm -rf .turbo"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
     "@changesets/cli": "^2.29.4",
     "turbo": "^2.11.17",
     "typescript": "^5.8.3",

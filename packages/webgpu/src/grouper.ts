@@ -1,4 +1,7 @@
-import { unionBboxes, type AtomicBlock, type BBox, type QuestionNode } from "@examslice/core";
+import {
+  FIRST_SECTION_HEADING_RE, SECTION_HEADER_RE, isValidBbox, unionBboxes, validatePageSize,
+  type AtomicBlock, type BBox, type QuestionNode,
+} from "@examslice/core";
 
 export const GROUPER_BLOCK_TYPES = [
   "text",
@@ -50,10 +53,6 @@ const READING_CONT_LEAD_RE = /^\s*(?:[“"‘'•·▪●\-–—]|Not\s+permitt
 const FIGURE_EXPLICIT_QNUM_RE = /第\s*(\d{1,3})\s*题\s*(?:图|附图|配图)/;
 const BINDING_MARGIN_RE = /(?:密封线|弥封线|装订线|准考证号|考\s*号|学\s*号|班\s*级|姓\s*名|密\s*封|弥\s*封|装\s*订)/;
 const SEAL_GLYPH_RE = /^[密封弥装订线内不准答题]{1,2}$/;
-const CJK_HEADING_START_RE =
-  /^\s*(?:[一二三四五六七八九十]+[、.．]|第\s*[一二三四五六七八九十\d]+\s*[部分节大题]|Part\s+[IVX\d]+)/i;
-const FIRST_SECTION_HEADING_RE =
-  /^\s*(?:一\s*[、.．]|第\s*[一1ⅠI]\s*[部分节卷大题]|Part\s+(?:I|1)\b|Section\s+(?:A|1)\b)/i;
 const EXAM_PREAMBLE_CUE_RE =
   /(?:注意事项|考试时间|时间\s*[：:]\s*\d+|满分\s*[：:]?\s*\d+|卷面分|本试卷共|答题卡|准考证号|试卷类型|机密★|绝密★|启用前|统一模拟考试|招生全国统一考试|期末|期中|联考|姓名\s*[：:]|班级\s*[：:]|考号\s*[：:]|座位号|请将答案|不得在草稿纸|考试结束后|(?:^|\s)评价(?:\s|$)|年级[上下]册)/;
 // Colons (`:` / `：`) are intentionally not terminal because introducer stems expect continuations.
@@ -85,11 +84,22 @@ export interface NeuralGroupResult {
 }
 
 export function parseGrouperVocab(jsonText: string): GrouperVocabConfig {
-  const parsed = JSON.parse(jsonText) as GrouperVocabConfig;
-  if (!parsed || typeof parsed.vocab !== "object") {
-    throw new Error("Invalid grouper_vocab.json");
+  const parsed: unknown = JSON.parse(jsonText);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Invalid grouper vocabulary");
   }
-  return parsed;
+  const cfg = parsed as Partial<GrouperVocabConfig>;
+  const matches = (values: unknown, expected: readonly string[]) =>
+    Array.isArray(values) && values.length === expected.length &&
+    expected.every((name, i) => values[i] === name);
+  if (cfg.schemaVersion !== "0.2.0" || cfg.geomDim !== 16 || cfg.maxCharLen !== 32 ||
+      (cfg.hasOrderHead !== undefined && typeof cfg.hasOrderHead !== "boolean") ||
+      !matches(cfg.roles, GROUPER_ROLES) || !matches(cfg.blockTypes, GROUPER_BLOCK_TYPES) ||
+      !cfg.vocab || typeof cfg.vocab !== "object" || Array.isArray(cfg.vocab) ||
+      !Object.values(cfg.vocab).every((v) => Number.isInteger(v) && v >= 0 && v < 2048)) {
+    throw new Error("Invalid or incompatible grouper_vocab.json");
+  }
+  return cfg as GrouperVocabConfig;
 }
 
 /**
@@ -103,8 +113,9 @@ export function featurizeBlocksForGrouper(
   vocabCfg: GrouperVocabConfig,
 ): GrouperInputTensors {
   const n = blocks.length;
-  const geomDim = vocabCfg.geomDim || 16;
-  const maxCharLen = vocabCfg.maxCharLen || 32;
+  validatePageSize(pageWidth, pageHeight);
+  const { geomDim, maxCharLen } = vocabCfg;
+  if (geomDim !== 16 || maxCharLen !== 32) throw new Error("Invalid grouper dimensions");
   const w = Math.max(pageWidth, 1);
   const h = Math.max(pageHeight, 1);
 
@@ -116,6 +127,7 @@ export function featurizeBlocksForGrouper(
     const b = blocks[i];
     if (!b) continue;
 
+    if (!isValidBbox(b.bbox) || !Number.isFinite(b.confidence)) throw new Error("Invalid grouper block");
     blockTypes[i] = BigInt(BLOCK_TYPE_TO_ID.get(b.blockType) ?? 0);
     const x1 = Math.max(0, Math.min(1, b.bbox[0] / w));
     const y1 = Math.max(0, Math.min(1, b.bbox[1] / h));
@@ -134,7 +146,7 @@ export function featurizeBlocksForGrouper(
     const startsArabic = ARABIC_Q_START_RE.test(trimmed) ? 1.0 : 0.0;
     const startsSubq = SUBQ_START_RE.test(trimmed) ? 1.0 : 0.0;
     const startsChoice = CHOICE_OPT_START_RE.test(trimmed) ? 1.0 : 0.0;
-    const startsCjkHead = CJK_HEADING_START_RE.test(trimmed) ? 1.0 : 0.0;
+    const startsCjkHead = SECTION_HEADER_RE.test(trimmed) ? 1.0 : 0.0;
     const endsOpen = trimmed.length >= 4 && !TERMINAL_PUNCT_RE.test(trimmed) ? 1.0 : 0.0;
 
     const gOff = i * geomDim;
@@ -292,6 +304,8 @@ export function computeNeuralReadingOrder(
   orderLogits: Float32Array,
 ): number[] {
   const n = blocks.length;
+  const original = () => blocks.map((_, index) => index);
+  if (orderLogits.length !== n * n || !orderLogits.every(Number.isFinite)) return original();
   const scores = new Float64Array(n);
 
   for (let i = 0; i < n; i += 1) {
@@ -422,7 +436,7 @@ export function computeNeuralReadingOrder(
     }
   }
 
-  return perm;
+  return perm.length === n && new Set(perm).size === n ? perm : original();
 }
 
 function pickBestTarget(
@@ -462,11 +476,19 @@ export function decodeNeuralGroupTree(
   rawAttachLogits: Float32Array,
   rawMatRefLogits: Float32Array,
   rawOrderLogits?: Float32Array,
+  options: { enableOcr?: boolean } = {},
 ): NeuralGroupResult {
   const n = rawBlocks.length;
   const numRoles = GROUPER_ROLES.length;
   if (n === 0) {
     return { nodes: [], ignoredBlockIds: [], orderedBlocks: [] };
+  }
+
+  if (rawBlocks.some((b) => !isValidBbox(b.bbox) || !Number.isFinite(b.confidence)) ||
+      rawRoleLogits.length !== n * numRoles || rawAttachLogits.length !== n * n ||
+      rawMatRefLogits.length !== n * n ||
+      ![rawRoleLogits, rawAttachLogits, rawMatRefLogits].every((values) => values.every(Number.isFinite))) {
+    throw new Error("Invalid neural grouping inputs");
   }
 
   // 0. Permute into neural 2D reading order when `orderLogits` is available
@@ -559,7 +581,7 @@ export function decodeNeuralGroupTree(
       hasMainBodyExtent &&
       bw <= inferredPageW * 0.085 &&
       !ARABIC_Q_START_RE.test(trimmed) &&
-      !CJK_HEADING_START_RE.test(trimmed)
+      !SECTION_HEADER_RE.test(trimmed)
     ) {
       const touchesLeftBleed =
         blk.bbox[0] <= inferredPageW * 0.025 && blk.bbox[2] <= mainBodyLeftX - outerGutterGap;
@@ -632,7 +654,7 @@ export function decodeNeuralGroupTree(
         secCol !== undefined && secCol >= 0 && b.columnIndex !== undefined && b.columnIndex >= 0
           ? b.columnIndex !== secCol
           : b.bbox[0] > firstSecColMaxX + 8;
-      if (inOtherCol && (ARABIC_Q_START_RE.test(b.text.trim()) || CJK_HEADING_START_RE.test(b.text.trim()))) {
+      if (inOtherCol && (ARABIC_Q_START_RE.test(b.text.trim()) || SECTION_HEADER_RE.test(b.text.trim()))) {
         otherColTopBodyY = Math.min(otherColTopBodyY, b.bbox[1]);
       }
     }
@@ -673,7 +695,7 @@ export function decodeNeuralGroupTree(
       blk.blockType !== "figure" &&
       blk.bbox[1] <= inferredPageH * 0.35 &&
       !ARABIC_Q_START_RE.test(trimmed) &&
-      !CJK_HEADING_START_RE.test(trimmed) &&
+      !SECTION_HEADER_RE.test(trimmed) &&
       EXAM_PREAMBLE_CUE_RE.test(trimmed)
     ) {
       const hasEarlierQuestionInCol = blocks.some((other, oi) => {
@@ -693,7 +715,9 @@ export function decodeNeuralGroupTree(
   const predRoles = new Int32Array(n);
   for (let i = 0; i < n; i += 1) {
     const blk = blocks[i];
-    if (blk && (marginIgnored[i] || isMastheadPreamble(i, blk))) {
+    const previewText = options.enableOcr === false &&
+      (blk?.blockType === "text" || blk?.blockType === "title");
+    if (!previewText && blk && (marginIgnored[i] || isMastheadPreamble(i, blk))) {
       predRoles[i] = ROLE_IGNORE;
       continue;
     }
@@ -707,7 +731,17 @@ export function decodeNeuralGroupTree(
         bestR = r;
       }
     }
-    predRoles[i] = bestR;
+    if (previewText && bestR === ROLE_IGNORE) {
+      // Without OCR, a blank text detection is still a visible preview region.
+      predRoles[i] = ROLE_B_QUESTION;
+    } else if (blk && FIGURE_EXPLICIT_QNUM_RE.test(blk.text) &&
+        (blk.blockType === "caption" || blk.blockType === "figure" || /^\s*第/.test(blk.text))) {
+      predRoles[i] = ROLE_I_QUESTION;
+    } else if (blk && blk.blockType !== "figure" && SECTION_HEADER_RE.test(blk.text)) {
+      predRoles[i] = ROLE_B_SECTION;
+    } else {
+      predRoles[i] = bestR;
+    }
   }
 
   // 1b. Structural role guardrails + monotonic question-number sequence consistency:
@@ -829,7 +863,7 @@ export function decodeNeuralGroupTree(
         blk.blockType === "text" &&
         !ARABIC_Q_START_RE.test(trimmed) &&
         !SUBQ_START_RE.test(trimmed) &&
-        !CJK_HEADING_START_RE.test(trimmed);
+        !SECTION_HEADER_RE.test(trimmed);
       const isFootnote = isUnnumberedText && FOOTNOTE_START_RE.test(trimmed);
       const nextRole = i + 1 < n ? predRoles[i + 1] : ROLE_IGNORE;
       const sandwichedInMaterial =
@@ -857,7 +891,7 @@ export function decodeNeuralGroupTree(
         lastTopQNum !== null &&
         (nextQNum === lastTopQNum + 1 || (sameColAsPrevQ && nextRole === ROLE_B_SUBQ));
 
-      if (isEmptyNonVisual && hasNonVisualBlock) {
+      if (options.enableOcr !== false && isEmptyNonVisual && hasNonVisualBlock) {
         predRoles[i] = ROLE_IGNORE;
       } else if (sandwichedInMaterial) {
         predRoles[i] = ROLE_I_MATERIAL;
@@ -1061,14 +1095,16 @@ export function decodeNeuralGroupTree(
   };
 
   // 3a. Build explicit question-number lookup (`第X题图` -> question anchor `第X题`)
-  const questionAnchorByNum = new Map<number, number>();
+  const questionAnchorByNum = new Map<number, number[]>();
   for (const qa of questionAnchors) {
     const txt = blocks[qa]?.text.trim() ?? "";
     const m = /^\s*(?:[（(]\s*[A-Za-z]?\s*[)）]?\s*)?(\d{1,3})\s*(?:[、.．)）]|[（(【\[])/.exec(txt);
     if (m?.[1]) {
       const qNum = Number.parseInt(m[1], 10);
-      if (qNum > 0 && qNum <= 200 && !questionAnchorByNum.has(qNum)) {
-        questionAnchorByNum.set(qNum, qa);
+      if (qNum > 0 && qNum <= 200) {
+        const anchors = questionAnchorByNum.get(qNum) ?? [];
+        anchors.push(qa);
+        questionAnchorByNum.set(qNum, anchors);
       }
     }
   }
@@ -1105,7 +1141,7 @@ export function decodeNeuralGroupTree(
       const fw = Math.max(blk.bbox[2] - blk.bbox[0], 1);
       let bestCapDist = Infinity;
       for (const [capIdx, capNum] of captionNumByIdx.entries()) {
-        if (capIdx === i) continue;
+        if (capIdx === i || lastSectionBefore(capIdx) !== lastSectionBefore(i)) continue;
         const cap = blocks[capIdx];
         if (!cap) continue;
         const cw = Math.max(cap.bbox[2] - cap.bbox[0], 1);
@@ -1120,7 +1156,14 @@ export function decodeNeuralGroupTree(
     }
 
     if (explicitNum !== null) {
-      const targetAnchor = questionAnchorByNum.get(explicitNum);
+      const matches = questionAnchorByNum.get(explicitNum) ?? [];
+      const local = matches.filter((qa) => lastSectionBefore(qa) === lastSectionBefore(i));
+      const distance = (qa: number) => {
+        const box = blocks[qa]!.bbox;
+        return Math.hypot(box[0] - blk.bbox[0], box[3] - blk.bbox[1]);
+      };
+      const targetAnchor = local.sort((a, b) => distance(a) - distance(b))[0] ??
+        (matches.length === 1 ? matches[0] : undefined);
       if (targetAnchor !== undefined) {
         explicitFigureTarget.set(i, targetAnchor);
         // Mark as detached if another question anchor sits between the figure and its target
@@ -1156,7 +1199,7 @@ export function decodeNeuralGroupTree(
         // explicitly matches a CJK section heading.
         const blk = blocks[i];
         const trimmed = blk?.text.trim() ?? "";
-        if (blk && !CJK_HEADING_START_RE.test(trimmed)) {
+        if (blk && !SECTION_HEADER_RE.test(trimmed)) {
           questionAnchors.push(i);
           questionAnchors.sort((a, b) => a - b);
           initAnchor(i);
@@ -1221,6 +1264,14 @@ export function decodeNeuralGroupTree(
           target = pickBestTarget(i, n, attachLogits, filterProjectiveCandidates(i, questionAnchors, "question"));
         }
       }
+    }
+    if (target === null && (r === ROLE_I_MATERIAL || r === ROLE_I_SUBQ)) {
+      // A later anchor on the page cannot own an orphan at the start of this section.
+      const anchors = r === ROLE_I_MATERIAL ? materialAnchors : questionAnchors;
+      anchors.push(i);
+      anchors.sort((a, b) => a - b);
+      initAnchor(i);
+      continue;
     }
     if (target !== null) {
       const members = anchorMembers.get(target) ?? [target];

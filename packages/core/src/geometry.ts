@@ -1,6 +1,22 @@
 import type { BBox } from "./types.js";
 
+export function validatePageSize(width: number, height: number): void {
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) ||
+      width <= 0 || height <= 0 || !Number.isSafeInteger(width * height * 4)) {
+    throw new RangeError("Expected positive integer page dimensions within the safe pixel range");
+  }
+}
+
+export function checkedPageBbox(bbox: BBox, width: number, height: number): BBox {
+  validatePageSize(width, height);
+  if (!isValidBbox(bbox)) throw new RangeError("Invalid bounding box");
+  const box = clampBbox(bbox, width, height);
+  if (!isValidBbox(box)) throw new RangeError("Bounding box is outside the page");
+  return box;
+}
+
 export function isValidBbox(bbox: BBox): boolean {
+  if (!Array.isArray(bbox) || bbox.length !== 4) return false;
   const [x1, y1, x2, y2] = bbox;
   return Number.isFinite(x1) && Number.isFinite(y1) && Number.isFinite(x2) && Number.isFinite(y2) && x2 > x1 && y2 > y1;
 }
