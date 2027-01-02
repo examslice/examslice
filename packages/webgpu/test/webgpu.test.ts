@@ -72,6 +72,95 @@ describe("@examslice/webgpu", () => {
     expect(fetchCount).toBe(1);
   });
 
+  it("evicts a corrupt cached model and refetches it instead of returning it forever", async () => {
+    const payload = new TextEncoder().encode("good-model-bytes");
+    const manifest = {
+      ...DEFAULT_MODEL_MANIFEST,
+      artifacts: DEFAULT_MODEL_MANIFEST.artifacts.map((a) =>
+        a.id === "ocr-dict"
+          ? {
+              ...a,
+              sizeBytes: payload.byteLength,
+              sha256: "bbdc5719fbf37c42bc1001406e0819c469388b01e1d2a87177836733769915e9",
+            }
+          : a,
+      ),
+    };
+    const cacheKey = "pp_ocr_v5_dict.txt__bbdc5719fbf3";
+
+    for (const corrupt of ["good-model", "bad!-model-bytes"]) {
+      const cache = new MemoryModelCache();
+      await cache.set(cacheKey, new TextEncoder().encode(corrupt));
+      let fetchCount = 0;
+      const loader = new ModelLoader({
+        cache,
+        manifest,
+        baseUrl: "/models",
+        fetchFn: async () => {
+          fetchCount += 1;
+          return new Response(payload, { status: 200 });
+        },
+      });
+
+      // Truncated and same-size-corrupt entries are both rejected, deleted
+      // and replaced by a verified download.
+      expect(await loader.loadText("ocr-dict")).toBe("good-model-bytes");
+      expect(fetchCount).toBe(1);
+      expect(await loader.loadText("ocr-dict")).toBe("good-model-bytes");
+      expect(fetchCount).toBe(1);
+    }
+  });
+
+  it("never caches a download that fails size or SHA-256 verification", async () => {
+    const payload = new TextEncoder().encode("good-model-bytes");
+    const manifest = {
+      ...DEFAULT_MODEL_MANIFEST,
+      artifacts: DEFAULT_MODEL_MANIFEST.artifacts.map((a) =>
+        a.id === "ocr-dict"
+          ? {
+              ...a,
+              sizeBytes: payload.byteLength,
+              sha256: "bbdc5719fbf37c42bc1001406e0819c469388b01e1d2a87177836733769915e9",
+            }
+          : a,
+      ),
+    };
+    const cacheKey = "pp_ocr_v5_dict.txt__bbdc5719fbf3";
+
+    for (const [body, pattern] of [
+      ["bad!-model-bytes", /SHA-256 mismatch/],
+      ["good-model", /size mismatch/],
+    ] as const) {
+      const cache = new MemoryModelCache();
+      let fetchCount = 0;
+      const loader = new ModelLoader({
+        cache,
+        manifest,
+        baseUrl: "/models",
+        fetchFn: async () => {
+          fetchCount += 1;
+          return new Response(new TextEncoder().encode(body), { status: 200 });
+        },
+      });
+
+      await expect(loader.loadBytes("ocr-dict")).rejects.toThrow(pattern);
+      expect(await cache.get(cacheKey)).toBeNull();
+      await expect(loader.loadBytes("ocr-dict")).rejects.toThrow(pattern);
+      expect(fetchCount).toBe(2);
+    }
+  });
+
+  it("keeps MemoryModelCache bytes isolated from caller mutation", async () => {
+    const cache = new MemoryModelCache();
+    const original = new Uint8Array([1, 2, 3]);
+    await cache.set("k", original);
+    original[0] = 9;
+    const first = await cache.get("k");
+    expect(first).toEqual(new Uint8Array([1, 2, 3]));
+    if (first) first[1] = 9;
+    expect(await cache.get("k")).toEqual(new Uint8Array([1, 2, 3]));
+  });
+
   it("prepares DocLayout and OCR tensors and decodes outputs cleanly", () => {
     const img: RgbaImage = {
       width: 120,
