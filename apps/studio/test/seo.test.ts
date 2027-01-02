@@ -21,7 +21,8 @@ for (const route of Object.keys(routes) as Array<keyof typeof routes>) {
   for (const prefix of ["", "/en", "/zh-CN"]) {
     const locale = prefix === "/en" ? "en" : "zh";
     const path = prefix + route;
-    const canonical = SITE_ORIGIN + (locale === "en" ? "/en" : "") + route;
+    const canonicalPath = route === "/" ? "/" : `${route}/`;
+    const canonical = SITE_ORIGIN + (locale === "en" ? "/en" : "") + canonicalPath;
     const meta = routes[route][locale];
     it(`maintains localized graph and canonical metadata for ${path}`, () => {
       const graph = buildSeoGraph(route, locale, version);
@@ -78,7 +79,7 @@ for (const route of Object.keys(routes) as Array<keyof typeof routes>) {
         check();
         for (const lang of ["zh-CN", "en", "x-default"]) {
           expect(document.querySelector(`link[hreflang="${lang}"]`)?.getAttribute("href")).toBe(
-            SITE_ORIGIN + (lang === "en" ? "/en" : "") + route,
+            SITE_ORIGIN + (lang === "en" ? "/en" : "") + canonicalPath,
           );
         }
         expect(html).toContain('<main data-prerender="examslice"');
@@ -117,4 +118,18 @@ it("includes @examslice/elements across SEO schema, FAQ, route metadata, and LLM
   expect(llms.split("\n")[2]).toContain("@examslice/elements");
   expect(llmsFull.split("\n")[2]).toContain("@examslice/elements");
   expect(llmsFull).toContain("`@examslice/elements` + SVG editor");
+});
+
+it("keeps sitemap.xml aligned with trailing-slash canonical URLs to avoid 308 redirect loops", () => {
+  const sitemap = readFileSync(join(import.meta.dirname, "../public/sitemap.xml"), "utf8");
+  const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1] ?? "");
+  expect(locs.length).toBeGreaterThanOrEqual(11);
+  for (const loc of locs) {
+    expect(loc.endsWith("/")).toBe(true);
+  }
+  for (const route of Object.keys(routes)) {
+    const canonicalPath = route === "/" ? "/" : `${route}/`;
+    expect(locs).toContain(`${SITE_ORIGIN}${canonicalPath}`);
+    expect(locs).toContain(`${SITE_ORIGIN}/en${canonicalPath}`);
+  }
 });

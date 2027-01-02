@@ -70,8 +70,9 @@ export const seoRouteKeys = Object.keys(routes);
 
 export function getRouteSeo(route: string, locale: Locale) {
   const key = Object.hasOwn(routes, route) ? (route as keyof typeof routes) : "/";
-  const zhUrl = SITE_ORIGIN + key;
-  const enUrl = `${SITE_ORIGIN}/en${key}`;
+  const canonicalPath = key === "/" ? "/" : `${key}/`;
+  const zhUrl = SITE_ORIGIN + canonicalPath;
+  const enUrl = `${SITE_ORIGIN}/en${canonicalPath}`;
   return {
     key,
     meta: routes[key][locale],
@@ -208,16 +209,16 @@ export function buildStaticPrerenderHtml(route: string, locale: Locale): string 
   const navLinks = isZh
     ? [
         { href: `${prefix}/`, label: "首页（试题分割与试卷切题）" },
-        { href: `${prefix}/playground`, label: "在线工作台（免费试卷拆录演示）" },
-        { href: `${prefix}/docs`, label: "SDK 开发文档（React / Vue / Web Component）" },
-        { href: `${prefix}/compare`, label: "方案对比（vs PaddleOCR / MinerU / Docling / Spilt）" },
+        { href: `${prefix}/playground/`, label: "在线工作台（免费试卷拆录演示）" },
+        { href: `${prefix}/docs/`, label: "SDK 开发文档（React / Vue / Web Component）" },
+        { href: `${prefix}/compare/`, label: "方案对比（vs PaddleOCR / MinerU / Docling / Spilt）" },
         { href: "/en/", label: "English" },
       ]
     : [
         { href: "/en/", label: "Home (Exam Splitting Engine)" },
-        { href: "/en/playground", label: "Live Playground" },
-        { href: "/en/docs", label: "SDK Docs (React / Vue / Web Component)" },
-        { href: "/en/compare", label: "Compare vs PaddleOCR / MinerU / Docling" },
+        { href: "/en/playground/", label: "Live Playground" },
+        { href: "/en/docs/", label: "SDK Docs (React / Vue / Web Component)" },
+        { href: "/en/compare/", label: "Compare vs PaddleOCR / MinerU / Docling" },
         { href: "/", label: "中文" },
       ];
 
