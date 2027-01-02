@@ -5,6 +5,16 @@ All notable changes to **ExamSlice** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.6] - 2027-01-02
+
+### Fixed
+- **Cached Model Integrity Verification & Self-Healing Refetch (`@examslice/webgpu`, #9 / #10 by `@muhammadrauf786`)**:
+  - `ModelLoader.loadBytes()` now validates both cached hits and fresh downloads against manifest `sizeBytes` and SHA-256 (`verifySha256: true`); corrupt or truncated cache entries are evicted and refetched automatically, failed downloads are never cached, and unavailable `crypto.subtle.digest` fails loudly with an explicit opt-out message (`verifySha256: false`).
+  - `OpfsModelCache.set()` now aborts its writable stream on error so interrupted writes cannot leave truncated artifacts under the final cache key; `MemoryModelCache` copies buffers on read/write to isolate cached bytes from caller mutation.
+
+### Changed
+- **Default Chinese Locale for Studio (`apps/studio`)**: `examslice.cc` now serves Chinese (`zh-CN`) by default at `/`, exposes English at `/en/*`, and retains backward-compatible `/zh-CN/*` routes and static SEO pages.
+
 ## [0.1.5] - 2027-01-01
 
 ### Fixed
