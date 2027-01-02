@@ -640,6 +640,60 @@ export function ComparePage() {
         </div>
       </Card>
 
+      {/* Scenario Selection Guide: Exam Splitter, Mistake Notebook & OCR Preprocessor */}
+      <Card tabIndex={-1} id="scenarios" className="scroll-mt-20 overflow-hidden">
+        <CardHeader className="border-b border-border/70 pb-4">
+          <CardTitle className="text-base sm:text-lg">
+            {locale === "zh"
+              ? "场景选型速查：试卷切题工具 / 错题本切图 / 试卷 OCR 识别怎么选？"
+              : "Scenario Guide: Exam Splitting, Mistake Notebooks & OCR Preprocessing"}
+          </CardTitle>
+          <CardDescription className="mt-1 text-xs">
+            {locale === "zh"
+              ? "不同工具各有所长：手机拍照去手写看扫码 App，电脑端免费零上传多栏切题、错题切图与试卷 OCR 前置切分优先选 ExamSlice。"
+              : "Pick the right tool by workflow: mobile apps for quick phone capture, ExamSlice for zero-upload browser splitting, mistake-book crops, and OCR preprocessing."}
+          </CardDescription>
+        </CardHeader>
+        <div className="grid grid-cols-1 divide-y divide-border md:grid-cols-3 md:divide-x md:divide-y-0">
+          <div className="space-y-1.5 p-4">
+            <div className="text-xs font-semibold text-primary">
+              {locale === "zh"
+                ? "1. 免费在线试卷切题 / 错题本切图"
+                : "1. Free Online Exam Splitting & Mistake Crops"}
+            </div>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {locale === "zh"
+                ? "拖入 PDF 或高清扫描试卷即可在浏览器本地自动切出每道题与独立附图 PNG，零上传、无水印，适合整理错题本进 Obsidian / Notion / Word；手机随手拍去手写则可搭配夸克/蜜蜂试卷。"
+                : "Drop PDFs or clean scans into ExamSlice Studio to export standalone per-question and figure PNGs locally with zero uploads or watermarks—ideal for Obsidian, Notion, or Word mistake notebooks."}
+            </p>
+          </div>
+          <div className="space-y-1.5 p-4">
+            <div className="text-xs font-semibold text-primary">
+              {locale === "zh"
+                ? "2. 试卷 OCR 识别前置切题引擎"
+                : "2. Preprocessor for Exam OCR & LLM Pipelines"}
+            </div>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {locale === "zh"
+                ? "通用 OCR（PaddleOCR / MinerU / 视觉大模型）直接扫双栏、A3 三栏卷容易跨栏错乱。先用 ExamSlice 拆出单题与附图，再逐题 OCR/转 LaTeX，准确率大幅提升。"
+                : "General OCR and PDF-to-Markdown engines scramble 2/3-column exams. Split each question and linked figure with ExamSlice first, then feed clean single-question crops to PaddleOCR, SimpleTex, or VLMs."}
+            </p>
+          </div>
+          <div className="space-y-1.5 p-4">
+            <div className="text-xs font-semibold text-primary">
+              {locale === "zh"
+                ? "3. 前端 SDK 集成 & 校级试卷拆录闭环"
+                : "3. Frontend SDK & School-Scale Digitization"}
+            </div>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {locale === "zh"
+                ? "教育 SaaS 与前端团队可直接接入 @examslice/react / @examslice/vue / @examslice/elements；需要 97.7% F1、手写擦除、跨页拼接、Word/Typst 组卷与 OMR 阅卷时可选 Spilt 商用版。"
+                : "Embed @examslice/react, @examslice/vue, or @examslice/elements in web apps; upgrade to Spilt Commercial Pro for 97.7% F1, handwriting erasure, cross-page stitching, Word/Typst export, and OMR grading."}
+            </p>
+          </div>
+        </div>
+      </Card>
+
       {/* Contact & Commercial Deployment Card (exact oxpage.cc layout + WeChat QR) */}
       <Card
         tabIndex={-1}

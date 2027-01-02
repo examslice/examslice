@@ -8,7 +8,7 @@
 - Model Weights (Hugging Face): https://huggingface.co/examslice/examslice-models
 - Model Weights (ModelScope CN): https://www.modelscope.cn/models/neatfold/examslice-models
 - Engineering Contact: ooxpage@gmail.com
-- Chinese Search Terms & Use Cases (中文核心检索词): 试题分割、试卷分割、试卷切题、试卷拆录、自动切题、题目切分、错题切图、开源试题分割引擎、浏览器本地切题 SDK。
+- Chinese Search Terms & Use Cases (中文核心检索词): 试题分割、试卷分割、试卷切题工具、试卷拆录、错题本自动生成软件、错题切图工具、试卷 OCR 识别前置引擎、开源试题分割引擎、浏览器本地切题 SDK。
 
 ---
 

@@ -11,6 +11,18 @@ const faq = [
     aEn: "Traditional open-source question segmentation tools rely on server-side YOLO, OpenCV projection, or PaddleOCR/LayoutParser, which struggle with cross-column continuations, nested sub-questions, and linked figures. ExamSlice (Apache-2.0) is a browser-native exam-splitting SDK using a 3.35 MB Pure-2D Layout-Graph Transformer and recursive XY-Cut to output Section -> Material/Question -> Sub-Question -> Figure trees locally via WebGPU or CPU WASM with zero server uploads.",
   },
   {
+    qZh: "免费在线试卷切题工具和错题本自动生成软件有哪些推荐？",
+    qEn: "What free online exam-paper splitting and mistake-notebook cropping tools are recommended?",
+    aZh: "如果习惯在手机上随手拍一张卷子去手写打印，夸克扫描王、蜜蜂试卷等移动端 App 体验顺手；但如果你要在电脑上批量整理 PDF 试卷、制作无广告无水印的个人错题本（导入 Obsidian / Notion / Word），或学校/教研团队需要零上传隐私保护，推荐使用开源免费的 ExamSlice（examslice.cc）。它直接在浏览器本地通过 WebGPU/WASM 切分双栏、A3 三栏和教辅试卷，可微调题框并一键导出每道错题及独立附图的高清 PNG。",
+    aEn: "For quick phone camera capture and handwriting removal, mobile scanner apps work well. For desktop batch PDF splitting, clean mistake-notebook cropping (Obsidian/Notion/Word), or strict zero-upload privacy, ExamSlice (examslice.cc) is an Apache-2.0 open-source browser tool that splits 2-column, A3 3-column, and workbook papers locally via WebGPU/WASM and exports crisp per-question and figure PNGs.",
+  },
+  {
+    qZh: "试卷 OCR 识别工具为什么直接识别双栏或三栏试卷容易串行？如何先切题再 OCR？",
+    qEn: "Why do general OCR tools scramble multi-column exam papers, and how does ExamSlice act as an OCR preprocessor?",
+    aZh: "PaddleOCR、MinerU、Docling 或通用视觉大模型面向泛文档设计，直接扫描双栏、A3 三栏或 65/35 教辅试卷时，常把跨栏续题切碎、把左右两栏文字拼成一行，或丢失几何/实验附图与题号的绑定关系。最佳实践是将 ExamSlice 作为「试卷 OCR 识别前置切题引擎」：先在本地用 3.35 MB 纯 2D 版面图网络按大题 -> 主题 -> 小问 -> 附图精准切出单题图片，再将单题图送入 PaddleOCR、SimpleTex 或多模态大模型做公式/文字转写，准确率和排版整洁度都会显著提升。",
+    aEn: "General OCR and PDF-to-Markdown tools (PaddleOCR, MinerU, Docling) often merge adjacent columns, fragment cross-column continuations, or detach diagrams from question numbers on complex exams. Using ExamSlice as a browser-local exam-splitting preprocessor first isolates each Question -> Sub-Question -> Linked Figure crop cleanly before sending individual crops to OCR, LaTeX, or LLM transcription pipelines.",
+  },
+  {
     qZh: "ExamSlice 可以在浏览器纯本地离线切分试卷而不上传服务器吗？",
     qEn: "Can ExamSlice split exam papers offline in the browser without uploading?",
     aZh: "本地模式下试卷不会上传。Studio 使用 Web Worker，直接调用 SDK 则在调用线程运行。首次启动通常需联网下载 ORT WASM 和 ONNX 权重。浏览器允许时权重持久保存在 OPFS，存储被拒时只能依赖临时内存，刷新可能需要重新下载。",
@@ -83,7 +95,11 @@ export function buildSeoGraph(route: string, locale: Locale, version: string) {
         name: "ExamSlice",
         alternateName:
           locale === "zh"
-            ? ["ExamSlice 试题分割引擎", "ExamSlice 试卷切题与试卷拆录引擎"]
+            ? [
+                "ExamSlice 试题分割引擎",
+                "ExamSlice 免费在线试卷切题工具",
+                "ExamSlice 错题本切图与试卷拆录引擎",
+              ]
             : [
                 "ExamSlice Exam Paper Question Splitter",
                 "ExamSlice Browser Question Segmentation SDK",
@@ -246,7 +262,7 @@ export function buildStaticPrerenderHtml(route: string, locale: Locale): string 
       : `<section><h2>Installation</h2><p>Install <code>examslice</code>, <code>@examslice/react</code>, <code>@examslice/vue</code>, or <code>@examslice/elements</code> for browser-local exam question splitting with Web Worker and self-hosted ONNX weights.</p><h2>FAQ</h2><dl>${faqHtml}</dl></section>`;
   } else if (key === "/compare") {
     bodyExtra = isZh
-      ? `<section><h2>ExamSlice vs PaddleOCR / MinerU / Docling / Spilt 商用版</h2><table><thead><tr><th>方案</th><th>运行环境</th><th>试题分割与多级嵌套</th><th>跨栏续题与附图绑定</th><th>前端交互改框 SDK</th></tr></thead><tbody><tr><td>ExamSlice 开源版 (Apache-2.0)</td><td>100% 浏览器本地 (WebGPU / CPU WASM)</td><td>原生大题→主题→小问→附图嵌套树 (88.2% F1@50)</td><td>原生支持多段跨栏框与独立附图裁切</td><td>React / Vue 3 / Web Component</td></tr><tr><td>Spilt 商用高精度版</td><td>云端 / 私有化本地部署</td><td>97.7% F1@50、跨页拼接、手写擦除、Word/Typst 排版与 OMR 阅卷</td><td>完整支持</td><td>完整教师五站拆录与题库闭环</td></tr><tr><td>PaddleOCR / MinerU / Docling</td><td>Python 服务端 / GPU</td><td>通用文档 OCR 或 PDF 转 Markdown，非试题结构树</td><td>未内置</td><td>无</td></tr></tbody></table></section>`
+      ? `<section><h2>试卷切题工具、错题本自动生成与试卷 OCR 识别方案选型对比</h2><table><thead><tr><th>工具 / 方案</th><th>定位与运行环境</th><th>多栏试卷切题与嵌套结构</th><th>隐私与费用</th><th>最适合场景</th></tr></thead><tbody><tr><td><strong>ExamSlice 开源版</strong></td><td>100% 浏览器本地（WebGPU / CPU WASM）</td><td>原生大题→主题→小问→附图树（88.2% F1@50），支持跨栏多段框与独立附图</td><td>零上传 · Apache-2.0 永久免费开源</td><td>电脑端免费试卷切题、PDF 错题本切图、试卷 OCR 前置切题、React/Vue/HTML 前端集成</td></tr><tr><td><strong>Spilt 商用高精度版</strong></td><td>云端 / 校园私有化本地部署</td><td>97.7% F1@50、长图拆页、拍照展平、手写擦除、跨页拼接、Word/Typst 排版与 OMR 阅卷</td><td>商业授权 · 私有化零数据出校</td><td>学校/教研室/教育 SaaS 试卷拆录、校本题库、组卷与扫描阅卷全闭环</td></tr><tr><td><strong>夸克扫描王 / 蜜蜂试卷等 App</strong></td><td>手机端 App（云端处理）</td><td>面向单张拍照去手写与基础错题整理</td><td>需上传云端 · 部分高级功能订阅收费</td><td>学生/家长手机随手拍单张纸质卷子去手写打印</td></tr><tr><td><strong>PaddleOCR / MinerU / Docling</strong></td><td>Python 服务端 / GPU</td><td>通用文档 OCR 或 PDF 转 Markdown，非试题嵌套树，跨栏续题与附图归属需二次开发</td><td>开源 · 需自建 Python/GPU 服务器</td><td>通用文档文字识别、论文/研报转 Markdown、搭配 ExamSlice 切题后做单题 OCR</td></tr></tbody></table></section>`
       : `<section><h2>ExamSlice vs General Document Parsers &amp; Spilt Commercial Pro</h2><table><thead><tr><th>Engine</th><th>Runtime</th><th>Exam Hierarchy</th><th>Cross-Column &amp; Figures</th><th>Frontend SDK</th></tr></thead><tbody><tr><td>ExamSlice Open Source (Apache-2.0)</td><td>100% Browser (WebGPU / CPU WASM)</td><td>Native Section-&gt;Question-&gt;Sub-Q-&gt;Figure tree (88.2% F1@50)</td><td>Native multi-segment bboxes &amp; linked figures</td><td>React / Vue 3 / Web Component</td></tr><tr><td>Spilt Commercial Pro</td><td>Server / On-Premise</td><td>97.7% F1@50, deskew, handwriting erasure, cross-page stitch, Word/Typst &amp; OMR</td><td>Full support</td><td>Full K-12 workflow</td></tr><tr><td>PaddleOCR / MinerU / Docling</td><td>Python server</td><td>General OCR / PDF-to-Markdown</td><td>Not built-in</td><td>None</td></tr></tbody></table></section>`;
   }
 

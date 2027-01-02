@@ -18,9 +18,9 @@
       "keywords": "ExamSlice Playground, exam splitter demo, PDF question crop, WebGPU, CPU WASM, question hierarchy"
     },
     "zh": {
-      "title": "在线试题分割与试卷切题工作台 — ExamSlice 浏览器本地试卷拆录演示",
-      "description": "免费在线试题分割、试卷切题与试卷拆录工作台（零上传浏览器本地运行）：内置双栏、A3 三栏、65/35 教辅与上单下双样例，支持多页 PDF 切题、自动切题、交互式拖拽改框与独立题图/附图 PNG 导出。",
-      "keywords": "ExamSlice 工作台, 在线试题分割, 在线试卷切题, 试卷拆录, PDF 切题, 自动切题, 错题切图, WebGPU 演示, CPU WASM, 试题裁切"
+      "title": "在线试卷切题工具与试题分割工作台 — ExamSlice 免费浏览器本地试卷拆录/错题切图",
+      "description": "免费免登录的在线试卷切题工具与错题本切图工作台（零上传浏览器本地运行）：内置双栏、A3 三栏、65/35 教辅与上单下双样例，支持多页 PDF 试卷拆录、自动试题分割、交互式改框与独立错题 PNG 导出，可直接作为试卷 OCR 识别前置切题工具。",
+      "keywords": "ExamSlice 工作台, 试卷切题工具, 在线试题分割, 错题本自动生成, 错题切图, 试卷拆录, 试卷 OCR 识别前置, PDF 切题, WebGPU 演示, CPU WASM"
     }
   },
   "/docs": {
@@ -42,9 +42,9 @@
       "keywords": "ExamSlice vs MinerU, ExamSlice vs PaddleOCR, ExamSlice vs Docling, Spilt Commercial Pro, exam splitting benchmark, F1@70"
     },
     "zh": {
-      "title": "开源试题分割与试卷切题方案对比 — ExamSlice vs PaddleOCR / MinerU / Docling 与 Spilt 商用版",
-      "description": "开源试题分割、试卷切题与试卷拆录技术方案横向对比：ExamSlice 浏览器本地引擎对比 PaddleOCR、MinerU、Docling 等通用文档解析库，以及 Spilt 商用高精度试卷拆录版（97.7% F1）的架构、指标与选型指南。",
-      "keywords": "开源试题分割对比, 试卷切题方案, 试卷拆录对比, ExamSlice 对比 MinerU, ExamSlice 对比 PaddleOCR, Spilt 商用版, F1@70"
+      "title": "试卷切题工具、错题本切图与试卷 OCR 识别方案对比 — ExamSlice vs 夸克/蜜蜂试卷/PaddleOCR/MinerU/Docling",
+      "description": "试卷切题工具、错题本自动生成软件与试卷 OCR 识别工具横向选型对比：ExamSlice 开源浏览器本地引擎对比夸克/蜜蜂试卷、PaddleOCR、MinerU、Docling 及 Spilt 商用版（97.7% F1）的架构、隐私、多栏切题能力与适用场景。",
+      "keywords": "试卷切题工具, 错题本自动生成软件, 试卷 OCR 识别工具, 开源试题分割对比, 试卷拆录对比, ExamSlice 对比 MinerU, ExamSlice 对比 PaddleOCR, Spilt 商用版, F1@70"
     }
   }
 }
