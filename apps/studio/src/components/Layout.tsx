@@ -102,20 +102,6 @@ export function Layout() {
                 className="inline-flex items-center rounded-full bg-muted/85 p-0.5 text-[11.5px] sm:text-xs font-medium"
               >
                 <Link
-                  to={enRoute}
-                  role="tab"
-                  aria-selected={locale === "en"}
-                  hrefLang="en"
-                  className={cn(
-                    "rounded-full px-2 py-1 sm:px-2.5 transition-all",
-                    locale === "en"
-                      ? "bg-background font-semibold text-foreground shadow-2xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  EN
-                </Link>
-                <Link
                   to={zhRoute}
                   role="tab"
                   aria-selected={locale === "zh"}
@@ -128,6 +114,20 @@ export function Layout() {
                   )}
                 >
                   中文
+                </Link>
+                <Link
+                  to={enRoute}
+                  role="tab"
+                  aria-selected={locale === "en"}
+                  hrefLang="en"
+                  className={cn(
+                    "rounded-full px-2 py-1 sm:px-2.5 transition-all",
+                    locale === "en"
+                      ? "bg-background font-semibold text-foreground shadow-2xs"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  EN
                 </Link>
               </div>
 

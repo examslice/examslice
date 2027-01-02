@@ -5,64 +5,64 @@
 >
   <url>
     <loc>https://examslice.cc/</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://examslice.cc/" />
-    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://examslice.cc/zh-CN/" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://examslice.cc/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://examslice.cc/en/" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://examslice.cc/" />
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
   </url>
   <url>
-    <loc>https://examslice.cc/zh-CN/</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://examslice.cc/" />
-    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://examslice.cc/zh-CN/" />
+    <loc>https://examslice.cc/en/</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://examslice.cc/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://examslice.cc/en/" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://examslice.cc/" />
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
   </url>
   <url>
     <loc>https://examslice.cc/playground</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://examslice.cc/playground" />
-    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://examslice.cc/zh-CN/playground" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://examslice.cc/playground" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://examslice.cc/en/playground" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://examslice.cc/playground" />
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://examslice.cc/zh-CN/playground</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://examslice.cc/playground" />
-    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://examslice.cc/zh-CN/playground" />
+    <loc>https://examslice.cc/en/playground</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://examslice.cc/playground" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://examslice.cc/en/playground" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://examslice.cc/playground" />
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
     <loc>https://examslice.cc/docs</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://examslice.cc/docs" />
-    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://examslice.cc/zh-CN/docs" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://examslice.cc/docs" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://examslice.cc/en/docs" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://examslice.cc/docs" />
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://examslice.cc/zh-CN/docs</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://examslice.cc/docs" />
-    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://examslice.cc/zh-CN/docs" />
+    <loc>https://examslice.cc/en/docs</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://examslice.cc/docs" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://examslice.cc/en/docs" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://examslice.cc/docs" />
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://examslice.cc/compare</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://examslice.cc/compare" />
-    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://examslice.cc/zh-CN/compare" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://examslice.cc/compare" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://examslice.cc/en/compare" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://examslice.cc/compare" />
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://examslice.cc/zh-CN/compare</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://examslice.cc/compare" />
-    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://examslice.cc/zh-CN/compare" />
+    <loc>https://examslice.cc/en/compare</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://examslice.cc/compare" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://examslice.cc/en/compare" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://examslice.cc/compare" />
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>

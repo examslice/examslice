@@ -13,11 +13,11 @@ import { COPY, type Copy, type Locale } from "../i18n.js";
 const STORAGE_KEY = "examslice_locale";
 
 export function getLocaleFromPath(pathname: string): Locale {
-  return /^\/zh-cn(\/|$)/i.test(pathname) ? "zh" : "en";
+  return /^\/en(\/|$)/i.test(pathname) ? "en" : "zh";
 }
 
 export function stripLocalePrefix(pathname: string): string {
-  const stripped = pathname.replace(/^\/zh-cn(?=\/|$)/i, "").replace(/\/+$/, "");
+  const stripped = pathname.replace(/^\/(?:en|zh-cn)(?=\/|$)/i, "").replace(/\/+$/, "");
   if (!stripped) return "/";
   return stripped.startsWith("/") ? stripped : `/${stripped}`;
 }
@@ -26,10 +26,10 @@ export function buildLocalizedPath(pathWithQuery: string, locale: Locale): strin
   const [rawPath = "/", rawQuery] = pathWithQuery.split("?");
   const clean = stripLocalePrefix(rawPath).replace(/\/+$/, "") || "/";
   const localized =
-    locale === "zh"
+    locale === "en"
       ? clean === "/"
-        ? "/zh-CN/"
-        : `/zh-CN${clean}`
+        ? "/en/"
+        : `/en${clean}`
       : clean;
   return rawQuery ? `${localized}?${rawQuery}` : localized;
 }

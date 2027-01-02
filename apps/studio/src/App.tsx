@@ -11,14 +11,22 @@ export function App() {
     <BrowserRouter basename={import.meta.env.BASE_URL}>
       <StudioProvider>
         <Routes>
-          {/* Default English routes (matching oxpage.cc SEO structure) */}
+          {/* Default Chinese routes (/) */}
           <Route element={<Layout />}>
             <Route index element={<HomePage />} />
             <Route path="playground" element={<PlaygroundPage />} />
             <Route path="docs" element={<DocsPage />} />
             <Route path="compare" element={<ComparePage />} />
 
-            {/* Dedicated /zh-CN/* Chinese routes */}
+            {/* Dedicated /en/* English routes */}
+            <Route path="en">
+              <Route index element={<HomePage />} />
+              <Route path="playground" element={<PlaygroundPage />} />
+              <Route path="docs" element={<DocsPage />} />
+              <Route path="compare" element={<ComparePage />} />
+            </Route>
+
+            {/* Backward-compatible /zh-CN/* Chinese routes */}
             <Route path="zh-CN">
               <Route index element={<HomePage />} />
               <Route path="playground" element={<PlaygroundPage />} />
@@ -27,7 +35,7 @@ export function App() {
             </Route>
 
             {/* Case-insensitive /zh-cn redirect */}
-            <Route path="zh-cn/*" element={<Navigate to="/zh-CN/" replace />} />
+            <Route path="zh-cn/*" element={<Navigate to="/" replace />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>

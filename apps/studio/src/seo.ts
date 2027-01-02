@@ -47,14 +47,14 @@ export function applyDocumentSeo(pathname: string, locale: Locale): void {
   upsertMeta("name", "description", meta.description);
   upsertMeta("name", "keywords", meta.keywords);
 
-  const enUrl = baseRoute === "/" ? `${SITE_ORIGIN}/` : `${SITE_ORIGIN}${baseRoute}`;
-  const zhUrl = baseRoute === "/" ? `${SITE_ORIGIN}/zh-CN/` : `${SITE_ORIGIN}/zh-CN${baseRoute}`;
-  const canonicalUrl = locale === "zh" ? zhUrl : enUrl;
+  const zhUrl = baseRoute === "/" ? `${SITE_ORIGIN}/` : `${SITE_ORIGIN}${baseRoute}`;
+  const enUrl = baseRoute === "/" ? `${SITE_ORIGIN}/en/` : `${SITE_ORIGIN}/en${baseRoute}`;
+  const canonicalUrl = locale === "en" ? enUrl : zhUrl;
 
   upsertLink("canonical", canonicalUrl);
-  upsertLink("alternate", enUrl, "en");
   upsertLink("alternate", zhUrl, "zh-CN");
-  upsertLink("alternate", enUrl, "x-default");
+  upsertLink("alternate", enUrl, "en");
+  upsertLink("alternate", zhUrl, "x-default");
 
   upsertMeta("property", "og:title", meta.title);
   upsertMeta("property", "og:description", meta.description);

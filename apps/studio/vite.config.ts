@@ -98,9 +98,10 @@ function stripBundledOrtWasmPlugin(): Plugin {
 }
 
 /**
- * Emits static per-route, per-locale HTML files (EN at `/` and ZH at `/zh-CN/`)
- * so search crawlers and link unfurlers read exact localized `<title>`, `<meta>`,
- * `canonical`, `hreflang`, Open Graph, and JSON-LD without executing JavaScript.
+ * Emits static per-route, per-locale HTML files (default ZH at `/`, EN at `/en/`,
+ * plus backward-compatible ZH aliases at `/zh-CN/`) so search crawlers and link
+ * unfurlers read exact localized `<title>`, `<meta>`, `canonical`, `hreflang`,
+ * Open Graph, and JSON-LD without executing JavaScript.
  */
 function generateMultilingualSeoHtmlPlugin(): Plugin {
   return {
@@ -120,10 +121,10 @@ function generateMultilingualSeoHtmlPlugin(): Plugin {
         const meta = routesMeta[routeKey]?.[locale];
         if (!meta) return templateHtml;
         const cleanRoute = routeKey === "/" ? "/" : routeKey;
-        const enUrl = cleanRoute === "/" ? `${SITE_ORIGIN}/` : `${SITE_ORIGIN}${cleanRoute}`;
-        const zhUrl =
-          cleanRoute === "/" ? `${SITE_ORIGIN}/zh-CN/` : `${SITE_ORIGIN}/zh-CN${cleanRoute}`;
-        const canonicalUrl = locale === "zh" ? zhUrl : enUrl;
+        const zhUrl = cleanRoute === "/" ? `${SITE_ORIGIN}/` : `${SITE_ORIGIN}${cleanRoute}`;
+        const enUrl =
+          cleanRoute === "/" ? `${SITE_ORIGIN}/en/` : `${SITE_ORIGIN}/en${cleanRoute}`;
+        const canonicalUrl = locale === "en" ? enUrl : zhUrl;
         const htmlLang = locale === "zh" ? "zh-CN" : "en";
         const ogLocale = locale === "zh" ? "zh_CN" : "en_US";
         const ogLocaleAlt = locale === "zh" ? "en_US" : "zh_CN";
@@ -135,7 +136,7 @@ function generateMultilingualSeoHtmlPlugin(): Plugin {
             name: "ExamSlice",
             applicationCategory: "DeveloperApplication",
             operatingSystem: "Web Browser (WebGPU, WebAssembly CPU)",
-            softwareVersion: "0.1.0",
+            softwareVersion: "0.1.5",
             license: "https://www.apache.org/licenses/LICENSE-2.0",
             url: canonicalUrl,
             codeRepository: "https://github.com/examslice/examslice",
@@ -176,7 +177,7 @@ function generateMultilingualSeoHtmlPlugin(): Plugin {
           )
           .replace(
             /<link\s+rel="alternate"\s+hreflang="x-default"\s+href="[^"]*"\s*\/>/i,
-            `<link rel="alternate" hreflang="x-default" href="${enUrl}" />`,
+            `<link rel="alternate" hreflang="x-default" href="${zhUrl}" />`,
           )
           .replace(
             /<meta\s+property="og:locale"\s+content="[^"]*"\s*\/>/i,
@@ -216,8 +217,14 @@ function generateMultilingualSeoHtmlPlugin(): Plugin {
         const sub = routeKey === "/" ? "" : routeKey.replace(/^\/+/, "");
         const targets: Array<{ locale: "en" | "zh"; outFile: string }> = [
           {
-            locale: "en",
+            locale: "zh",
             outFile: sub ? path.join(distDir, sub, "index.html") : path.join(distDir, "index.html"),
+          },
+          {
+            locale: "en",
+            outFile: sub
+              ? path.join(distDir, "en", sub, "index.html")
+              : path.join(distDir, "en", "index.html"),
           },
           {
             locale: "zh",
