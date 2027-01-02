@@ -5,6 +5,23 @@ All notable changes to **ExamSlice** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.7] - 2027-01-02
+
+### Fixed
+- **ONNX Session Ownership, Fallback & Worker Lifecycle Hardening (`@examslice/webgpu`)**:
+  - Made `initModels()` transactional and single-flight per requested backend; partial failures and superseded initializations now release every acquired session cleanly, and WebGPU→WASM fallbacks drain and replace slots atomically.
+  - Serialized worker `init` / `slice` / `dispose` commands, guarded automatic `onmessage` binding to dedicated worker scopes, validated unknown payloads and duplicate active request IDs, and deduplicated concurrent cold model downloads.
+  - Added streaming byte-cap + `AbortSignal`/timeout enforcement on model downloads and graceful best-effort OPFS fallback to memory when browser storage is denied or quota-limited.
+- **Silent Content Loss & Algorithm Robustness (`@examslice/core`, `@examslice/webgpu`)**:
+  - Bounded `注意事项：` notice swallowing so numbered question sequences on unsectioned pages are preserved; fixed section-heading matching (`第1题图` no longer triggers a false section; `第Ⅰ卷`/`第一卷`/`Part I` recognized) and scoped figure caption links to their current section first.
+  - Added local anchor recovery and complete block-accounting verification in `decodeNeuralGroupTree`, preserved geometry in `enableOcr: false` layout-only preview mode, enforced strict schema/coverage validation before accepting VLM refinements or Pro API responses, and hardened `editor.ts` merge/delete deduplication and `sharedRefIds` cleanup.
+- **Studio Reliability & Zero-Data-Loss Editing (`apps/studio`)**:
+  - Fixed worker client deadlock when switching mirrors/backends mid-run, cached worker initialization across repeated Slice calls, introduced document generation & page revision guards against overlapping loads/edits, kept `PlaygroundPage` / `DocsPage` mounted across 中文 ↔ EN switches (preserving `#hash` and `?query`), and ensured PDF.js `loadingTask.destroy()` + canvas cleanup + blob URL revocation in `finally`.
+
+### Changed
+- **72% Smaller Studio Homepage Bundle & Improved First-Run UX (`apps/studio`)**: Lazy-loaded `PlaygroundPage` / `DocsPage` / `ComparePage` and dynamically imported `pdfRenderer` on demand, cutting the initial homepage JS bundle from `1,584 kB` (`481 kB` gzip) to `439 kB` (`138 kB` gzip), and added explicit first-download OPFS cache hints.
+- **Engineering Standards, Tests & CI Security**: Added `@biomejs/biome` linting in CI, added the first Studio unit test suite (**89 total unit tests** across all 4 packages), pinned GitHub Actions to full commit SHAs with least-privilege permissions, defaulted manual `release.yml` dispatch to `dry_run: true`, aligned `engines.node` to `>=22.13.0`, and generated `docs/assets/social-preview.png` (`1280×640`).
+
 ## [0.1.6] - 2027-01-02
 
 ### Fixed

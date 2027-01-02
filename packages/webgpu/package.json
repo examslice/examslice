@@ -1,6 +1,6 @@
 {
   "name": "@examslice/webgpu",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "Browser WebGPU and WASM inference runtime, OPFS model cache, and optional BYOK VLM adapter for ExamSlice",
   "license": "Apache-2.0",
   "type": "module",
