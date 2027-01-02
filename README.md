@@ -134,8 +134,8 @@ const { status, nodes, result, slice, updateNodeBox } = useExamSlicer({
 <!-- Zero-build CDN Web Component (see examples/html-cdn) -->
 <exam-slice-canvas id="canvas" editable></exam-slice-canvas>
 <script type="module">
-  import "https://esm.sh/@examslice/elements@0.2.0/define";
-  import { ExamSliceController } from "https://esm.sh/@examslice/elements@0.2.0";
+  import "https://esm.sh/@examslice/elements@0.2.1/define";
+  import { ExamSliceController } from "https://esm.sh/@examslice/elements@0.2.1";
 
   const slicer = new ExamSliceController({
     config: { mirror: "huggingface", preferredBackend: "auto" },
@@ -175,7 +175,7 @@ See [docs/sdk-guide.md](./docs/sdk-guide.md) for the complete Worker protocol, `
 
 ### ExamSlice vs. General Document Parsers
 
-| Dimension | ExamSlice (`v0.2.0`) | PaddleOCR | MinerU | Docling |
+| Dimension | ExamSlice (`v0.2.1`) | PaddleOCR | MinerU | Docling |
 | :--- | :--- | :--- | :--- | :--- |
 | **Runtime** | **100% In-Browser (WebGPU / CPU WASM)** | Python / C++ Server | Python + GPU Server | Python Server |
 | **Primary Output** | **Section → Question → Sub-Q → Figure tree** | Flat OCR lines / layout regions | Generic PDF-to-Markdown / JSON | Generic PDF/Office JSON / Markdown |

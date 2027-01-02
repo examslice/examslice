@@ -5,6 +5,29 @@ All notable changes to **ExamSlice** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2027-01-02
+
+### Summary
+Patch hardening and compliance release integrating community PR [#13](https://github.com/examslice/examslice/pull/13) (`@muhammadrauf786`, closing [#12](https://github.com/examslice/examslice/issues/12)) plus **50+ confirmed fixes** from a 4-persona real-user & adversarial fuzz/concurrency/E2E audit, expanding automated test coverage from 310 to **369 passing tests**.
+
+### Fixed & Hardened
+- **Apache-2.0 Packaging & Sourcemaps (All 6 npm Packages)**:
+  - Shipped `NOTICE` alongside `LICENSE` in all 6 publishable packages (`examslice`, `@examslice/core`, `@examslice/webgpu`, `@examslice/react`, `@examslice/vue`, `@examslice/elements`), enabled `inlineSources: true` in `tsconfig.base.json` so `.js.map` files never reference missing `../src/*.ts`, added `engines` and `sideEffects` metadata, and hardened `.github/workflows/verify-release.mjs` & `release.yml`.
+- **Core & WebGPU Engine (`@examslice/core`, `@examslice/webgpu`, `examslice`)**:
+  - **PR #13 (`@muhammadrauf786`)**: Kept `prepareOcrDetTensor`, `prepareOcrRecTensor`, and `prepareOcrRecBatchTensor` dimensions within caller-requested unaligned `maxSide`/`maxWidth` bounds while preserving 32/8 alignment.
+  - Hardened `ocrRecBatchSize` (`NaN`/fractional clamping), `decodeOcrDetHeatmap` (negative/`NaN` options, transitive sorting, `[0, 1]` score clamp, `unclipRatio === 1.0`), `decodeCtcGreedy`/`decodeCtcGreedyBatch` bounds & empty-text confidence, `parseOcrCharacterDict` BOM/CR handling, and `decodeDocLayoutDetections` `NaN`/`0` thresholds.
+  - Fixed `OpfsModelCache` 0-byte orphan cleanup & preserved readable OPFS cache across transient/`QuotaExceededError`/Safari write failures; fixed `ModelLoader` unhashed cross-origin cache poisoning, mirror-failover in-flight coalescing, negative `Content-Length`, and safe `resolveArtifactUrl` mirror lookup.
+  - Fixed `worker.ts` immediate ID-reuse race (`active.delete(id)` before reply), added `cancel` request support and active/queued abort on `dispose`/re-`init`, and tightened nested config validation.
+  - Fixed `grouper.ts` prototype-key vocabulary guards, normalized `[0, 1]` bounds, 2-cycle/tie-breaking permutation invariance, and `rawOrderLogits` validation; hardened `vlm.ts` JSON extraction & all-ignored pages; hardened `pro.ts` page/node/reference checks & forwarded `enableDeskew` + RFC 2397 Data URL MIME parsing.
+  - Fixed `core` `mergeFragments` degenerate-bbox guards & cumulative column bounds, `mergeQuestionNodes` line/blockId deduplication, `addManualQuestionNode` same-millisecond unique IDs, `anti-merge.ts` `NaN` confidence filtering, `ordering.ts` `pageWidth` validation & transitive sorting, `geometry.ts` `NaN`/overflow safety, and cross-realm `Uint8ClampedArray` acceptance in `validateRgbaImage`.
+- **Framework SDKs & Examples (`@examslice/react`, `@examslice/vue`, `@examslice/elements`)**:
+  - Added cross-realm/iframe input guards, `<picture>` element support, SVG `Blob` fallback decoding, and positive finite `safeDimension()` guards preventing inverted bboxes and `viewBox="0 0 NaN NaN"`.
+  - Fixed Vue `MaybeRefOrGetter` `config`/`autoInit`, batched reactive config watcher, Node SSR `effectScope` guard, and in-place `selectedIds` drag cancellation; fixed React 18 SSR `useIsomorphicLayoutEffect` and `autoInit` mount race; fixed `<exam-slice-canvas>` duplicate-ID Shadow DOM `<g>` leaks, pre-upgrade property shadowing precedence, and `undefined` attribute cleanup; fixed `deleteNode` no-op return and `window` `pointermove` fallback.
+  - Updated all 4 examples to reset file `<input>` values, respect `mergeNodes()` validation results, and close `ImageBitmap` cleanly.
+- **Studio Web App & SEO (`apps/studio`)**:
+  - Added slicing/download **Cancel** button, touch-friendly **Multi-select** toggle, per-page 20-step **Undo (`Ctrl+Z`)**, localized staggered manual boxes, localized Chinese error messages, and semantic `<h1>`.
+  - Fixed mobile touch scroll trap (scoped `touch-action: none` to boxes/handles), mobile Row 2 toolbar wrapping, `320px` Hero tab clipping, `/nonexistent` locale preservation, duplicate `BrandLogo` SVG gradient IDs, detached crop canvas cleanup, PDF.js abort rejection guard, and `@examslice/elements` sync across Compare/FAQ/JSON-LD/`llms*.txt`.
+
 ## [0.2.0] - 2027-01-02
 
 ### Milestone Summary

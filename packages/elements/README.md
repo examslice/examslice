@@ -16,8 +16,8 @@ npm install @examslice/elements
 <div id="stage" hidden><exam-slice-canvas id="canvas" editable></exam-slice-canvas></div>
 
 <script type="module">
-  import "https://esm.sh/@examslice/elements@0.2.0/define";
-  import { ExamSliceController } from "https://esm.sh/@examslice/elements@0.2.0";
+  import "https://esm.sh/@examslice/elements@0.2.1/define";
+  import { ExamSliceController } from "https://esm.sh/@examslice/elements@0.2.1";
 
   const slicer = new ExamSliceController({
     config: { mirror: "modelscope", preferredBackend: "auto" },
