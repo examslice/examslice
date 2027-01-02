@@ -420,8 +420,8 @@ export function DocsPage() {
     { id: "quickstart", labelZh: "快速开始", labelEn: "Quick Start", icon: Terminal },
     {
       id: "frameworks",
-      labelZh: "React / Vue / Web Component",
-      labelEn: "React / Vue / Web Component",
+      labelZh: "React / Vue / Elements",
+      labelEn: "React / Vue / Elements",
       icon: Boxes,
     },
     { id: "runtime", labelZh: "GPU 与 CPU (WASM)", labelEn: "GPU & CPU (WASM)", icon: Gauge },
@@ -445,7 +445,7 @@ export function DocsPage() {
 
   return (
     <div className="mx-auto max-w-[1200px] px-4 py-6 sm:px-6 sm:py-10">
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-8">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[244px_minmax(0,1fr)] lg:gap-8">
         {/* Left Sidebar (horizontal scroll strip on mobile, sticky rail on desktop) */}
         <aside className="min-w-0 lg:sticky lg:top-20 lg:self-start">
           <div className="mb-2 hidden px-2.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground lg:block">
@@ -462,14 +462,16 @@ export function DocsPage() {
                   type="button"
                   onClick={() => setActiveId(sec.id)}
                   className={cn(
-                    "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-left text-xs font-medium transition-colors cursor-pointer sm:text-sm lg:py-2",
+                    "inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3 py-1.5 text-left text-xs font-medium transition-colors cursor-pointer sm:text-sm lg:w-full lg:whitespace-normal lg:py-2",
                     active
                       ? "bg-primary/10 text-primary"
                       : "bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground lg:bg-transparent",
                   )}
                 >
                   <Icon className="size-3.5 shrink-0 sm:size-4" />
-                  {locale === "zh" ? sec.labelZh : sec.labelEn}
+                  <span className="min-w-0 leading-snug">
+                    {locale === "zh" ? sec.labelZh : sec.labelEn}
+                  </span>
                 </button>
               );
             })}
