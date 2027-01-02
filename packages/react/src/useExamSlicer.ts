@@ -207,7 +207,7 @@ export function useExamSlicer(options: UseExamSlicerOptions = {}): UseExamSlicer
       }
 
       try {
-        const rgba = await decodeImageToRgba(input);
+        const rgba = await decodeImageToRgba(input, controller.signal);
         if (!mountedRef.current || opSeqRef.current !== seq || controller.signal.aborted) {
           throw new DOMException("Slice cancelled", "AbortError");
         }

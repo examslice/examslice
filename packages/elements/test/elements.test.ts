@@ -8,6 +8,7 @@ import type {
 } from "examslice";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  decodeImageToRgba,
   defineExamSliceElements,
   ExamSliceCanvasElement,
   ExamSliceController,
@@ -255,5 +256,26 @@ describe("@examslice/elements", () => {
     );
     svg.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 2 }));
     expect(addEvents).toEqual([{ bbox: [100, 140, 400, 420] }]);
+  });
+
+  it("rejects already-broken HTMLImageElement immediately and aborts pending loads on cancel (#11)", async () => {
+    const broken = document.createElement("img");
+    Object.defineProperty(broken, "complete", { value: true, configurable: true });
+    Object.defineProperty(broken, "naturalWidth", { value: 0, configurable: true });
+    Object.defineProperty(broken, "naturalHeight", { value: 0, configurable: true });
+
+    await expect(decodeImageToRgba(broken)).rejects.toThrow("Failed to load HTMLImageElement");
+
+    const { runtime } = createMockRuntime();
+    const controller = new ExamSliceController({ runtimeFactory: () => runtime });
+    const pending = document.createElement("img");
+    Object.defineProperty(pending, "complete", { value: false, configurable: true });
+    Object.defineProperty(pending, "naturalWidth", { value: 0, configurable: true });
+    Object.defineProperty(pending, "naturalHeight", { value: 0, configurable: true });
+
+    const slicePromise = controller.slice(pending);
+    controller.cancel();
+    await expect(slicePromise).rejects.toMatchObject({ name: "AbortError" });
+    expect(controller.status).toBe("idle");
   });
 });

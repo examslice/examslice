@@ -206,7 +206,7 @@ export class ExamSliceController extends EventTarget {
     this.emitChange();
 
     try {
-      const rgba = await decodeImageToRgba(input);
+      const rgba = await decodeImageToRgba(input, controller.signal);
       if (this.opSeq !== seq || controller.signal.aborted) {
         throw new DOMException("Slice cancelled", "AbortError");
       }

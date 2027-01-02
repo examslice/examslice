@@ -1,6 +1,6 @@
 {
   "name": "@examslice/elements",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "Zero-framework Web Component (<exam-slice-canvas>) and browser controller for ExamSlice — works in Vanilla HTML, Svelte, Angular, Solid, Astro, and CDN ESM",
   "license": "Apache-2.0",
   "type": "module",

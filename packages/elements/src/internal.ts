@@ -59,7 +59,14 @@ export function isRgbaImage(value: unknown): value is RgbaImage {
  * Decodes browser image inputs (File, Blob, HTMLImageElement, HTMLCanvasElement, ImageBitmap,
  * ImageData, or RgbaImage) into an environment-agnostic `RgbaImage`.
  */
-export async function decodeImageToRgba(input: ImageSliceInput): Promise<RgbaImage> {
+export async function decodeImageToRgba(
+  input: ImageSliceInput,
+  signal?: AbortSignal,
+): Promise<RgbaImage> {
+  if (signal?.aborted) {
+    throw new DOMException("Image decode aborted", "AbortError");
+  }
+
   if (isRgbaImage(input)) {
     return input;
   }
@@ -80,22 +87,40 @@ export async function decodeImageToRgba(input: ImageSliceInput): Promise<RgbaIma
   }
 
   if (typeof HTMLImageElement !== "undefined" && input instanceof HTMLImageElement) {
-    if (!input.complete || input.naturalWidth === 0) {
+    if (input.complete) {
+      if (input.naturalWidth === 0 || input.naturalHeight === 0) {
+        throw new Error("Failed to load HTMLImageElement");
+      }
+    } else {
       await new Promise<void>((resolve, reject) => {
+        if (signal?.aborted) {
+          reject(new DOMException("Image decode aborted", "AbortError"));
+          return;
+        }
         const onLoad = () => {
           cleanup();
-          resolve();
+          if (input.naturalWidth === 0 || input.naturalHeight === 0) {
+            reject(new Error("Failed to load HTMLImageElement"));
+          } else {
+            resolve();
+          }
         };
         const onError = () => {
           cleanup();
           reject(new Error("Failed to load HTMLImageElement"));
         };
+        const onAbort = () => {
+          cleanup();
+          reject(new DOMException("Image decode aborted", "AbortError"));
+        };
         const cleanup = () => {
           input.removeEventListener("load", onLoad);
           input.removeEventListener("error", onError);
+          signal?.removeEventListener("abort", onAbort);
         };
         input.addEventListener("load", onLoad);
         input.addEventListener("error", onError);
+        signal?.addEventListener("abort", onAbort, { once: true });
       });
     }
     return rasterizeDrawable(
@@ -109,6 +134,9 @@ export async function decodeImageToRgba(input: ImageSliceInput): Promise<RgbaIma
     if (typeof createImageBitmap === "function") {
       const bitmap = await createImageBitmap(input);
       try {
+        if (signal?.aborted) {
+          throw new DOMException("Image decode aborted", "AbortError");
+        }
         return rasterizeDrawable(bitmap, bitmap.width, bitmap.height);
       } finally {
         bitmap.close();
@@ -123,7 +151,7 @@ export async function decodeImageToRgba(input: ImageSliceInput): Promise<RgbaIma
       try {
         const img = new Image();
         img.src = url;
-        return await decodeImageToRgba(img);
+        return await decodeImageToRgba(img, signal);
       } finally {
         URL.revokeObjectURL(url);
       }

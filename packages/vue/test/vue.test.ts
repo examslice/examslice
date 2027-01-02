@@ -9,6 +9,7 @@ import type {
 import { createApp, effectScope, h, nextTick } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  decodeImageToRgba,
   ExamSliceCanvas,
   useExamSlicer,
   type ExamSliceRuntimeLike,
@@ -322,5 +323,24 @@ describe("@examslice/vue", () => {
     expect(slicer.status.value).toBe("idle");
     expect(slicer.error.value).toBeNull();
     scope.stop();
+  });
+
+  it("rejects already-broken HTMLImageElement immediately and aborts pending image loads (#11)", async () => {
+    const broken = document.createElement("img");
+    Object.defineProperty(broken, "complete", { value: true, configurable: true });
+    Object.defineProperty(broken, "naturalWidth", { value: 0, configurable: true });
+    Object.defineProperty(broken, "naturalHeight", { value: 0, configurable: true });
+
+    await expect(decodeImageToRgba(broken)).rejects.toThrow("Failed to load HTMLImageElement");
+
+    const pending = document.createElement("img");
+    Object.defineProperty(pending, "complete", { value: false, configurable: true });
+    Object.defineProperty(pending, "naturalWidth", { value: 0, configurable: true });
+    Object.defineProperty(pending, "naturalHeight", { value: 0, configurable: true });
+
+    const ac = new AbortController();
+    const decodePromise = decodeImageToRgba(pending, ac.signal);
+    ac.abort();
+    await expect(decodePromise).rejects.toMatchObject({ name: "AbortError" });
   });
 });

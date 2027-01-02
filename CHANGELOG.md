@@ -5,6 +5,13 @@ All notable changes to **ExamSlice** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.10] - 2027-01-02
+
+### Fixed
+- **Prevent Infinite Hang on Already-Broken `HTMLImageElement` (#11, reported by `@muhammadrauf786`)**:
+  - Updated `decodeImageToRgba()` in `@examslice/react`, `@examslice/vue`, and `@examslice/elements` to reject immediately with `"Failed to load HTMLImageElement"` when `input.complete && (input.naturalWidth === 0 || input.naturalHeight === 0)`, instead of waiting forever for a `load`/`error` event that will never fire.
+  - Added optional `AbortSignal` support to `decodeImageToRgba()` and wired `controller.signal` from `useExamSlicer().slice()` and `ExamSliceController.slice()` so cancelling or unmounting during image load rejects immediately with `AbortError` and cleans up listeners.
+
 ## [0.1.9] - 2027-01-02
 
 ### Added

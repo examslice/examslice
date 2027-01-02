@@ -10,6 +10,7 @@ import { act, StrictMode, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  decodeImageToRgba,
   ExamSliceCanvas,
   useExamSlicer,
   type ExamSliceRuntimeLike,
@@ -411,5 +412,24 @@ describe("@examslice/react", () => {
     });
     expect(latest.status).toBe("idle");
     expect(latest.error).toBeNull();
+  });
+
+  it("rejects already-broken HTMLImageElement immediately and aborts pending image loads on cancel (#11)", async () => {
+    const broken = document.createElement("img");
+    Object.defineProperty(broken, "complete", { value: true, configurable: true });
+    Object.defineProperty(broken, "naturalWidth", { value: 0, configurable: true });
+    Object.defineProperty(broken, "naturalHeight", { value: 0, configurable: true });
+
+    await expect(decodeImageToRgba(broken)).rejects.toThrow("Failed to load HTMLImageElement");
+
+    const pending = document.createElement("img");
+    Object.defineProperty(pending, "complete", { value: false, configurable: true });
+    Object.defineProperty(pending, "naturalWidth", { value: 0, configurable: true });
+    Object.defineProperty(pending, "naturalHeight", { value: 0, configurable: true });
+
+    const ac = new AbortController();
+    const decodePromise = decodeImageToRgba(pending, ac.signal);
+    ac.abort();
+    await expect(decodePromise).rejects.toMatchObject({ name: "AbortError" });
   });
 });
