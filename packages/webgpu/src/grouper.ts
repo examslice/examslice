@@ -1,6 +1,12 @@
 import {
-  FIRST_SECTION_HEADING_RE, SECTION_HEADER_RE, isValidBbox, unionBboxes, validatePageSize,
-  type AtomicBlock, type BBox, type QuestionNode,
+  type AtomicBlock,
+  type BBox,
+  FIRST_SECTION_HEADING_RE,
+  isValidBbox,
+  type QuestionNode,
+  SECTION_HEADER_RE,
+  unionBboxes,
+  validatePageSize,
 } from "@examslice/core";
 
 export const GROUPER_BLOCK_TYPES = [
@@ -41,8 +47,8 @@ const BLOCK_TYPE_TO_ID = new Map<string, number>(
   GROUPER_BLOCK_TYPES.map((name, idx) => [name, idx]),
 );
 
-const ARABIC_Q_START_RE = /^\s*\d{1,3}\s*(?:[.、．)）]|[（(【\[])/;
-const ARABIC_Q_NUM_RE = /^\s*(\d{1,3})\s*(?:[.、．)）]|[（(【\[])(?!\d)/;
+const ARABIC_Q_START_RE = /^\s*\d{1,3}\s*(?:[.、．)）]|[（(【[])/;
+const ARABIC_Q_NUM_RE = /^\s*(\d{1,3})\s*(?:[.、．)）]|[（(【[])(?!\d)/;
 const READING_INTRO_RE = /^\s*(?:阅读下面|读下面|阅读材料|阅读短文|Read\s+the\s+following)/i;
 const SUBQ_START_RE = /^\s*(?:[（(]\s*\d{1,3}\s*[)）]|[①②③④⑤⑥⑦⑧⑨⑩])/;
 const CHOICE_OPT_START_RE = /^\s*[A-H]\s*[.、．)）](?!\s*\d{1,2}\s*[.、．])/;
@@ -51,7 +57,8 @@ const CHOICE_CONCLUSION_START_RE =
 const FOOTNOTE_START_RE = /^\s*[[「【(（]?\s*注\s*[\]」】)）]?\s*(?:[:：]|①|1[.、])/;
 const READING_CONT_LEAD_RE = /^\s*(?:[“"‘'•·▪●\-–—]|Not\s+permitted|Note\s*:)/i;
 const FIGURE_EXPLICIT_QNUM_RE = /第\s*(\d{1,3})\s*题\s*(?:图|附图|配图)/;
-const BINDING_MARGIN_RE = /(?:密封线|弥封线|装订线|准考证号|考\s*号|学\s*号|班\s*级|姓\s*名|密\s*封|弥\s*封|装\s*订)/;
+const BINDING_MARGIN_RE =
+  /(?:密封线|弥封线|装订线|准考证号|考\s*号|学\s*号|班\s*级|姓\s*名|密\s*封|弥\s*封|装\s*订)/;
 const SEAL_GLYPH_RE = /^[密封弥装订线内不准答题]{1,2}$/;
 const EXAM_PREAMBLE_CUE_RE =
   /(?:注意事项|考试时间|时间\s*[：:]\s*\d+|满分\s*[：:]?\s*\d+|卷面分|本试卷共|答题卡|准考证号|试卷类型|机密★|绝密★|启用前|统一模拟考试|招生全国统一考试|期末|期中|联考|姓名\s*[：:]|班级\s*[：:]|考号\s*[：:]|座位号|请将答案|不得在草稿纸|考试结束后|(?:^|\s)评价(?:\s|$)|年级[上下]册)/;
@@ -90,13 +97,21 @@ export function parseGrouperVocab(jsonText: string): GrouperVocabConfig {
   }
   const cfg = parsed as Partial<GrouperVocabConfig>;
   const matches = (values: unknown, expected: readonly string[]) =>
-    Array.isArray(values) && values.length === expected.length &&
+    Array.isArray(values) &&
+    values.length === expected.length &&
     expected.every((name, i) => values[i] === name);
-  if (cfg.schemaVersion !== "0.2.0" || cfg.geomDim !== 16 || cfg.maxCharLen !== 32 ||
-      (cfg.hasOrderHead !== undefined && typeof cfg.hasOrderHead !== "boolean") ||
-      !matches(cfg.roles, GROUPER_ROLES) || !matches(cfg.blockTypes, GROUPER_BLOCK_TYPES) ||
-      !cfg.vocab || typeof cfg.vocab !== "object" || Array.isArray(cfg.vocab) ||
-      !Object.values(cfg.vocab).every((v) => Number.isInteger(v) && v >= 0 && v < 2048)) {
+  if (
+    cfg.schemaVersion !== "0.2.0" ||
+    cfg.geomDim !== 16 ||
+    cfg.maxCharLen !== 32 ||
+    (cfg.hasOrderHead !== undefined && typeof cfg.hasOrderHead !== "boolean") ||
+    !matches(cfg.roles, GROUPER_ROLES) ||
+    !matches(cfg.blockTypes, GROUPER_BLOCK_TYPES) ||
+    !cfg.vocab ||
+    typeof cfg.vocab !== "object" ||
+    Array.isArray(cfg.vocab) ||
+    !Object.values(cfg.vocab).every((v) => Number.isInteger(v) && v >= 0 && v < 2048)
+  ) {
     throw new Error("Invalid or incompatible grouper_vocab.json");
   }
   return cfg as GrouperVocabConfig;
@@ -127,7 +142,8 @@ export function featurizeBlocksForGrouper(
     const b = blocks[i];
     if (!b) continue;
 
-    if (!isValidBbox(b.bbox) || !Number.isFinite(b.confidence)) throw new Error("Invalid grouper block");
+    if (!isValidBbox(b.bbox) || !Number.isFinite(b.confidence))
+      throw new Error("Invalid grouper block");
     blockTypes[i] = BigInt(BLOCK_TYPE_TO_ID.get(b.blockType) ?? 0);
     const x1 = Math.max(0, Math.min(1, b.bbox[0] / w));
     const y1 = Math.max(0, Math.min(1, b.bbox[1] / h));
@@ -274,7 +290,7 @@ function deriveLabel(
 ): string {
   const cleaned = anchorText.trim().split("\n")[0]?.trim() ?? "";
   if (nodeType === "question") {
-    const m = /^\s*(?:[（(]\s*[A-Za-z]?\s*[)）]?\s*)?(\d{1,3})\s*(?:[、.．)）]|[（(【\[])/.exec(
+    const m = /^\s*(?:[（(]\s*[A-Za-z]?\s*[)）]?\s*)?(\d{1,3})\s*(?:[、.．)）]|[（(【[])/.exec(
       cleaned,
     );
     if (m?.[1]) return `第${m[1]}题`;
@@ -404,7 +420,11 @@ export function computeNeuralReadingOrder(
       if (prevBlk && blocks[i] && adj[prevEmitted]?.includes(i)) {
         const curBlk = blocks[i]!;
         const vGap = curBlk.bbox[1] - prevBlk.bbox[3];
-        const refH = Math.max(prevBlk.bbox[3] - prevBlk.bbox[1], curBlk.bbox[3] - curBlk.bbox[1], 32);
+        const refH = Math.max(
+          prevBlk.bbox[3] - prevBlk.bbox[1],
+          curBlk.bbox[3] - curBlk.bbox[1],
+          32,
+        );
         if (vGap <= refH * 2.5) {
           sc += 2.0;
         }
@@ -476,18 +496,24 @@ export function decodeNeuralGroupTree(
   rawAttachLogits: Float32Array,
   rawMatRefLogits: Float32Array,
   rawOrderLogits?: Float32Array,
-  options: { enableOcr?: boolean } = {},
+  options: { enableOcr?: boolean; enableHeuristicGuardrails?: boolean } = {},
 ): NeuralGroupResult {
+  const guardrails = options.enableHeuristicGuardrails !== false;
   const n = rawBlocks.length;
   const numRoles = GROUPER_ROLES.length;
   if (n === 0) {
     return { nodes: [], ignoredBlockIds: [], orderedBlocks: [] };
   }
 
-  if (rawBlocks.some((b) => !isValidBbox(b.bbox) || !Number.isFinite(b.confidence)) ||
-      rawRoleLogits.length !== n * numRoles || rawAttachLogits.length !== n * n ||
-      rawMatRefLogits.length !== n * n ||
-      ![rawRoleLogits, rawAttachLogits, rawMatRefLogits].every((values) => values.every(Number.isFinite))) {
+  if (
+    rawBlocks.some((b) => !isValidBbox(b.bbox) || !Number.isFinite(b.confidence)) ||
+    rawRoleLogits.length !== n * numRoles ||
+    rawAttachLogits.length !== n * n ||
+    rawMatRefLogits.length !== n * n ||
+    ![rawRoleLogits, rawAttachLogits, rawMatRefLogits].every((values) =>
+      values.every(Number.isFinite),
+    )
+  ) {
     throw new Error("Invalid neural grouping inputs");
   }
 
@@ -532,14 +558,13 @@ export function decodeNeuralGroupTree(
   // 1a. Detect left/right sealing-margin cutlines (`密封线`/`弥封线`/`装订线`) and main-body horizontal extent
   let leftSealCutX = -1;
   let rightSealCutX = Infinity;
-  if (blocks.length >= 4) {
+  if (guardrails && blocks.length >= 4) {
     for (const blk of blocks) {
       const bw = blk.bbox[2] - blk.bbox[0];
       const bh = blk.bbox[3] - blk.bbox[1];
       const trimmed = blk.text.trim();
       const isSealToken =
-        BINDING_MARGIN_RE.test(trimmed) ||
-        (SEAL_GLYPH_RE.test(trimmed) && bw <= 42 && bh <= 42);
+        BINDING_MARGIN_RE.test(trimmed) || (SEAL_GLYPH_RE.test(trimmed) && bw <= 42 && bh <= 42);
       if (!isSealToken) continue;
       if (blk.bbox[2] <= inferredPageW * 0.14 && bw <= inferredPageW * 0.08) {
         leftSealCutX = Math.max(leftSealCutX, blk.bbox[2]);
@@ -558,9 +583,7 @@ export function decodeNeuralGroupTree(
       (rightSealCutX === Infinity || b.bbox[2] <= rightSealCutX + 4),
   );
   const hasMainBodyExtent = blocks.length >= 5 && wideBodyBlocks.length >= 3;
-  const mainBodyLeftX = hasMainBodyExtent
-    ? Math.min(...wideBodyBlocks.map((b) => b.bbox[0]))
-    : 0;
+  const mainBodyLeftX = hasMainBodyExtent ? Math.min(...wideBodyBlocks.map((b) => b.bbox[0])) : 0;
   const mainBodyRightX = hasMainBodyExtent
     ? Math.max(...wideBodyBlocks.map((b) => b.bbox[2]))
     : inferredPageW;
@@ -590,8 +613,10 @@ export function decodeNeuralGroupTree(
       if (touchesLeftBleed || touchesRightBleed) return true;
     }
 
-    const nearLeftMargin = blocks.length >= 4 && blk.bbox[2] <= inferredPageW * 0.085 && bw <= inferredPageW * 0.075;
-    const nearRightMargin = blocks.length >= 4 && blk.bbox[0] >= inferredPageW * 0.915 && bw <= inferredPageW * 0.075;
+    const nearLeftMargin =
+      blocks.length >= 4 && blk.bbox[2] <= inferredPageW * 0.085 && bw <= inferredPageW * 0.075;
+    const nearRightMargin =
+      blocks.length >= 4 && blk.bbox[0] >= inferredPageW * 0.915 && bw <= inferredPageW * 0.075;
     if (!nearLeftMargin && !nearRightMargin) return false;
     if (BINDING_MARGIN_RE.test(trimmed)) return true;
     // Isolated rotated single-character seal-line glyphs (e.g. "密", "封", "线") or tall narrow margin strips
@@ -606,7 +631,11 @@ export function decodeNeuralGroupTree(
   const marginIgnored = new Uint8Array(n);
   for (let i = 0; i < n; i += 1) {
     const blk = blocks[i];
-    if (blk && (blk.blockType === "header" || blk.blockType === "footer" || isBindingMarginFurniture(blk))) {
+    if (
+      guardrails &&
+      blk &&
+      (blk.blockType === "header" || blk.blockType === "footer" || isBindingMarginFurniture(blk))
+    ) {
       marginIgnored[i] = 1;
     }
   }
@@ -654,7 +683,10 @@ export function decodeNeuralGroupTree(
         secCol !== undefined && secCol >= 0 && b.columnIndex !== undefined && b.columnIndex >= 0
           ? b.columnIndex !== secCol
           : b.bbox[0] > firstSecColMaxX + 8;
-      if (inOtherCol && (ARABIC_Q_START_RE.test(b.text.trim()) || SECTION_HEADER_RE.test(b.text.trim()))) {
+      if (
+        inOtherCol &&
+        (ARABIC_Q_START_RE.test(b.text.trim()) || SECTION_HEADER_RE.test(b.text.trim()))
+      ) {
         otherColTopBodyY = Math.min(otherColTopBodyY, b.bbox[1]);
       }
     }
@@ -676,9 +708,10 @@ export function decodeNeuralGroupTree(
         const secCol = firstSec.columnIndex;
         const sameCol =
           (secCol !== undefined && secCol >= 0 && blk.columnIndex === secCol) ||
-          (cx >= firstSecColMinX - 24 && cx <= firstSecColMaxX + 24 && blk.bbox[2] <= firstSecColMaxX + 36);
-        const spanningAboveAll =
-          blk.bbox[3] <= otherColTopBodyY + 8 && bw >= inferredPageW * 0.35;
+          (cx >= firstSecColMinX - 24 &&
+            cx <= firstSecColMaxX + 24 &&
+            blk.bbox[2] <= firstSecColMaxX + 36);
+        const spanningAboveAll = blk.bbox[3] <= otherColTopBodyY + 8 && bw >= inferredPageW * 0.35;
         if (sameCol || spanningAboveAll) {
           const looksLikeRealQuestion =
             blk.blockType !== "figure" &&
@@ -704,7 +737,9 @@ export function decodeNeuralGroupTree(
           blk.columnIndex !== undefined && other.columnIndex !== undefined
             ? other.columnIndex === blk.columnIndex
             : Math.abs(other.bbox[0] - blk.bbox[0]) <= inferredPageW * 0.25;
-        return sameCol && other.bbox[1] < blk.bbox[1] - 4 && ARABIC_Q_START_RE.test(other.text.trim());
+        return (
+          sameCol && other.bbox[1] < blk.bbox[1] - 4 && ARABIC_Q_START_RE.test(other.text.trim())
+        );
       });
       if (!hasEarlierQuestionInCol) return true;
     }
@@ -715,9 +750,9 @@ export function decodeNeuralGroupTree(
   const predRoles = new Int32Array(n);
   for (let i = 0; i < n; i += 1) {
     const blk = blocks[i];
-    const previewText = options.enableOcr === false &&
-      (blk?.blockType === "text" || blk?.blockType === "title");
-    if (!previewText && blk && (marginIgnored[i] || isMastheadPreamble(i, blk))) {
+    const previewText =
+      options.enableOcr === false && (blk?.blockType === "text" || blk?.blockType === "title");
+    if (guardrails && !previewText && blk && (marginIgnored[i] || isMastheadPreamble(i, blk))) {
       predRoles[i] = ROLE_IGNORE;
       continue;
     }
@@ -731,11 +766,16 @@ export function decodeNeuralGroupTree(
         bestR = r;
       }
     }
-    if (previewText && bestR === ROLE_IGNORE) {
+    if (!guardrails) {
+      predRoles[i] = bestR;
+    } else if (previewText && bestR === ROLE_IGNORE) {
       // Without OCR, a blank text detection is still a visible preview region.
       predRoles[i] = ROLE_B_QUESTION;
-    } else if (blk && FIGURE_EXPLICIT_QNUM_RE.test(blk.text) &&
-        (blk.blockType === "caption" || blk.blockType === "figure" || /^\s*第/.test(blk.text))) {
+    } else if (
+      blk &&
+      FIGURE_EXPLICIT_QNUM_RE.test(blk.text) &&
+      (blk.blockType === "caption" || blk.blockType === "figure" || /^\s*第/.test(blk.text))
+    ) {
       predRoles[i] = ROLE_I_QUESTION;
     } else if (blk && blk.blockType !== "figure" && SECTION_HEADER_RE.test(blk.text)) {
       predRoles[i] = ROLE_B_SECTION;
@@ -758,7 +798,11 @@ export function decodeNeuralGroupTree(
   };
 
   const hasNonVisualBlock = blocks.some(
-    (b) => b.blockType !== "figure" && b.blockType !== "caption" && b.blockType !== "header" && b.blockType !== "footer",
+    (b) =>
+      b.blockType !== "figure" &&
+      b.blockType !== "caption" &&
+      b.blockType !== "header" &&
+      b.blockType !== "footer",
   );
   let seenQuestionInSec = false;
   let activeMaterialInSec = false;
@@ -773,7 +817,12 @@ export function decodeNeuralGroupTree(
       if (jr === ROLE_IGNORE) continue;
       if (jr === ROLE_B_SECTION || jr === ROLE_B_MATERIAL) return null;
       const jb = blocks[j];
-      if (!jb || jb.blockType === "figure" || jb.blockType === "caption" || jb.blockType === "formula") {
+      if (
+        !jb ||
+        jb.blockType === "figure" ||
+        jb.blockType === "caption" ||
+        jb.blockType === "formula"
+      ) {
         continue;
       }
       const jTrim = jb.text.trim();
@@ -784,7 +833,7 @@ export function decodeNeuralGroupTree(
     return null;
   };
 
-  for (let i = 0; i < n; i += 1) {
+  for (let i = 0; guardrails && i < n; i += 1) {
     const r = predRoles[i];
     const blk = blocks[i];
     if (!blk || r === ROLE_IGNORE) continue;
@@ -831,7 +880,8 @@ export function decodeNeuralGroupTree(
         lastTopQLeftX = blk.bbox[0];
         lastTopQCol = blk.columnIndex;
       }
-      activeQuestionHasChoice = CHOICE_OPT_START_RE.test(trimmed) || /\n\s*[A-D]\s*[.、．)）]/.test(trimmed);
+      activeQuestionHasChoice =
+        CHOICE_OPT_START_RE.test(trimmed) || /\n\s*[A-D]\s*[.、．)）]/.test(trimmed);
       continue;
     }
     if (r === ROLE_I_QUESTION || r === ROLE_I_SUBQ) {
@@ -849,9 +899,11 @@ export function decodeNeuralGroupTree(
       const isEmptyNonVisual =
         trimmed.length === 0 &&
         (blk.blockType === "text" || blk.blockType === "title" || blk.blockType === "caption");
-      const isStandaloneFormula =
-        blk.blockType === "formula" && !ARABIC_Q_START_RE.test(trimmed);
-      const lines = trimmed.split("\n").map((l) => l.trim()).filter(Boolean);
+      const isStandaloneFormula = blk.blockType === "formula" && !ARABIC_Q_START_RE.test(trimmed);
+      const lines = trimmed
+        .split("\n")
+        .map((l) => l.trim())
+        .filter(Boolean);
       const isChoiceRow =
         CHOICE_OPT_START_RE.test(trimmed) ||
         (!ARABIC_Q_START_RE.test(trimmed) &&
@@ -975,6 +1027,7 @@ export function decodeNeuralGroupTree(
   };
 
   const isSameRowBeside = (aIdx: number, bIdx: number): boolean => {
+    if (!guardrails) return false;
     const a = blocks[aIdx];
     const b = blocks[bIdx];
     if (!a || !b) return false;
@@ -1008,6 +1061,7 @@ export function decodeNeuralGroupTree(
     anchors: readonly number[],
     kind: "section" | "material" | "question" | "subq",
   ): number[] => {
+    if (!guardrails) return [...anchors];
     const blk = blocks[i];
     const blkCol = blk?.columnIndex ?? 0;
     const isFloatingVisual = blk?.blockType === "figure" || blk?.blockType === "caption";
@@ -1038,10 +1092,7 @@ export function decodeNeuralGroupTree(
           .sort((a, b) => (blocks[b]?.bbox[3] ?? 0) - (blocks[a]?.bbox[3] ?? 0))[0];
         const sameBandNext = anchors.find(
           (a) =>
-            a > i &&
-            a <= i + 2 &&
-            sharesBand(a) &&
-            !sectionAnchors.some((s) => s > i && s < a),
+            a > i && a <= i + 2 && sharesBand(a) && !sectionAnchors.some((s) => s > i && s < a),
         );
 
         const cands: number[] = [];
@@ -1098,7 +1149,7 @@ export function decodeNeuralGroupTree(
   const questionAnchorByNum = new Map<number, number[]>();
   for (const qa of questionAnchors) {
     const txt = blocks[qa]?.text.trim() ?? "";
-    const m = /^\s*(?:[（(]\s*[A-Za-z]?\s*[)）]?\s*)?(\d{1,3})\s*(?:[、.．)）]|[（(【\[])/.exec(txt);
+    const m = /^\s*(?:[（(]\s*[A-Za-z]?\s*[)）]?\s*)?(\d{1,3})\s*(?:[、.．)）]|[（(【[])/.exec(txt);
     if (m?.[1]) {
       const qNum = Number.parseInt(m[1], 10);
       if (qNum > 0 && qNum <= 200) {
@@ -1122,11 +1173,14 @@ export function decodeNeuralGroupTree(
 
   // First inspect explicit captions / figure text directly
   const captionNumByIdx = new Map<number, number>();
-  for (let i = 0; i < n; i += 1) {
+  for (let i = 0; guardrails && i < n; i += 1) {
     const blk = blocks[i];
     if (!blk || predRoles[i] === ROLE_IGNORE) continue;
     const num = extractExplicitFigNum(blk.text);
-    if (num !== null && (blk.blockType === "caption" || blk.blockType === "figure" || blk.text.trim().length <= 16)) {
+    if (
+      num !== null &&
+      (blk.blockType === "caption" || blk.blockType === "figure" || blk.text.trim().length <= 16)
+    ) {
       captionNumByIdx.set(i, num);
     }
   }
@@ -1162,7 +1216,8 @@ export function decodeNeuralGroupTree(
         const box = blocks[qa]!.bbox;
         return Math.hypot(box[0] - blk.bbox[0], box[3] - blk.bbox[1]);
       };
-      const targetAnchor = local.sort((a, b) => distance(a) - distance(b))[0] ??
+      const targetAnchor =
+        local.sort((a, b) => distance(a) - distance(b))[0] ??
         (matches.length === 1 ? matches[0] : undefined);
       if (targetAnchor !== undefined) {
         explicitFigureTarget.set(i, targetAnchor);
@@ -1182,7 +1237,10 @@ export function decodeNeuralGroupTree(
 
   for (let i = 0; i < n; i += 1) {
     const r = predRoles[i];
-    if (explicitFigureTarget.has(i) && (r === ROLE_I_QUESTION || r === ROLE_I_SUBQ || r === ROLE_I_MATERIAL)) {
+    if (
+      explicitFigureTarget.has(i) &&
+      (r === ROLE_I_QUESTION || r === ROLE_I_SUBQ || r === ROLE_I_MATERIAL)
+    ) {
       const target = explicitFigureTarget.get(i)!;
       const members = anchorMembers.get(target) ?? [target];
       if (!members.includes(i)) members.push(i);
@@ -1192,14 +1250,19 @@ export function decodeNeuralGroupTree(
 
     let target: number | null = null;
     if (r === ROLE_I_SECTION) {
-      target = pickBestTarget(i, n, attachLogits, filterProjectiveCandidates(i, sectionAnchors, "section"));
+      target = pickBestTarget(
+        i,
+        n,
+        attachLogits,
+        filterProjectiveCandidates(i, sectionAnchors, "section"),
+      );
       if (target === null) {
         // An orphan I_SECTION separated from the previous section banner (e.g. top of next column
         // after questions in col 0) is a question block rather than a new section header unless it
         // explicitly matches a CJK section heading.
         const blk = blocks[i];
         const trimmed = blk?.text.trim() ?? "";
-        if (blk && !SECTION_HEADER_RE.test(trimmed)) {
+        if (guardrails && blk && !SECTION_HEADER_RE.test(trimmed)) {
           questionAnchors.push(i);
           questionAnchors.sort((a, b) => a - b);
           initAnchor(i);
@@ -1212,7 +1275,12 @@ export function decodeNeuralGroupTree(
         }
       }
     } else if (r === ROLE_I_MATERIAL) {
-      target = pickBestTarget(i, n, attachLogits, filterProjectiveCandidates(i, materialAnchors, "material"));
+      target = pickBestTarget(
+        i,
+        n,
+        attachLogits,
+        filterProjectiveCandidates(i, materialAnchors, "material"),
+      );
     } else if (r === ROLE_I_QUESTION) {
       const cands = filterProjectiveCandidates(i, questionAnchors, "question");
       // Strict adjacent-column continuation guard for non-figure text continuations:
@@ -1221,7 +1289,7 @@ export function decodeNeuralGroupTree(
       const blkCol = blk?.columnIndex ?? 0;
       const isFloatingVisual = blk?.blockType === "figure" || blk?.blockType === "caption";
       const safeCands =
-        !isFloatingVisual && blkCol >= 0
+        guardrails && !isFloatingVisual && blkCol >= 0
           ? cands.filter((cand) => {
               const candCol = blocks[cand]?.columnIndex ?? 0;
               if (candCol < 0 || candCol === blkCol) return true;
@@ -1256,12 +1324,22 @@ export function decodeNeuralGroupTree(
         subAnchorBlk !== undefined &&
         /^\s*[①②③④⑤⑥⑦⑧⑨⑩]/.test(subAnchorBlk.text.trim()) &&
         !/[（(]\s*[)）]/.test(subAnchorBlk.text);
-      if (isChoiceOption && subIsCircledStatement) {
-        target = pickBestTarget(i, n, attachLogits, filterProjectiveCandidates(i, questionAnchors, "question"));
+      if (guardrails && isChoiceOption && subIsCircledStatement) {
+        target = pickBestTarget(
+          i,
+          n,
+          attachLogits,
+          filterProjectiveCandidates(i, questionAnchors, "question"),
+        );
       } else {
         target = pickBestTarget(i, n, attachLogits, subCands);
         if (target === null) {
-          target = pickBestTarget(i, n, attachLogits, filterProjectiveCandidates(i, questionAnchors, "question"));
+          target = pickBestTarget(
+            i,
+            n,
+            attachLogits,
+            filterProjectiveCandidates(i, questionAnchors, "question"),
+          );
         }
       }
     }
@@ -1325,7 +1403,10 @@ export function decodeNeuralGroupTree(
   materialAnchors.forEach((anchor, idx) => {
     const id = `M${idx + 1}`;
     materialIdByAnchor.set(anchor, id);
-    nodeByAnchor.set(anchor, makeNode(id, "material", anchor, anchorMembers.get(anchor) ?? [anchor]));
+    nodeByAnchor.set(
+      anchor,
+      makeNode(id, "material", anchor, anchorMembers.get(anchor) ?? [anchor]),
+    );
   });
 
   // 5. Build question nodes (nesting sub_questions)
@@ -1361,7 +1442,10 @@ export function decodeNeuralGroupTree(
   sectionAnchors.sort((a, b) => a - b);
   sectionAnchors.forEach((sAnchor, sIdx) => {
     const sId = `S${sIdx + 1}`;
-    nodeByAnchor.set(sAnchor, makeNode(sId, "section", sAnchor, anchorMembers.get(sAnchor) ?? [sAnchor]));
+    nodeByAnchor.set(
+      sAnchor,
+      makeNode(sId, "section", sAnchor, anchorMembers.get(sAnchor) ?? [sAnchor]),
+    );
   });
 
   const orderedTopAnchors = [...sectionAnchors, ...materialAnchors, ...questionAnchors].sort(

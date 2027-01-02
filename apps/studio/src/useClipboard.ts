@@ -5,10 +5,13 @@ export function useClipboard() {
   const timer = useRef<number | undefined>(undefined);
   const attempt = useRef(0);
 
-  useEffect(() => () => {
-    attempt.current++;
-    window.clearTimeout(timer.current);
-  }, []);
+  useEffect(
+    () => () => {
+      attempt.current++;
+      window.clearTimeout(timer.current);
+    },
+    [],
+  );
 
   async function write(text: string) {
     const id = ++attempt.current;

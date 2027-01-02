@@ -1,10 +1,10 @@
-import type { ReactNode } from "react";
-import { useClipboard } from "../useClipboard.js";
-import { Highlight, type Language, type PrismTheme } from "prism-react-renderer";
 import { Check, Copy as CopyIcon } from "lucide-react";
+import { Highlight, type Language, type PrismTheme } from "prism-react-renderer";
+import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useStudio } from "../context/StudioContext.js";
+import { useClipboard } from "../useClipboard.js";
 
 const EXAMSLICE_PRISM_THEME: PrismTheme = {
   plain: {
@@ -138,10 +138,7 @@ export function CodeBlock({
         {({ style, tokens, getLineProps, getTokenProps }) => (
           <pre
             style={style}
-            className={cn(
-              "overflow-x-auto p-4 font-mono text-[12px] leading-[1.65]",
-              preClassName,
-            )}
+            className={cn("overflow-x-auto p-4 font-mono text-[12px] leading-[1.65]", preClassName)}
           >
             {tokens.map((line, i) => {
               const lineProps = getLineProps({ line });

@@ -5,18 +5,20 @@ import type {
   QuestionNode,
   RgbaImage,
   SliceProgressEvent,
+  WebGpuCapability,
 } from "examslice";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   decodeImageToRgba,
   defineExamSliceElements,
-  ExamSliceCanvasElement,
-  ExamSliceController,
   type ExamSliceAddBoxDetail,
+  type ExamSliceCanvasElement,
+  ExamSliceController,
   type ExamSliceRuntimeLike,
   type ExamSliceSelectDetail,
   type ExamSliceUpdateBboxDetail,
 } from "../src/index.js";
+import { decoder, interactions, lifecycle, sample } from "./contracts.js";
 
 function makeSampleNodes(): QuestionNode[] {
   return [
@@ -91,13 +93,15 @@ function createMockRuntime(overrides: Partial<ExamSliceRuntimeLike> = {}): {
     },
   );
   const runtime: ExamSliceRuntimeLike = {
-    probeCapability: vi.fn(async () => ({
-      webgpuSupported: true,
-      wasmSupported: true,
-      sharedArrayBufferSupported: false,
-      recommendedBackend: "webgpu" as const,
-      adapterSummary: "Mock GPU",
-    })),
+    probeCapability: vi.fn(
+      async () =>
+        ({
+          webgpuSupported: true,
+          recommendedBackend: "webgpu",
+          adapterName: "Mock GPU",
+          reason: null,
+        }) satisfies WebGpuCapability,
+    ),
     initModels: initSpy,
     sliceImage: vi.fn(async () => makeFakeResult()),
     sliceBlocks: vi.fn(async () => makeFakeResult()),
@@ -181,13 +185,13 @@ describe("@examslice/elements", () => {
     });
 
     const controller = new ExamSliceController({ runtimeFactory: () => runtime });
-    const first = controller.slice(makeRgba()).catch(() => makeFakeResult([]));
+    const first = controller.slice(makeRgba()).catch((reason: unknown) => reason);
     await Promise.resolve();
     await controller.slice(makeRgba());
     expect(controller.nodes[0]?.id).toBe("Q_LATEST");
 
     resolveFirst(makeFakeResult());
-    await first;
+    expect(await first).toMatchObject({ name: "AbortError" });
     expect(controller.nodes[0]?.id).toBe("Q_LATEST");
   });
 
@@ -221,7 +225,9 @@ describe("@examslice/elements", () => {
 
     // Click Q2 with shiftKey
     const q2Rect = shadow.querySelector('[data-node-id="Q2"] rect')!;
-    q2Rect.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true }));
+    q2Rect.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true }),
+    );
     expect(selectEvents).toEqual([{ nodeId: "Q2", multi: true }]);
 
     // Resize Q1 se corner
@@ -242,19 +248,29 @@ describe("@examslice/elements", () => {
     svg.dispatchEvent(
       new PointerEvent("pointermove", { bubbles: true, pointerId: 1, clientX: 300, clientY: 250 }),
     );
-    svg.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1 }));
+    svg.dispatchEvent(
+      new PointerEvent("pointerup", { bubbles: true, pointerId: 1, clientX: 300, clientY: 250 }),
+    );
     const expectedBbox: BBox = [40, 110, 600, 500];
     expect(resizeEvents).toEqual([{ nodeId: "Q1", bbox: expectedBbox, boxIndex: 0 }]);
 
     // Draw manual box in drawMode
     el.drawMode = true;
     svg.dispatchEvent(
-      new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 2, clientX: 50, clientY: 70 }),
+      new PointerEvent("pointerdown", {
+        bubbles: true,
+        button: 0,
+        pointerId: 2,
+        clientX: 50,
+        clientY: 70,
+      }),
     );
     svg.dispatchEvent(
       new PointerEvent("pointermove", { bubbles: true, pointerId: 2, clientX: 200, clientY: 210 }),
     );
-    svg.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 2 }));
+    svg.dispatchEvent(
+      new PointerEvent("pointerup", { bubbles: true, pointerId: 2, clientX: 200, clientY: 210 }),
+    );
     expect(addEvents).toEqual([{ bbox: [100, 140, 400, 420] }]);
   });
 
@@ -278,4 +294,104 @@ describe("@examslice/elements", () => {
     await expect(slicePromise).rejects.toMatchObject({ name: "AbortError" });
     expect(controller.status).toBe("idle");
   });
+});
+
+decoder(decodeImageToRgba);
+
+lifecycle(async (runtimeFactory, config) => {
+  const api = new ExamSliceController({ runtimeFactory, config });
+  return {
+    api,
+    snapshot: () => api.getSnapshot(),
+    configure: async (config) => api.updateConfig(config),
+    update: async (change) => {
+      await change();
+    },
+    close: api.dispose,
+  };
+}, false);
+
+interactions(async (props, select, resize, add) => {
+  defineExamSliceElements();
+  const el = document.createElement("exam-slice-canvas") as ExamSliceCanvasElement;
+  document.body.append(el);
+  Object.assign(el, props);
+  el.addEventListener("examslice-select", (event) => {
+    const { nodeId, multi } = (event as CustomEvent<ExamSliceSelectDetail>).detail;
+    select(nodeId, { multi });
+  });
+  el.addEventListener("examslice-update-bbox", (event) => {
+    const { nodeId, bbox, boxIndex } = (event as CustomEvent<ExamSliceUpdateBboxDetail>).detail;
+    resize(nodeId, bbox, boxIndex);
+  });
+  el.addEventListener("examslice-add-box", (event) =>
+    add((event as CustomEvent<ExamSliceAddBoxDetail>).detail.bbox),
+  );
+  return {
+    svg: el.shadowRoot!.querySelector("svg")!,
+    render: async (changes) => {
+      Object.assign(el, changes);
+    },
+    flush: async (fn) => fn(),
+    close: async () => el.remove(),
+  };
+});
+
+it("replays own properties, reflects scalars, retains press targets and cancels on disconnect", () => {
+  defineExamSliceElements();
+  defineExamSliceElements("my-exam");
+  defineExamSliceElements("my-exam");
+  const el = document.createElement("my-exam") as ExamSliceCanvasElement;
+  // Simulate an undefined element's properties before its first connectedCallback.
+  Object.defineProperties(el, {
+    nodes: { value: [sample()], configurable: true },
+    editable: { value: true, configurable: true },
+    imageWidth: { value: 100, configurable: true },
+  });
+  document.body.append(el);
+  expect(el.hasAttribute("editable")).toBe(true);
+  expect(el.getAttribute("image-width")).toBe("100");
+  el.imageHeight = 100;
+  el.editable = false;
+  expect(el.hasAttribute("editable")).toBe(false);
+  el.setAttribute("editable", "");
+  expect(el.editable).toBe(true);
+  el.showFigures = false;
+  el.showLabels = false;
+  expect(el.getAttribute("show-labels")).toBe("false");
+  expect(el.getAttribute("show-figures")).toBe("false");
+  el.alt = "exam";
+  el.src = "data:,test";
+  expect(el.getAttribute("alt")).toBe("exam");
+  expect(el.getAttribute("src")).toBe("data:,test");
+  const shadow = el.shadowRoot!;
+  const rect = shadow.querySelector("[data-node-id] rect")!;
+  const click = vi.fn();
+  el.addEventListener("examslice-select", click);
+  el.addEventListener("examslice-hover", (ev) => {
+    el.hoveredId = (ev as CustomEvent).detail.nodeId;
+  });
+  rect.dispatchEvent(new PointerEvent("pointerenter"));
+  expect(el.hoveredId).toBe("A");
+  el.selectedIds = ["A"];
+  expect(shadow.querySelector("[data-node-id] rect")).toBe(rect);
+  rect.dispatchEvent(new MouseEvent("click"));
+  rect.dispatchEvent(new PointerEvent("pointerleave"));
+  expect(click).toHaveBeenCalledTimes(1);
+  expect(el.hoveredId).toBeNull();
+  el.drawMode = true;
+  expect(el.hasAttribute("draw-mode")).toBe(true);
+  const svg = shadow.querySelector("svg")!;
+  vi.spyOn(svg, "getBoundingClientRect").mockReturnValue({
+    left: 0,
+    top: 0,
+    width: 100,
+    height: 100,
+  } as DOMRect);
+  svg.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 2, button: 0 }));
+  expect(shadow.querySelector("[data-draw-preview]")).toBeTruthy();
+  el.remove();
+  document.body.append(el);
+  expect(shadow.querySelector("[data-draw-preview]")).toBeNull();
+  el.remove();
 });

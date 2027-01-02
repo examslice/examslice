@@ -18,7 +18,7 @@ function countDistinctVerticalRows(blocks: readonly AtomicBlock[]): number {
   let rowY1 = -Infinity;
   let rowY2 = -Infinity;
   for (const b of sorted) {
-    const [ , y1, , y2] = b.bbox;
+    const [, y1, , y2] = b.bbox;
     const h = Math.max(y2 - y1, 1);
     const curH = Math.max(rowY2 - rowY1, 1);
     const inter = Math.min(rowY2, y2) - Math.max(rowY1, y1);
@@ -313,7 +313,8 @@ export function assignColumnsAndOrder(
     const buckets: AtomicBlock[][] = Array.from({ length: vCuts.length + 1 }, () => []);
 
     const nonSpanning = regionBlocks.filter(
-      (blk) => !vCuts.some((cutX) => blk.bbox[0] < cutX - crossTol && blk.bbox[2] > cutX + crossTol),
+      (blk) =>
+        !vCuts.some((cutX) => blk.bbox[0] < cutX - crossTol && blk.bbox[2] > cutX + crossTol),
     );
     const colMinY = nonSpanning.length > 0 ? Math.min(...nonSpanning.map((b) => b.bbox[1])) : 0;
     const colMaxY =
@@ -351,9 +352,7 @@ export function assignColumnsAndOrder(
       const bMinX = Math.min(...bucket.map((b) => b.bbox[0]));
       const bMaxX = Math.max(...bucket.map((b) => b.bbox[2]));
       const subCuts =
-        bMaxX - bMinX >= pageWidth * 0.48
-          ? findVerticalCuts(bucket, bMinX, bMaxX, pageWidth)
-          : [];
+        bMaxX - bMinX >= pageWidth * 0.48 ? findVerticalCuts(bucket, bMinX, bMaxX, pageWidth) : [];
       if (subCuts.length > 0 && depth < 3) {
         processRegion(bucket, depth + 1);
       } else {

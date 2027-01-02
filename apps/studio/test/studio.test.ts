@@ -1,10 +1,9 @@
+import type { WorkerRequest } from "examslice/worker";
 import { act, createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { WorkerRequest } from "examslice/worker";
-import { buildCropPreviewDataUrl } from "../src/cropUtils.js";
-import { StudioWorkerClient } from "../src/slicerWorkerClient.js";
+import { StudioRoutes } from "../src/App.js";
 import {
   buildLocalizedPath,
   detectPreferredLocale,
@@ -12,12 +11,13 @@ import {
   isExplicitLocalePath,
   isSearchCrawler,
   resolveInitialAutoRedirectLocale,
-  stripLocalePrefix,
   StudioProvider,
+  stripLocalePrefix,
   useStudio,
 } from "../src/context/StudioContext.js";
-import { StudioRoutes } from "../src/App.js";
+import { buildCropPreviewDataUrl } from "../src/cropUtils.js";
 import { renderPdfFileToPages } from "../src/pdfRenderer.js";
+import { StudioWorkerClient } from "../src/slicerWorkerClient.js";
 
 class FakeWorker extends EventTarget {
   static instances: FakeWorker[] = [];
@@ -31,7 +31,9 @@ class FakeWorker extends EventTarget {
 
   ready() {
     const id = this.postMessage.mock.calls[0]![0].id;
-    this.dispatchEvent(new MessageEvent("message", { data: { id, type: "ready", backend: "wasm" } }));
+    this.dispatchEvent(
+      new MessageEvent("message", { data: { id, type: "ready", backend: "wasm" } }),
+    );
   }
 }
 
@@ -53,7 +55,9 @@ describe("StudioWorkerClient", () => {
       const slice = client.sliceImageData(image);
       const pending = [init, slice];
       if (failure === "postMessage") {
-        worker.postMessage.mockImplementationOnce(() => { throw new Error("clone failed"); });
+        worker.postMessage.mockImplementationOnce(() => {
+          throw new Error("clone failed");
+        });
         pending.push(client.sliceImageData(image));
       } else if (failure === "dispose") {
         client.dispose();
@@ -80,7 +84,11 @@ describe("StudioWorkerClient", () => {
     const second = client.init({ ...config });
     const worker = FakeWorker.instances[0]!;
     worker.ready();
-    expect(await Promise.all([first, second, client.init(config)])).toEqual(["wasm", "wasm", "wasm"]);
+    expect(await Promise.all([first, second, client.init(config)])).toEqual([
+      "wasm",
+      "wasm",
+      "wasm",
+    ]);
     expect(worker.postMessage).toHaveBeenCalledOnce();
 
     const changed = { ...config, verifySha256: true };
@@ -88,9 +96,11 @@ describe("StudioWorkerClient", () => {
     expect(worker.terminate).toHaveBeenCalledOnce();
     const replacement = FakeWorker.instances[1]!;
     const id = replacement.postMessage.mock.calls[0]![0].id;
-    replacement.dispatchEvent(new MessageEvent("message", {
-      data: { id, type: "error", message: "init failed" },
-    }));
+    replacement.dispatchEvent(
+      new MessageEvent("message", {
+        data: { id, type: "error", message: "init failed" },
+      }),
+    );
     await expect(failed).rejects.toThrow("init failed");
     const retry = client.init(changed);
     FakeWorker.instances[2]!.ready();
@@ -142,8 +152,9 @@ describe("localized routes", () => {
     expect(getLocaleFromPath("/EN/missing")).toBe("en");
     expect(stripLocalePrefix("/en/Docs/")).toBe("/docs");
     expect(stripLocalePrefix("/Playground")).toBe("/playground");
-    expect(buildLocalizedPath("/zh-CN/Compare?next=/Docs?part=2#Contact", "en"))
-      .toBe("/en/compare?next=/Docs?part=2#Contact");
+    expect(buildLocalizedPath("/zh-CN/Compare?next=/Docs?part=2#Contact", "en")).toBe(
+      "/en/compare?next=/Docs?part=2#Contact",
+    );
     expect(buildLocalizedPath("/en/#top", "zh")).toBe("/#top");
   });
 
@@ -169,8 +180,10 @@ describe("localized routes", () => {
     await act(async () => current.toggleLocale());
     expect(location.pathname + location.search + location.hash).toBe(`/en/${path}${suffix}`);
     expect(documentName).toBe("edited.pdf");
-    await act(async () => navigate("/en/missing"));
-    expect(location.pathname).toBe("/en/");
+    await act(async () => navigate("/en/missing?foo=1#bar"));
+    expect(location.pathname + location.search + location.hash).toBe("/en/?foo=1#bar");
+    await act(async () => navigate("/zh-CN/missing?lang=en&foo=%2f#bar"));
+    expect(location.pathname + location.search + location.hash).toBe("/en/?foo=%2f#bar");
     await act(async () => root.unmount());
   });
 
@@ -269,7 +282,7 @@ describe("localized routes", () => {
 });
 
 const getDocument = vi.hoisted(() => vi.fn());
-vi.mock("pdfjs-dist", () => ({ GlobalWorkerOptions: {}, getDocument }));
+vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => ({ GlobalWorkerOptions: {}, getDocument }));
 
 describe("PDF lifetime", () => {
   const file = new File(["PDF"], "exam.pdf");
@@ -310,8 +323,12 @@ describe("PDF lifetime", () => {
       render: () => {
         if (scenario === "abort") queueMicrotask(() => controller.abort());
         return {
-          promise: scenario === "failure" ? Promise.reject(new Error("render"))
-            : scenario === "abort" ? new Promise(() => {}) : Promise.resolve(),
+          promise:
+            scenario === "failure"
+              ? Promise.reject(new Error("render"))
+              : scenario === "abort"
+                ? new Promise(() => {})
+                : Promise.resolve(),
           cancel,
         };
       },

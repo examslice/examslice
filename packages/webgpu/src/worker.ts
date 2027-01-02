@@ -1,5 +1,5 @@
 import type { PageSliceResult } from "@examslice/core";
-import { validateRgbaImage, type RgbaImage } from "./image.js";
+import { type RgbaImage, validateRgbaImage } from "./image.js";
 import {
   ExamSliceRuntime,
   type ImageSliceRunOptions,
@@ -12,8 +12,14 @@ export type WorkerRequest =
   | {
       id: string;
       type: "sliceImage";
-      image: { width: number; height: number; buffer: ArrayBuffer; byteOffset?: number; byteLength?: number };
-      options?: Omit<ImageSliceRunOptions, "onProgress">;
+      image: {
+        width: number;
+        height: number;
+        buffer: ArrayBuffer;
+        byteOffset?: number;
+        byteLength?: number;
+      };
+      options?: Omit<ImageSliceRunOptions, "onProgress" | "signal">;
     }
   | { id: string; type: "dispose" };
 
@@ -39,10 +45,17 @@ function positiveInt(value: unknown): value is number {
 
 function validSettings(settings: Record<string, unknown>): boolean {
   const { preferredBackend, vlm } = settings;
-  return (preferredBackend === undefined || preferredBackend === "auto" ||
-      preferredBackend === "wasm" || preferredBackend === "webgpu") &&
-    (vlm === undefined || (isRecord(vlm) && typeof vlm.baseUrl === "string" &&
-      typeof vlm.model === "string" && (vlm.apiKey === undefined || typeof vlm.apiKey === "string")));
+  return (
+    (preferredBackend === undefined ||
+      preferredBackend === "auto" ||
+      preferredBackend === "wasm" ||
+      preferredBackend === "webgpu") &&
+    (vlm === undefined ||
+      (isRecord(vlm) &&
+        typeof vlm.baseUrl === "string" &&
+        typeof vlm.model === "string" &&
+        (vlm.apiKey === undefined || typeof vlm.apiKey === "string")))
+  );
 }
 
 function isRequest(value: unknown): value is WorkerRequest {
@@ -50,33 +63,60 @@ function isRequest(value: unknown): value is WorkerRequest {
   if (value.type === "dispose") return true;
   if (value.type === "init") {
     const config = value.config;
-    return isRecord(config) && validSettings(config) && !("cache" in config || "fetchFn" in config || "signal" in config) &&
+    return (
+      isRecord(config) &&
+      validSettings(config) &&
+      !("cache" in config || "fetchFn" in config || "signal" in config) &&
       (config.mode === undefined || config.mode === "local" || config.mode === "pro") &&
-      (config.mirror === undefined || config.mirror === "huggingface" || config.mirror === "modelscope") &&
-      (config.pro === undefined || (isRecord(config.pro) && typeof config.pro.apiKey === "string")) &&
+      (config.mirror === undefined ||
+        config.mirror === "huggingface" ||
+        config.mirror === "modelscope") &&
+      (config.pro === undefined ||
+        (isRecord(config.pro) && typeof config.pro.apiKey === "string")) &&
       (config.wasmPaths === undefined || typeof config.wasmPaths === "string") &&
       (config.wasmNumThreads === undefined || positiveInt(config.wasmNumThreads)) &&
       (config.timeoutMs === undefined || positiveInt(config.timeoutMs)) &&
       (config.maxBytes === undefined || positiveInt(config.maxBytes)) &&
       (config.verifySha256 === undefined || typeof config.verifySha256 === "boolean") &&
       (config.modelBaseUrl === undefined || typeof config.modelBaseUrl === "string") &&
-      (config.manifest === undefined || (isRecord(config.manifest) && isRecord(config.manifest.mirrors) &&
-        Array.isArray(config.manifest.artifacts) && config.manifest.artifacts.every((a) =>
-          isRecord(a) && typeof a.id === "string" && typeof a.filename === "string" &&
-          typeof a.sha256 === "string" && Number.isSafeInteger(a.sizeBytes))));
+      (config.manifest === undefined ||
+        (isRecord(config.manifest) &&
+          isRecord(config.manifest.mirrors) &&
+          Array.isArray(config.manifest.artifacts) &&
+          config.manifest.artifacts.every(
+            (a) =>
+              isRecord(a) &&
+              typeof a.id === "string" &&
+              typeof a.filename === "string" &&
+              typeof a.sha256 === "string" &&
+              Number.isSafeInteger(a.sizeBytes),
+          )))
+    );
   }
   if (value.type !== "sliceImage" || !isRecord(value.image)) return false;
   const { width, height, buffer, byteOffset, byteLength } = value.image;
   const { options } = value;
-  return positiveInt(width) && positiveInt(height) && buffer instanceof ArrayBuffer &&
+  return (
+    positiveInt(width) &&
+    positiveInt(height) &&
+    buffer instanceof ArrayBuffer &&
     (byteOffset === undefined || byteOffset === 0 || positiveInt(byteOffset)) &&
     (byteLength === undefined || positiveInt(byteLength)) &&
-    (options === undefined || (isRecord(options) && validSettings(options) &&
-      ["enableOcr", "enableAntiMergeSplit", "enableDeskew", "enableHeuristicGuardrails", "enableNeuralGrouper"]
-        .every((key) => options[key] === undefined || typeof options[key] === "boolean") &&
-      (options.imageDataUrl === undefined || typeof options.imageDataUrl === "string") &&
-      (options.ocrDetMaxSide === undefined || positiveInt(options.ocrDetMaxSide)) &&
-      (options.ocrRecBatchSize === undefined || positiveInt(options.ocrRecBatchSize))));
+    (options === undefined ||
+      (isRecord(options) &&
+        !("signal" in options) &&
+        validSettings(options) &&
+        [
+          "enableOcr",
+          "enableAntiMergeSplit",
+          "enableDeskew",
+          "enableHeuristicGuardrails",
+          "enableNeuralGrouper",
+        ].every((key) => options[key] === undefined || typeof options[key] === "boolean") &&
+        (options.imageDataUrl === undefined || typeof options.imageDataUrl === "string") &&
+        (options.ocrDetMaxSide === undefined || positiveInt(options.ocrDetMaxSide)) &&
+        (options.ocrRecBatchSize === undefined || positiveInt(options.ocrRecBatchSize))))
+  );
 }
 
 export function attachWorker(scope: WorkerScopeLike): void {
@@ -93,7 +133,11 @@ export function attachWorker(scope: WorkerScopeLike): void {
     };
     if (req.type === "sliceImage") {
       const { width, height, buffer, byteOffset = 0, byteLength } = req.image;
-      const image: RgbaImage = { width, height, data: new Uint8ClampedArray(buffer, byteOffset, byteLength) };
+      const image: RgbaImage = {
+        width,
+        height,
+        data: new Uint8ClampedArray(buffer, byteOffset, byteLength),
+      };
       validateRgbaImage(image);
       if (!runtime && epoch === 0) runtime = new ExamSliceRuntime();
       if (!runtime) throw new Error("Initialize the worker before slicing");
@@ -139,9 +183,16 @@ export function attachWorker(scope: WorkerScopeLike): void {
       initializing?.abort();
     }
     const epoch = generation;
-    queue = queue.then(() => execute(data, epoch)).catch((err: unknown) => {
-      scope.postMessage({ id, type: "error", message: err instanceof Error ? err.message : "Worker request failed" });
-    }).finally(() => active.delete(id));
+    queue = queue
+      .then(() => execute(data, epoch))
+      .catch((err: unknown) => {
+        scope.postMessage({
+          id,
+          type: "error",
+          message: err instanceof Error ? err.message : "Worker request failed",
+        });
+      })
+      .finally(() => active.delete(id));
   };
 }
 

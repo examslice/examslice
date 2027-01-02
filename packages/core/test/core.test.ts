@@ -1,19 +1,20 @@
 import { describe, expect, it } from "vitest";
 import {
+  type AtomicBlock,
   addManualQuestionNode,
   assignColumnsAndOrder,
   attachOcrAndSplitMergedBlocks,
   bboxIoa,
   bboxIou,
+  canMergeNodes,
   countQuestions,
   deleteQuestionNode,
-  groupBlocksDeterministic,
   flattenNodes,
+  groupBlocksDeterministic,
   mergeQuestionNodes,
+  type OcrLine,
   unionBboxes,
   updateNodeBbox,
-  type AtomicBlock,
-  type OcrLine,
 } from "../src/index.js";
 
 describe("@examslice/core geometry", () => {
@@ -29,10 +30,34 @@ describe("@examslice/core geometry", () => {
 describe("@examslice/core ordering, anti-merge & hierarchical grouping", () => {
   it("orders a two-column exam left column first then right column", () => {
     const blocks: AtomicBlock[] = [
-      { id: "B1", blockType: "text", bbox: [560, 100, 960, 180], text: "3. Right first", confidence: 0.99 },
-      { id: "B2", blockType: "text", bbox: [40, 260, 440, 340], text: "2. Left second", confidence: 0.99 },
-      { id: "B3", blockType: "text", bbox: [40, 100, 440, 180], text: "1. Left first", confidence: 0.99 },
-      { id: "B4", blockType: "text", bbox: [560, 260, 960, 340], text: "4. Right second", confidence: 0.99 },
+      {
+        id: "B1",
+        blockType: "text",
+        bbox: [560, 100, 960, 180],
+        text: "3. Right first",
+        confidence: 0.99,
+      },
+      {
+        id: "B2",
+        blockType: "text",
+        bbox: [40, 260, 440, 340],
+        text: "2. Left second",
+        confidence: 0.99,
+      },
+      {
+        id: "B3",
+        blockType: "text",
+        bbox: [40, 100, 440, 180],
+        text: "1. Left first",
+        confidence: 0.99,
+      },
+      {
+        id: "B4",
+        blockType: "text",
+        bbox: [560, 260, 960, 340],
+        text: "4. Right second",
+        confidence: 0.99,
+      },
     ];
 
     const ordered = assignColumnsAndOrder(blocks, 1000);
@@ -41,12 +66,48 @@ describe("@examslice/core ordering, anti-merge & hierarchical grouping", () => {
 
   it("keeps single-column reading order when wide stems cross center alongside side-by-side options", () => {
     const blocks: AtomicBlock[] = [
-      { id: "Q1", blockType: "text", bbox: [80, 100, 900, 140], text: "1. Wide single-column stem", confidence: 0.99 },
-      { id: "Q1_L", blockType: "text", bbox: [80, 145, 420, 175], text: "A. 1  B. 2", confidence: 0.98 },
-      { id: "Q1_R", blockType: "text", bbox: [560, 145, 900, 175], text: "C. 3  D. 4", confidence: 0.98 },
-      { id: "Q2", blockType: "text", bbox: [80, 200, 900, 240], text: "2. Second wide stem", confidence: 0.99 },
-      { id: "Q2_L", blockType: "text", bbox: [80, 245, 420, 275], text: "A. x  B. y", confidence: 0.98 },
-      { id: "Q2_R", blockType: "text", bbox: [560, 245, 900, 275], text: "C. z  D. w", confidence: 0.98 },
+      {
+        id: "Q1",
+        blockType: "text",
+        bbox: [80, 100, 900, 140],
+        text: "1. Wide single-column stem",
+        confidence: 0.99,
+      },
+      {
+        id: "Q1_L",
+        blockType: "text",
+        bbox: [80, 145, 420, 175],
+        text: "A. 1  B. 2",
+        confidence: 0.98,
+      },
+      {
+        id: "Q1_R",
+        blockType: "text",
+        bbox: [560, 145, 900, 175],
+        text: "C. 3  D. 4",
+        confidence: 0.98,
+      },
+      {
+        id: "Q2",
+        blockType: "text",
+        bbox: [80, 200, 900, 240],
+        text: "2. Second wide stem",
+        confidence: 0.99,
+      },
+      {
+        id: "Q2_L",
+        blockType: "text",
+        bbox: [80, 245, 420, 275],
+        text: "A. x  B. y",
+        confidence: 0.98,
+      },
+      {
+        id: "Q2_R",
+        blockType: "text",
+        bbox: [560, 245, 900, 275],
+        text: "C. z  D. w",
+        confidence: 0.98,
+      },
     ];
 
     const ordered = assignColumnsAndOrder(blocks, 1000);
@@ -55,34 +116,165 @@ describe("@examslice/core ordering, anti-merge & hierarchical grouping", () => {
 
   it("never splits a single horizontal row of four MCQ options (A/B/C/D) into fake columns", () => {
     const blocks: AtomicBlock[] = [
-      { id: "Q27", blockType: "text", bbox: [100, 250, 900, 280], text: "27. What is the author's attitude?", confidence: 0.99 },
-      { id: "OA", blockType: "text", bbox: [110, 290, 260, 315], text: "A. Doubtful.", confidence: 0.98 },
-      { id: "OB", blockType: "text", bbox: [320, 290, 480, 315], text: "B. Optimistic.", confidence: 0.98 },
-      { id: "OC", blockType: "text", bbox: [540, 290, 700, 315], text: "C. Indifferent.", confidence: 0.98 },
-      { id: "OD", blockType: "text", bbox: [760, 290, 910, 315], text: "D. Reserved.", confidence: 0.98 },
-      { id: "Q28", blockType: "text", bbox: [100, 340, 900, 370], text: "28. What is the best title?", confidence: 0.99 },
-      { id: "OA2", blockType: "text", bbox: [110, 380, 260, 405], text: "A. One", confidence: 0.98 },
-      { id: "OB2", blockType: "text", bbox: [320, 380, 480, 405], text: "B. Two", confidence: 0.98 },
-      { id: "OC2", blockType: "text", bbox: [540, 380, 700, 405], text: "C. Three", confidence: 0.98 },
-      { id: "OD2", blockType: "text", bbox: [760, 380, 910, 405], text: "D. Four", confidence: 0.98 },
+      {
+        id: "Q27",
+        blockType: "text",
+        bbox: [100, 250, 900, 280],
+        text: "27. What is the author's attitude?",
+        confidence: 0.99,
+      },
+      {
+        id: "OA",
+        blockType: "text",
+        bbox: [110, 290, 260, 315],
+        text: "A. Doubtful.",
+        confidence: 0.98,
+      },
+      {
+        id: "OB",
+        blockType: "text",
+        bbox: [320, 290, 480, 315],
+        text: "B. Optimistic.",
+        confidence: 0.98,
+      },
+      {
+        id: "OC",
+        blockType: "text",
+        bbox: [540, 290, 700, 315],
+        text: "C. Indifferent.",
+        confidence: 0.98,
+      },
+      {
+        id: "OD",
+        blockType: "text",
+        bbox: [760, 290, 910, 315],
+        text: "D. Reserved.",
+        confidence: 0.98,
+      },
+      {
+        id: "Q28",
+        blockType: "text",
+        bbox: [100, 340, 900, 370],
+        text: "28. What is the best title?",
+        confidence: 0.99,
+      },
+      {
+        id: "OA2",
+        blockType: "text",
+        bbox: [110, 380, 260, 405],
+        text: "A. One",
+        confidence: 0.98,
+      },
+      {
+        id: "OB2",
+        blockType: "text",
+        bbox: [320, 380, 480, 405],
+        text: "B. Two",
+        confidence: 0.98,
+      },
+      {
+        id: "OC2",
+        blockType: "text",
+        bbox: [540, 380, 700, 405],
+        text: "C. Three",
+        confidence: 0.98,
+      },
+      {
+        id: "OD2",
+        blockType: "text",
+        bbox: [760, 380, 910, 405],
+        text: "D. Four",
+        confidence: 0.98,
+      },
     ];
     const ordered = assignColumnsAndOrder(blocks, 1000);
-    expect(ordered.map((b) => b.id)).toEqual(["Q27", "OA", "OB", "OC", "OD", "Q28", "OA2", "OB2", "OC2", "OD2"]);
+    expect(ordered.map((b) => b.id)).toEqual([
+      "Q27",
+      "OA",
+      "OB",
+      "OC",
+      "OD",
+      "Q28",
+      "OA2",
+      "OB2",
+      "OC2",
+      "OD2",
+    ]);
     expect(ordered.every((b) => b.columnIndex === 0)).toBe(true);
   });
 
   it("builds section -> question -> sub_question hierarchy and filters exam preambles", () => {
     const blocks: AtomicBlock[] = [
-      { id: "H1", blockType: "header", bbox: [40, 10, 960, 40], text: "2026 模拟卷", confidence: 0.95 },
-      { id: "T0", blockType: "title", bbox: [120, 50, 880, 95], text: "2026年普通高等学校招生统一模拟考试", confidence: 0.98 },
-      { id: "N0", blockType: "text", bbox: [40, 105, 900, 135], text: "注意事项：", confidence: 0.97 },
-      { id: "N1", blockType: "text", bbox: [40, 140, 900, 170], text: "1. 答题前，考生务必将姓名填写在答题卡上。", confidence: 0.97 },
-      { id: "S1", blockType: "title", bbox: [40, 220, 400, 250], text: "一、选择题", confidence: 0.98 },
-      { id: "B1", blockType: "text", bbox: [40, 260, 460, 310], text: "1. 已知集合 A = {1, 2}", confidence: 0.98 },
-      { id: "B2", blockType: "text", bbox: [40, 315, 460, 350], text: "A. 1   B. 2   C. 3   D. 4", confidence: 0.97 },
-      { id: "B3", blockType: "text", bbox: [40, 370, 460, 420], text: "2. 解答下列问题", confidence: 0.98 },
-      { id: "B4", blockType: "text", bbox: [40, 425, 460, 465], text: "(1) 求函数定义域", confidence: 0.97 },
-      { id: "B5", blockType: "text", bbox: [40, 470, 460, 510], text: "(2) 求函数值域", confidence: 0.97 },
+      {
+        id: "H1",
+        blockType: "header",
+        bbox: [40, 10, 960, 40],
+        text: "2026 模拟卷",
+        confidence: 0.95,
+      },
+      {
+        id: "T0",
+        blockType: "title",
+        bbox: [120, 50, 880, 95],
+        text: "2026年普通高等学校招生统一模拟考试",
+        confidence: 0.98,
+      },
+      {
+        id: "N0",
+        blockType: "text",
+        bbox: [40, 105, 900, 135],
+        text: "注意事项：",
+        confidence: 0.97,
+      },
+      {
+        id: "N1",
+        blockType: "text",
+        bbox: [40, 140, 900, 170],
+        text: "1. 答题前，考生务必将姓名填写在答题卡上。",
+        confidence: 0.97,
+      },
+      {
+        id: "S1",
+        blockType: "title",
+        bbox: [40, 220, 400, 250],
+        text: "一、选择题",
+        confidence: 0.98,
+      },
+      {
+        id: "B1",
+        blockType: "text",
+        bbox: [40, 260, 460, 310],
+        text: "1. 已知集合 A = {1, 2}",
+        confidence: 0.98,
+      },
+      {
+        id: "B2",
+        blockType: "text",
+        bbox: [40, 315, 460, 350],
+        text: "A. 1   B. 2   C. 3   D. 4",
+        confidence: 0.97,
+      },
+      {
+        id: "B3",
+        blockType: "text",
+        bbox: [40, 370, 460, 420],
+        text: "2. 解答下列问题",
+        confidence: 0.98,
+      },
+      {
+        id: "B4",
+        blockType: "text",
+        bbox: [40, 425, 460, 465],
+        text: "(1) 求函数定义域",
+        confidence: 0.97,
+      },
+      {
+        id: "B5",
+        blockType: "text",
+        bbox: [40, 470, 460, 510],
+        text: "(2) 求函数值域",
+        confidence: 0.97,
+      },
       { id: "F1", blockType: "figure", bbox: [100, 520, 300, 610], text: "", confidence: 0.96 },
     ];
 
@@ -105,11 +297,46 @@ describe("@examslice/core ordering, anti-merge & hierarchical grouping", () => {
 
   it("produces per-column bboxes for cross-column questions and handles parenthesized question starts", () => {
     const blocks: AtomicBlock[] = [
-      { id: "S1", blockType: "title", bbox: [40, 100, 440, 140], text: "一、选择题", confidence: 0.98, columnIndex: 0 },
-      { id: "Q3_a", blockType: "text", bbox: [40, 820, 440, 900], text: "3. 如图，直线AB、CD相交...", confidence: 0.98, columnIndex: 0 },
-      { id: "Q3_b", blockType: "text", bbox: [540, 100, 940, 180], text: "则∠1的度数为___", confidence: 0.97, columnIndex: 1 },
-      { id: "S2", blockType: "title", bbox: [540, 220, 940, 260], text: "二、解答题", confidence: 0.96, columnIndex: 1 },
-      { id: "Q6", blockType: "text", bbox: [540, 280, 940, 380], text: "6（综合与实践）如图，取两根木条", confidence: 0.98, columnIndex: 1 },
+      {
+        id: "S1",
+        blockType: "title",
+        bbox: [40, 100, 440, 140],
+        text: "一、选择题",
+        confidence: 0.98,
+        columnIndex: 0,
+      },
+      {
+        id: "Q3_a",
+        blockType: "text",
+        bbox: [40, 820, 440, 900],
+        text: "3. 如图，直线AB、CD相交...",
+        confidence: 0.98,
+        columnIndex: 0,
+      },
+      {
+        id: "Q3_b",
+        blockType: "text",
+        bbox: [540, 100, 940, 180],
+        text: "则∠1的度数为___",
+        confidence: 0.97,
+        columnIndex: 1,
+      },
+      {
+        id: "S2",
+        blockType: "title",
+        bbox: [540, 220, 940, 260],
+        text: "二、解答题",
+        confidence: 0.96,
+        columnIndex: 1,
+      },
+      {
+        id: "Q6",
+        blockType: "text",
+        bbox: [540, 280, 940, 380],
+        text: "6（综合与实践）如图，取两根木条",
+        confidence: 0.98,
+        columnIndex: 1,
+      },
     ];
 
     const { nodes } = groupBlocksDeterministic(blocks);
@@ -173,11 +400,41 @@ describe("@examslice/core ordering, anti-merge & hierarchical grouping", () => {
 
   it("marks centered gutter-crossing titles as columnIndex=-1 and attaches stacked fraction numerators", () => {
     const blocks: AtomicBlock[] = [
-      { id: "T1", blockType: "title", bbox: [520, 120, 760, 160], text: "6.1 Square Roots", confidence: 0.99 },
-      { id: "L1", blockType: "text", bbox: [100, 240, 560, 320], text: "1. Left col Q1", confidence: 0.99 },
-      { id: "L2", blockType: "text", bbox: [100, 360, 560, 440], text: "2. Left col Q2", confidence: 0.99 },
-      { id: "R1", blockType: "text", bbox: [680, 240, 1160, 320], text: "3. Right col Q3", confidence: 0.99 },
-      { id: "R2", blockType: "text", bbox: [680, 360, 1160, 440], text: "4. Right col Q4", confidence: 0.99 },
+      {
+        id: "T1",
+        blockType: "title",
+        bbox: [520, 120, 760, 160],
+        text: "6.1 Square Roots",
+        confidence: 0.99,
+      },
+      {
+        id: "L1",
+        blockType: "text",
+        bbox: [100, 240, 560, 320],
+        text: "1. Left col Q1",
+        confidence: 0.99,
+      },
+      {
+        id: "L2",
+        blockType: "text",
+        bbox: [100, 360, 560, 440],
+        text: "2. Left col Q2",
+        confidence: 0.99,
+      },
+      {
+        id: "R1",
+        blockType: "text",
+        bbox: [680, 240, 1160, 320],
+        text: "3. Right col Q3",
+        confidence: 0.99,
+      },
+      {
+        id: "R2",
+        blockType: "text",
+        bbox: [680, 360, 1160, 440],
+        text: "4. Right col Q4",
+        confidence: 0.99,
+      },
     ];
     const ordered = assignColumnsAndOrder(blocks, 1280);
     expect(ordered[0]?.id).toBe("T1");
@@ -202,12 +459,48 @@ describe("@examslice/core ordering, anti-merge & hierarchical grouping", () => {
   it("detects asymmetric 65/35 two-column workbook layouts via dynamic gutter projection", () => {
     // Left main lecture column: x=[120..740] (10%..62%), Right exercise sidebar: x=[790..1100] (66%..92%)
     const blocks: AtomicBlock[] = [
-      { id: "L1", blockType: "text", bbox: [120, 200, 740, 340], text: "Main lecture part 1", confidence: 0.99 },
-      { id: "R1", blockType: "text", bbox: [790, 200, 1100, 320], text: "2. Side exercise 1", confidence: 0.99 },
-      { id: "L2", blockType: "text", bbox: [120, 380, 740, 620], text: "Example 3 stem", confidence: 0.99 },
-      { id: "R2", blockType: "text", bbox: [790, 380, 1100, 640], text: "3. Side exercise 2", confidence: 0.99 },
-      { id: "L3", blockType: "text", bbox: [120, 680, 740, 860], text: "Analysis & solution", confidence: 0.99 },
-      { id: "R3", blockType: "text", bbox: [790, 700, 1100, 880], text: "(3) Side sub-question", confidence: 0.99 },
+      {
+        id: "L1",
+        blockType: "text",
+        bbox: [120, 200, 740, 340],
+        text: "Main lecture part 1",
+        confidence: 0.99,
+      },
+      {
+        id: "R1",
+        blockType: "text",
+        bbox: [790, 200, 1100, 320],
+        text: "2. Side exercise 1",
+        confidence: 0.99,
+      },
+      {
+        id: "L2",
+        blockType: "text",
+        bbox: [120, 380, 740, 620],
+        text: "Example 3 stem",
+        confidence: 0.99,
+      },
+      {
+        id: "R2",
+        blockType: "text",
+        bbox: [790, 380, 1100, 640],
+        text: "3. Side exercise 2",
+        confidence: 0.99,
+      },
+      {
+        id: "L3",
+        blockType: "text",
+        bbox: [120, 680, 740, 860],
+        text: "Analysis & solution",
+        confidence: 0.99,
+      },
+      {
+        id: "R3",
+        blockType: "text",
+        bbox: [790, 700, 1100, 880],
+        text: "(3) Side sub-question",
+        confidence: 0.99,
+      },
     ];
     const ordered = assignColumnsAndOrder(blocks, 1200);
     expect(ordered.map((b) => b.id)).toEqual(["L1", "L2", "L3", "R1", "R2", "R3"]);
@@ -218,12 +511,48 @@ describe("@examslice/core ordering, anti-merge & hierarchical grouping", () => {
   it("handles 3-column layouts and mixed 1-col-top + 2-col-bottom pages via recursive XY-Cut", () => {
     // 3-column A3 booklet
     const threeCol: AtomicBlock[] = [
-      { id: "C1A", blockType: "text", bbox: [40, 100, 340, 260], text: "1. Col1 A", confidence: 0.99 },
-      { id: "C2A", blockType: "text", bbox: [420, 100, 740, 260], text: "3. Col2 A", confidence: 0.99 },
-      { id: "C3A", blockType: "text", bbox: [820, 100, 1140, 260], text: "5. Col3 A", confidence: 0.99 },
-      { id: "C1B", blockType: "text", bbox: [40, 300, 340, 480], text: "2. Col1 B", confidence: 0.99 },
-      { id: "C2B", blockType: "text", bbox: [420, 300, 740, 480], text: "4. Col2 B", confidence: 0.99 },
-      { id: "C3B", blockType: "text", bbox: [820, 300, 1140, 480], text: "6. Col3 B", confidence: 0.99 },
+      {
+        id: "C1A",
+        blockType: "text",
+        bbox: [40, 100, 340, 260],
+        text: "1. Col1 A",
+        confidence: 0.99,
+      },
+      {
+        id: "C2A",
+        blockType: "text",
+        bbox: [420, 100, 740, 260],
+        text: "3. Col2 A",
+        confidence: 0.99,
+      },
+      {
+        id: "C3A",
+        blockType: "text",
+        bbox: [820, 100, 1140, 260],
+        text: "5. Col3 A",
+        confidence: 0.99,
+      },
+      {
+        id: "C1B",
+        blockType: "text",
+        bbox: [40, 300, 340, 480],
+        text: "2. Col1 B",
+        confidence: 0.99,
+      },
+      {
+        id: "C2B",
+        blockType: "text",
+        bbox: [420, 300, 740, 480],
+        text: "4. Col2 B",
+        confidence: 0.99,
+      },
+      {
+        id: "C3B",
+        blockType: "text",
+        bbox: [820, 300, 1140, 480],
+        text: "6. Col3 B",
+        confidence: 0.99,
+      },
     ];
     const ord3 = assignColumnsAndOrder(threeCol, 1200);
     expect(ord3.map((b) => b.id)).toEqual(["C1A", "C1B", "C2A", "C2B", "C3A", "C3B"]);
@@ -231,11 +560,41 @@ describe("@examslice/core ordering, anti-merge & hierarchical grouping", () => {
 
     // Mixed: full-width top reading passage + 2-column questions below
     const mixed: AtomicBlock[] = [
-      { id: "TOP", blockType: "text", bbox: [60, 80, 1140, 340], text: "Reading passage across full width...", confidence: 0.99 },
-      { id: "L1", blockType: "text", bbox: [60, 400, 560, 520], text: "1. Bottom left 1", confidence: 0.99 },
-      { id: "R1", blockType: "text", bbox: [640, 400, 1140, 520], text: "3. Bottom right 1", confidence: 0.99 },
-      { id: "L2", blockType: "text", bbox: [60, 560, 560, 680], text: "2. Bottom left 2", confidence: 0.99 },
-      { id: "R2", blockType: "text", bbox: [640, 560, 1140, 680], text: "4. Bottom right 2", confidence: 0.99 },
+      {
+        id: "TOP",
+        blockType: "text",
+        bbox: [60, 80, 1140, 340],
+        text: "Reading passage across full width...",
+        confidence: 0.99,
+      },
+      {
+        id: "L1",
+        blockType: "text",
+        bbox: [60, 400, 560, 520],
+        text: "1. Bottom left 1",
+        confidence: 0.99,
+      },
+      {
+        id: "R1",
+        blockType: "text",
+        bbox: [640, 400, 1140, 520],
+        text: "3. Bottom right 1",
+        confidence: 0.99,
+      },
+      {
+        id: "L2",
+        blockType: "text",
+        bbox: [60, 560, 560, 680],
+        text: "2. Bottom left 2",
+        confidence: 0.99,
+      },
+      {
+        id: "R2",
+        blockType: "text",
+        bbox: [640, 560, 1140, 680],
+        text: "4. Bottom right 2",
+        confidence: 0.99,
+      },
     ];
     const ordMix = assignColumnsAndOrder(mixed, 1200);
     expect(ordMix.map((b) => b.id)).toEqual(["TOP", "L1", "L2", "R1", "R2"]);
@@ -270,31 +629,115 @@ describe("@examslice/core ordering, anti-merge & hierarchical grouping", () => {
     // and Col 2 has Q25 with side-by-side `图1 | 图2`.
     const a3Blocks: AtomicBlock[] = [
       // Col 0 (x: 80..560)
-      { id: "Q20_S", blockType: "text", bbox: [80, 120, 560, 190], text: "20. 如图，在菱形 ABCD 中...", confidence: 0.99 },
-      { id: "Q20_1", blockType: "text", bbox: [80, 200, 320, 235], text: "(1) △ADE ≌ △CDF;", confidence: 0.99 },
-      { id: "Q20_2", blockType: "text", bbox: [80, 240, 320, 275], text: "(2) ∠DEF = ∠DFE.", confidence: 0.99 },
+      {
+        id: "Q20_S",
+        blockType: "text",
+        bbox: [80, 120, 560, 190],
+        text: "20. 如图，在菱形 ABCD 中...",
+        confidence: 0.99,
+      },
+      {
+        id: "Q20_1",
+        blockType: "text",
+        bbox: [80, 200, 320, 235],
+        text: "(1) △ADE ≌ △CDF;",
+        confidence: 0.99,
+      },
+      {
+        id: "Q20_2",
+        blockType: "text",
+        bbox: [80, 240, 320, 275],
+        text: "(2) ∠DEF = ∠DFE.",
+        confidence: 0.99,
+      },
       { id: "Q20_F", blockType: "figure", bbox: [360, 205, 550, 330], text: "", confidence: 0.97 },
-      { id: "Q21_S", blockType: "text", bbox: [80, 420, 560, 500], text: "21. 如图...", confidence: 0.99 },
+      {
+        id: "Q21_S",
+        blockType: "text",
+        bbox: [80, 420, 560, 500],
+        text: "21. 如图...",
+        confidence: 0.99,
+      },
       // Col 1 (x: 620..1120)
-      { id: "Q23_S", blockType: "text", bbox: [620, 120, 1120, 190], text: "23. 如图...", confidence: 0.99 },
-      { id: "Q23_1", blockType: "text", bbox: [620, 200, 880, 240], text: "(1) 求证...", confidence: 0.99 },
+      {
+        id: "Q23_S",
+        blockType: "text",
+        bbox: [620, 120, 1120, 190],
+        text: "23. 如图...",
+        confidence: 0.99,
+      },
+      {
+        id: "Q23_1",
+        blockType: "text",
+        bbox: [620, 200, 880, 240],
+        text: "(1) 求证...",
+        confidence: 0.99,
+      },
       { id: "Q23_F", blockType: "figure", bbox: [930, 200, 1110, 310], text: "", confidence: 0.97 },
-      { id: "Q24_S", blockType: "text", bbox: [620, 450, 1120, 540], text: "24. 如图...", confidence: 0.99 },
+      {
+        id: "Q24_S",
+        blockType: "text",
+        bbox: [620, 450, 1120, 540],
+        text: "24. 如图...",
+        confidence: 0.99,
+      },
       // Col 2 (x: 1180..1680) with side-by-side 图1 and 图2
-      { id: "Q25_S", blockType: "text", bbox: [1180, 120, 1680, 240], text: "25. 某数学兴趣小组...", confidence: 0.99 },
-      { id: "Q25_1", blockType: "text", bbox: [1180, 250, 1500, 340], text: "(1) 观察猜想...", confidence: 0.99 },
-      { id: "Q25_2", blockType: "text", bbox: [1180, 350, 1680, 440], text: "(2) 数学思考...", confidence: 0.99 },
-      { id: "Q25_F1", blockType: "figure", bbox: [1190, 450, 1420, 620], text: "", confidence: 0.97 },
-      { id: "Q25_F2", blockType: "figure", bbox: [1440, 450, 1670, 620], text: "", confidence: 0.97 },
+      {
+        id: "Q25_S",
+        blockType: "text",
+        bbox: [1180, 120, 1680, 240],
+        text: "25. 某数学兴趣小组...",
+        confidence: 0.99,
+      },
+      {
+        id: "Q25_1",
+        blockType: "text",
+        bbox: [1180, 250, 1500, 340],
+        text: "(1) 观察猜想...",
+        confidence: 0.99,
+      },
+      {
+        id: "Q25_2",
+        blockType: "text",
+        bbox: [1180, 350, 1680, 440],
+        text: "(2) 数学思考...",
+        confidence: 0.99,
+      },
+      {
+        id: "Q25_F1",
+        blockType: "figure",
+        bbox: [1190, 450, 1420, 620],
+        text: "",
+        confidence: 0.97,
+      },
+      {
+        id: "Q25_F2",
+        blockType: "figure",
+        bbox: [1440, 450, 1670, 620],
+        text: "",
+        confidence: 0.97,
+      },
     ];
 
     const ordered = assignColumnsAndOrder(a3Blocks, 1800);
     const colOf = (id: string) => ordered.find((b) => b.id === id)?.columnIndex;
 
     // Every block in Col 0 shares columnIndex 0; Col 1 shares 1; Col 2 shares 2!
-    expect([colOf("Q20_S"), colOf("Q20_1"), colOf("Q20_2"), colOf("Q20_F"), colOf("Q21_S")]).toEqual([0, 0, 0, 0, 0]);
+    expect([
+      colOf("Q20_S"),
+      colOf("Q20_1"),
+      colOf("Q20_2"),
+      colOf("Q20_F"),
+      colOf("Q21_S"),
+    ]).toEqual([0, 0, 0, 0, 0]);
     expect([colOf("Q23_S"), colOf("Q23_1"), colOf("Q23_F"), colOf("Q24_S")]).toEqual([1, 1, 1, 1]);
-    expect([colOf("Q25_S"), colOf("Q25_1"), colOf("Q25_2"), colOf("Q25_F1"), colOf("Q25_F2")]).toEqual([2, 2, 2, 2, 2]);
+    expect([
+      colOf("Q25_S"),
+      colOf("Q25_1"),
+      colOf("Q25_2"),
+      colOf("Q25_F1"),
+      colOf("Q25_F2"),
+    ]).toEqual([2, 2, 2, 2, 2]);
   });
 
   it("drops ghost empty text blocks overlapping real questions and tightens vertically oversized title boxes", () => {
@@ -306,8 +749,16 @@ describe("@examslice/core ordering, anti-merge & hierarchical grouping", () => {
       { id: "SEC2", blockType: "title", bbox: [620, 385, 1020, 480], text: "", confidence: 0.95 },
     ];
     const ocrLines = [
-      { bbox: [625, 265, 1135, 340] as const, text: "10. 从-2,-1,1,2这四个数中...", confidence: 0.99 },
-      { bbox: [625, 452, 980, 474] as const, text: "二、填空题：本大题共6小题，每小题3分，共18分。", confidence: 0.99 },
+      {
+        bbox: [625, 265, 1135, 340] as const,
+        text: "10. 从-2,-1,1,2这四个数中...",
+        confidence: 0.99,
+      },
+      {
+        bbox: [625, 452, 980, 474] as const,
+        text: "二、填空题：本大题共6小题，每小题3分，共18分。",
+        confidence: 0.99,
+      },
     ];
     const atomic = attachOcrAndSplitMergedBlocks(layoutBlocks, ocrLines, true);
     expect(atomic).toHaveLength(2);
@@ -319,10 +770,16 @@ describe("@examslice/core ordering, anti-merge & hierarchical grouping", () => {
 });
 
 describe("notice, heading and edit regressions", () => {
-  const group = (...lines: string[]) => groupBlocksDeterministic(lines.map((text, index) => ({
-    id: String(index), text, blockType: "text", confidence: 1,
-    bbox: [10, 10 + index * 30, 300, 30 + index * 30],
-  })));
+  const group = (...lines: string[]) =>
+    groupBlocksDeterministic(
+      lines.map((text, index) => ({
+        id: String(index),
+        text,
+        blockType: "text",
+        confidence: 1,
+        bbox: [10, 10 + index * 30, 300, 30 + index * 30],
+      })),
+    );
 
   it("ends a notice before unsectioned questions and keeps numbered rules in the notice", () => {
     for (const first of ["1. 计算 1 + 1", "1. Apples", "求证 ABC"]) {
@@ -340,16 +797,69 @@ describe("notice, heading and edit regressions", () => {
     expect(nodes[0]?.children).toHaveLength(2);
   });
 
-  it("consumes selected descendants once and repairs material references", () => {
+  it("keeps ordered column fragments and repeats text only for distinct blocks", () => {
+    const { nodes } = group("1. Stem", "2. Next");
+    const first = nodes[0]!;
+    first.bboxes = [
+      [60, 1, 100, 30],
+      [0, 70, 40, 99],
+    ];
+    first.text = "Same";
+    const second = nodes[1]!;
+    second.text = "Same";
+    expect(mergeQuestionNodes(nodes, ["Q1", "Q2"])[0]?.text).toBe("Same\nSame");
+    second.bboxes = [
+      [60, 32, 100, 48],
+      [62, 80, 98, 90],
+    ];
+    second.blockIds.unshift(first.blockIds[0]!);
+    second.text = "Same\nSame";
+    const [merged] = mergeQuestionNodes(nodes, ["Q2", "Q1"]);
+    expect(merged).toMatchObject({
+      bboxes: [
+        [0, 70, 40, 99],
+        [60, 1, 100, 48],
+        [62, 80, 98, 90],
+      ],
+      blockIds: ["0", "1"],
+      text: "Same\nSame",
+    });
+    expect(first.bboxes[0]).toEqual([60, 1, 100, 30]);
+  });
+
+  it("rejects mixed levels and preserves sibling types, children and references", () => {
+    const { nodes } = group("1. Stem", "(1) one", "(2) two", "2. Next", "(1) three");
+    for (const ids of [
+      ["Q1", "Q1_sub1"],
+      ["Q1_sub1", "Q2"],
+      ["Q1_sub1", "Q2_sub1"],
+    ]) {
+      expect(canMergeNodes(nodes, ids)).toEqual({
+        ok: false,
+        reason: expect.stringMatching(/hierarchy/),
+      });
+      expect(() => mergeQuestionNodes(nodes, ids)).toThrow(/hierarchy/);
+    }
+    expect(canMergeNodes(nodes, ["Q1", "unknown"]).ok).toBe(false);
+    expect(canMergeNodes(nodes, ["Q1", "Q1"]).ok).toBe(false);
+    const ids = ["Q1_sub1", "Q1_sub2"];
+    expect(canMergeNodes(nodes, ids)).toEqual({ ok: true });
+    nodes[1]!.sharedRefIds = [...ids];
+    const merged = mergeQuestionNodes(nodes, ids);
+    expect(merged[0]?.children).toMatchObject([{ nodeType: "sub_question", blockIds: ["1", "2"] }]);
+    expect(merged[1]?.sharedRefIds).toEqual(["Q1_sub1"]);
+    expect(countQuestions(merged)).toBe(2);
+    const top = mergeQuestionNodes(merged, ["Q1", "Q2"]);
+    expect(flattenNodes(top).map((n) => n.id)).toEqual(["Q1", "Q1_sub1", "Q2_sub1"]);
+    expect(countQuestions(top)).toBe(1);
+  });
+
+  it("repairs material references", () => {
     const { nodes } = group("第一卷", "1. Stem", "(1) Child", "2. Next");
-    const merged = mergeQuestionNodes(nodes, ["Q1", "Q1_sub1"]);
-    expect(merged[0]?.children[0]).toMatchObject({ blockIds: ["1", "2"], text: "1. Stem\n(1) Child", children: [] });
-    expect(flattenNodes(mergeQuestionNodes(nodes, ["S1", "Q1_sub1"])).map(n => n.id))
-      .toEqual(["S1", "Q1", "Q2"]);
     const material = { ...nodes[0]!, id: "M1", nodeType: "material" as const, children: [] };
-    const refs = [material, ...nodes[0]!.children.map(n => ({ ...n, sharedRefIds: ["M1"] }))];
+    const refs = [material, ...nodes[0]!.children.map((n) => ({ ...n, sharedRefIds: ["M1"] }))];
     expect(mergeQuestionNodes(refs, ["M1", "Q1"])[0]?.sharedRefIds).toEqual([]);
-    expect(deleteQuestionNode(refs, "M1").every(n => n.sharedRefIds.length === 0)).toBe(true);
+    expect(deleteQuestionNode(refs, "M1").every((n) => n.sharedRefIds.length === 0)).toBe(true);
     expect(refs[1]?.sharedRefIds).toEqual(["M1"]);
   });
 

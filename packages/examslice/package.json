@@ -1,6 +1,6 @@
 {
   "name": "examslice",
-  "version": "0.1.10",
+  "version": "0.2.0",
   "description": "Local-first WebGPU exam paper question splitting SDK for browsers",
   "license": "Apache-2.0",
   "type": "module",
@@ -42,7 +42,7 @@
   "homepage": "https://examslice.cc",
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "check-types": "tsc -p tsconfig.json --noEmit",
+    "check-types": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "test": "vitest run",
     "lint": "tsc -p tsconfig.json --noEmit",
     "clean": "rm -rf dist coverage"

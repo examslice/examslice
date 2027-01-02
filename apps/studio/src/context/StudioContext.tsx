@@ -1,10 +1,11 @@
 import {
   createContext,
+  type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
   useRef,
-  type ReactNode,
 } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { COPY, type Copy, type Locale } from "../i18n.js";
@@ -12,7 +13,37 @@ import { COPY, type Copy, type Locale } from "../i18n.js";
 const STORAGE_KEY = "examslice_locale";
 
 const CRAWLER_UA_RE =
-  /bot|crawl|spider|slurp|mediapartners|lighthouse|bingpreview|duckduckgo|baiduspider|yandex|sogou|bytespider|facebookexternalhit|twitterbot|linkedinbot|whatsapp|telegrambot|slackbot|discordbot|applebot/i;
+  /(?:^|[^a-z0-9_-])(?:Googlebot(?:-Image|-Video|-News)?|GoogleOther|Google-InspectionTool|Mediapartners-Google|Bingbot|BingPreview|Baiduspider|Sogou|Bytespider|YandexBot|DuckDuckBot|Applebot|GPTBot|OAI-SearchBot|ChatGPT-User|ClaudeBot|Claude-Web|Claude-SearchBot|Claude-User|anthropic-ai|PerplexityBot|Perplexity-User|meta-externalagent|Slurp|facebookexternalhit|Twitterbot|LinkedInBot|TelegramBot|Slackbot|Discordbot|Chrome-Lighthouse)(?![a-z0-9_-])/i;
+
+export function parseLocaleQueryParam(search: string): Locale | null {
+  for (const raw of new URLSearchParams(search).getAll("lang")) {
+    const value = raw.trim().toLowerCase();
+    if (/^(en|zh)(?:-[a-z0-9]+)*$/.test(value)) return value.startsWith("en") ? "en" : "zh";
+  }
+  return null;
+}
+
+// Strip only language fields so nested URLs and their original encoding survive.
+export function withoutLocaleQuery(search: string) {
+  const query = search
+    .slice(1)
+    .split("&")
+    .filter((field) => !new URLSearchParams(field).has("lang"))
+    .join("&");
+  return query ? `?${query}` : "";
+}
+
+export function saveLocalePreference(locale: Locale) {
+  try {
+    window.localStorage?.setItem(STORAGE_KEY, locale);
+  } catch {
+    // Navigation still works if storage is unavailable.
+  }
+}
+
+export function isEntryPath(path: string) {
+  return /^\/(?:(?:en|zh-cn)(?:\/|$))?(?:(?:docs|compare|playground)\/?)?$/i.test(path);
+}
 
 export interface NavigatorLocaleLike {
   languages?: readonly string[];
@@ -40,12 +71,7 @@ export function detectPreferredLocale(nav?: NavigatorLocaleLike): Locale | null 
   if (!nav || isSearchCrawler(nav.userAgent)) {
     return null;
   }
-  const candidates =
-    Array.isArray(nav.languages) && nav.languages.length > 0
-      ? nav.languages
-      : nav.language
-        ? [nav.language]
-        : [];
+  const candidates = [...(nav.languages ?? []), nav.language];
   const primary = candidates.find((entry) => typeof entry === "string" && entry.trim().length > 0);
   if (!primary) {
     return null;
@@ -67,11 +93,12 @@ export function resolveInitialAutoRedirectLocale(params: {
   navigatorLike?: NavigatorLocaleLike;
 }): Locale | null {
   const { pathname, search, storedLocale, navigatorLike } = params;
-  const langParam = new URLSearchParams(search).get("lang")?.trim().toLowerCase();
-  if (langParam) {
-    return null;
-  }
-  if (isExplicitLocalePath(pathname)) {
+  if (
+    !isEntryPath(pathname) ||
+    parseLocaleQueryParam(search) ||
+    isExplicitLocalePath(pathname) ||
+    isSearchCrawler(navigatorLike?.userAgent)
+  ) {
     return null;
   }
   if (storedLocale === "zh") {
@@ -111,7 +138,7 @@ const StudioContext = createContext<StudioContextValue | null>(null);
 export function StudioProvider({ children }: { children: ReactNode }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const autoResolvedRef = useRef(false);
+  const lastLocation = useRef<string | null>(null);
 
   const locale: Locale = getLocaleFromPath(location.pathname);
 
@@ -122,61 +149,52 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     }
   }, [locale]);
 
-  // First-visit auto-routing on unprefixed paths: Chinese browsers stay on `/`,
-  // non-Chinese browsers seamlessly land on `/en/...` while respecting crawlers & saved preference.
+  // A query override applies on each navigation. Preferences apply on first entry only.
   useEffect(() => {
-    if (autoResolvedRef.current) return;
-    autoResolvedRef.current = true;
-    if (typeof window === "undefined") return;
-
+    if (lastLocation.current === location.key) return;
+    const initial = lastLocation.current === null;
+    lastLocation.current = location.key;
+    const { pathname, search, hash } = location;
+    if (!isEntryPath(pathname)) return;
+    const override = parseLocaleQueryParam(search);
+    if (override) {
+      navigate(
+        {
+          pathname: buildLocalizedPath(pathname, override),
+          search: withoutLocaleQuery(search),
+          hash,
+        },
+        { replace: true },
+      );
+      return;
+    }
+    if (!initial || isExplicitLocalePath(pathname) || typeof window === "undefined") return;
+    const nav = typeof navigator !== "undefined" ? navigator : undefined;
+    if (isSearchCrawler(nav?.userAgent)) return;
     let storedLocale: string | null = null;
     try {
       storedLocale = window.localStorage?.getItem(STORAGE_KEY) ?? null;
     } catch {
-      storedLocale = null;
+      // Fall back to browser preferences.
     }
-
-    const nav = typeof navigator !== "undefined" ? navigator : undefined;
     const target = resolveInitialAutoRedirectLocale({
-      pathname: location.pathname,
-      search: location.search,
+      pathname,
+      search,
       storedLocale,
       navigatorLike: nav,
     });
-    if (target && target !== locale) {
-      const nextUrl = buildLocalizedPath(`${location.pathname}${location.search}${location.hash}`, target);
-      navigate(nextUrl, { replace: true });
-    }
-  }, [locale, location.pathname, location.search, location.hash, navigate]);
-
-  // Redirect legacy ?lang=zh / ?lang=en URLs cleanly to path-based routes
-  useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    const langParam = params.get("lang")?.toLowerCase();
-    if (!langParam) return;
-    if (langParam === "zh" || langParam === "zh-cn" || langParam === "en" || langParam === "en-us") {
-      const targetLocale: Locale = langParam.startsWith("zh") ? "zh" : "en";
-      // Keep the original encoding (including nested URLs) for every other key.
-      const query = location.search.slice(1).split("&")
-        .filter((field) => !new URLSearchParams(field).has("lang"))
-        .join("&");
-      navigate({
-        pathname: buildLocalizedPath(location.pathname, targetLocale),
-        search: query ? `?${query}` : "",
-        hash: location.hash,
-      }, { replace: true });
-    }
-  }, [location.pathname, location.search, location.hash, navigate]);
+    if (target)
+      navigate({ pathname: buildLocalizedPath(pathname, target), search, hash }, { replace: true });
+  }, [location, navigate]);
 
   const currentPath = `${location.pathname}${location.search}${location.hash}`;
-  const setLocale = (next: Locale) => {
-    try {
-      window.localStorage?.setItem(STORAGE_KEY, next);
-    } catch {
-      // ignore
-    }
-    navigate(buildLocalizedPath(currentPath, next));
-  };
+  const setLocale = useCallback(
+    (next: Locale) => {
+      saveLocalePreference(next);
+      navigate(buildLocalizedPath(currentPath, next));
+    },
+    [currentPath, navigate],
+  );
 
   const alternateLocalePath = buildLocalizedPath(currentPath, locale === "zh" ? "en" : "zh");
 
@@ -189,7 +207,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       localizedPath: (path: string) => buildLocalizedPath(path, locale),
       copy: COPY[locale],
     }),
-    [locale, alternateLocalePath, location.pathname, location.search, location.hash],
+    [locale, alternateLocalePath, setLocale],
   );
 
   return <StudioContext.Provider value={value}>{children}</StudioContext.Provider>;

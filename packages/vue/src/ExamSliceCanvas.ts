@@ -1,38 +1,17 @@
-import { flattenNodes, type BBox, type QuestionNode } from "examslice";
+import type { BBox, QuestionNode } from "examslice";
 import {
   computed,
   defineComponent,
   h,
+  onBeforeUnmount,
+  type PropType,
   ref,
   shallowRef,
-  type PropType,
   type VNode,
+  watchSyncEffect,
 } from "vue";
-import {
-  clampResizedBbox,
-  NODE_STYLE_MAP,
-  normalizeDragBbox,
-  type BoxCornerHandle,
-  type ExamSliceSelectionEvent,
-} from "./internal.js";
-
-interface ResizeSession {
-  kind: "resize";
-  nodeId: string;
-  boxIndex: number;
-  corner: BoxCornerHandle;
-  origin: BBox;
-  current: BBox;
-}
-
-interface DrawSession {
-  kind: "draw";
-  startX: number;
-  startY: number;
-  current: BBox;
-}
-
-type DragSession = ResizeSession | DrawSession;
+import { type DragSession, overlayNodes, PointerSession } from "./drag.js";
+import { type BoxCornerHandle, type ExamSliceSelectionEvent, NODE_STYLE_MAP } from "./internal.js";
 
 const CORNERS: readonly BoxCornerHandle[] = ["nw", "ne", "sw", "se"];
 
@@ -67,85 +46,25 @@ export const ExamSliceCanvas = defineComponent({
     const drag = shallowRef<DragSession | null>(null);
 
     const selectedSet = computed(() => new Set(props.selectedIds));
-    const flatNodes = computed(() =>
-      flattenNodes(props.nodes).filter((node) =>
-        props.showSections ? true : node.nodeType !== "section",
-      ),
-    );
+    const flatNodes = computed(() => overlayNodes(props.nodes, props.showSections));
     const safeWidth = computed(() => Math.max(1, props.imageWidth));
     const safeHeight = computed(() => Math.max(1, props.imageHeight));
 
-    const clientToImagePoint = (clientX: number, clientY: number): [number, number] | null => {
-      const svg = svgRef.value;
-      if (!svg) return null;
-      const rect = svg.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return null;
-      const x = ((clientX - rect.left) / rect.width) * safeWidth.value;
-      const y = ((clientY - rect.top) / rect.height) * safeHeight.value;
-      return [x, y];
-    };
-
-    const onCanvasPointerDown = (event: PointerEvent) => {
-      if (!props.editable || !props.drawMode || event.button !== 0) return;
-      const pt = clientToImagePoint(event.clientX, event.clientY);
-      if (!pt) return;
-      svgRef.value?.setPointerCapture?.(event.pointerId);
-      drag.value = {
-        kind: "draw",
-        startX: pt[0],
-        startY: pt[1],
-        current: [pt[0], pt[1], pt[0], pt[1]],
-      };
-    };
-
-    const onPointerMove = (event: PointerEvent) => {
-      const active = drag.value;
-      if (!active) return;
-      const pt = clientToImagePoint(event.clientX, event.clientY);
-      if (!pt) return;
-
-      if (active.kind === "resize") {
-        drag.value = {
-          ...active,
-          current: clampResizedBbox(
-            active.origin,
-            active.corner,
-            pt[0],
-            pt[1],
-            safeWidth.value,
-            safeHeight.value,
-          ),
-        };
-      } else {
-        drag.value = {
-          ...active,
-          current: normalizeDragBbox(
-            active.startX,
-            active.startY,
-            pt[0],
-            pt[1],
-            safeWidth.value,
-            safeHeight.value,
-          ),
-        };
-      }
-    };
-
-    const onPointerUp = (event: PointerEvent) => {
-      const finished = drag.value;
-      if (!finished) return;
-      svgRef.value?.releasePointerCapture?.(event.pointerId);
-      drag.value = null;
-
-      if (finished.kind === "resize") {
-        emit("update:bbox", finished.nodeId, finished.current, finished.boxIndex);
-      } else {
-        const [x1, y1, x2, y2] = finished.current;
-        if (x2 - x1 >= 12 && y2 - y1 >= 12) {
-          emit("add-box", finished.current);
-        }
-      }
-    };
+    const session = new PointerSession();
+    watchSyncEffect(() =>
+      session.sync(
+        { ...props, nodes: flatNodes.value },
+        (next) => {
+          drag.value = next;
+        },
+        (finished) => {
+          if (finished.kind === "resize")
+            emit("update:bbox", finished.nodeId, finished.current, finished.boxIndex);
+          else emit("add-box", finished.current);
+        },
+      ),
+    );
+    onBeforeUnmount(session.cancel);
 
     return () => {
       const width = safeWidth.value;
@@ -155,6 +74,7 @@ export const ExamSliceCanvas = defineComponent({
       const handleRadius = Math.max(5, width / 150);
       const activeDrag = drag.value;
 
+      const handles: VNode[] = [];
       const svgChildren: VNode[] = flatNodes.value.map((node) => {
         const palette = NODE_STYLE_MAP[node.nodeType] ?? NODE_STYLE_MAP.question;
         const isSelected = selectedSet.value.has(node.id);
@@ -237,9 +157,9 @@ export const ExamSliceCanvas = defineComponent({
               const cx = corner === "nw" || corner === "sw" ? x1 : x2;
               const cy = corner === "nw" || corner === "ne" ? y1 : y2;
               const cursor = corner === "nw" || corner === "se" ? "nwse-resize" : "nesw-resize";
-              groupItems.push(
+              handles.push(
                 h("circle", {
-                  key: corner,
+                  key: `${node.id}-${boxIndex}-${corner}`,
                   "data-handle": `${node.id}-${boxIndex}-${corner}`,
                   cx,
                   cy,
@@ -250,15 +170,14 @@ export const ExamSliceCanvas = defineComponent({
                   style: { cursor },
                   onPointerdown: (event: PointerEvent) => {
                     event.stopPropagation();
-                    svgRef.value?.setPointerCapture?.(event.pointerId);
-                    drag.value = {
-                      kind: "resize",
-                      nodeId: node.id,
-                      boxIndex,
-                      corner,
-                      origin: box,
-                      current: box,
-                    };
+                    if (svgRef.value)
+                      session.start(svgRef.value, event, {
+                        kind: "resize",
+                        nodeId: node.id,
+                        boxIndex,
+                        corner,
+                        origin: rawBox,
+                      });
                   },
                 }),
               );
@@ -288,7 +207,23 @@ export const ExamSliceCanvas = defineComponent({
 
         return h(
           "g",
-          { key: node.id, "data-node-id": node.id, "data-node-type": node.nodeType },
+          {
+            key: node.id,
+            "data-node-id": node.id,
+            "data-node-type": node.nodeType,
+            role: "button",
+            tabindex: 0,
+            "aria-label": node.label || node.id,
+            "aria-pressed": isSelected,
+            onKeydown: (event: KeyboardEvent) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                emit("select", node.id, {
+                  multi: event.shiftKey || event.metaKey || event.ctrlKey,
+                });
+              }
+            },
+          },
           [...boxGroups, ...figureRects],
         );
       });
@@ -310,6 +245,7 @@ export const ExamSliceCanvas = defineComponent({
         );
       }
 
+      svgChildren.push(h("g", { "data-layer": "handles" }, handles));
       return h(
         "div",
         {
@@ -340,11 +276,8 @@ export const ExamSliceCanvas = defineComponent({
               ref: svgRef,
               viewBox: `0 0 ${width} ${height}`,
               preserveAspectRatio: "none",
-              onPointerdown: onCanvasPointerDown,
-              onPointermove: onPointerMove,
-              onPointerup: onPointerUp,
-              onPointercancel: () => {
-                drag.value = null;
+              onPointerdown: (event: PointerEvent) => {
+                if (svgRef.value) session.start(svgRef.value, event);
               },
               style: {
                 position: "absolute",

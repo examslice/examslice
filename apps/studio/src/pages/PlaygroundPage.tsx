@@ -1,26 +1,18 @@
 import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ChangeEvent,
-  type DragEvent,
-  type MouseEvent as ReactMouseEvent,
-} from "react";
-import {
   addManualQuestionNode,
-  countQuestions,
-  detectWebGpuCapability,
-  deleteQuestionNode,
-  flattenNodes,
-  mergeQuestionNodes,
-  updateNodeBbox,
   type BBox,
+  canMergeNodes,
+  countQuestions,
+  deleteQuestionNode,
+  detectWebGpuCapability,
   type ExecutionBackend,
+  flattenNodes,
   type ModelMirror,
+  mergeQuestionNodes,
   type PageSliceResult,
   type QuestionNode,
   type SliceProgressEvent,
+  updateNodeBbox,
 } from "examslice";
 import {
   AlertTriangle,
@@ -42,6 +34,18 @@ import {
   Trash2,
   Zap,
 } from "lucide-react";
+import {
+  type ChangeEvent,
+  type DragEvent,
+  type PointerEvent as ReactPointerEvent,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -56,7 +60,6 @@ import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { Link, useSearchParams } from "react-router-dom";
 import { CodeBlock } from "../components/CodeBlock.js";
 import { useStudio } from "../context/StudioContext.js";
 import { downloadBlob, exportQuestionCropPng } from "../cropUtils.js";
@@ -129,29 +132,85 @@ function toStructureOnlyJson(
   }));
 }
 
+function warningLabel(warning: string, locale: "zh" | "en") {
+  if (warning.startsWith("neural_grouper_fallback:"))
+    return locale === "zh"
+      ? "神经网络分组失败，已使用备用分组方式。"
+      : "Neural grouping failed. A fallback grouping method was used.";
+  if (warning.startsWith("webgpu_runtime_fallback_"))
+    return locale === "zh" ? "部分步骤已改用 CPU (WASM)。" : "Some stages fell back to CPU (WASM).";
+  if (warning === "complex_multi_figure_page")
+    return locale === "zh"
+      ? "本页含多张附图，请核对题框。"
+      : "This page has multiple figures. Check the detected boxes.";
+  return warning;
+}
+
 function serializePage({ asset, result, nodes }: PageSlot) {
   return {
     pageIndex: asset.pageIndex,
     width: asset.width,
     height: asset.height,
     backendUsed: result?.backendUsed ?? (nodes.length ? "manual" : null),
+    warnings: result?.warnings ?? [],
     status: result ? "sliced" : nodes.length ? "manual" : "unprocessed",
     nodes: toStructureOnlyJson(nodes, asset.width, asset.height),
   };
 }
 
-async function decodeImageFile(
+export function canMergeSelectedNodes(
+  nodes: readonly QuestionNode[],
+  selectedIds: readonly string[],
+): boolean {
+  return canMergeNodes(nodes, selectedIds).ok;
+}
+
+export function translateBox(
+  [x1, y1, x2, y2]: BBox,
+  dx: number,
+  dy: number,
+  width: number,
+  height: number,
+): BBox {
+  const x = Math.max(-x1, Math.min(dx, width - x2));
+  const y = Math.max(-y1, Math.min(dy, height - y2));
+  return [x1 + x, y1 + y, x2 + x, y2 + y];
+}
+
+export async function decodeImageFile(
   file: File,
+  signal: AbortSignal,
 ): Promise<{ asset: RenderedPageAsset; naturalWidth: number; naturalHeight: number }> {
+  signal.throwIfAborted();
+  let canvas: HTMLCanvasElement | undefined;
   const url = URL.createObjectURL(file);
   try {
     const img = new Image();
     await new Promise<void>((resolve, reject) => {
-      img.onload = () => resolve();
-      img.onerror = () => reject(new Error("Failed to decode image file"));
+      const clear = () => {
+        img.removeEventListener("load", loaded);
+        img.removeEventListener("error", failed);
+        signal.removeEventListener("abort", aborted);
+      };
+      const loaded = () => {
+        clear();
+        resolve();
+      };
+      const failed = () => {
+        clear();
+        reject(new Error("Failed to decode image file"));
+      };
+      const aborted = () => {
+        clear();
+        img.src = "";
+        reject(signal.reason);
+      };
+      img.addEventListener("load", loaded);
+      img.addEventListener("error", failed);
+      signal.addEventListener("abort", aborted, { once: true });
       img.src = url;
     });
-
+    signal.throwIfAborted();
     const naturalWidth = img.naturalWidth;
     const naturalHeight = img.naturalHeight;
     const maxSide = 1800;
@@ -159,13 +218,15 @@ async function decodeImageFile(
     const width = Math.max(1, Math.round(naturalWidth * scale));
     const height = Math.max(1, Math.round(naturalHeight * scale));
 
-    const canvas = document.createElement("canvas");
+    canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext("2d");
     if (!ctx) {
       throw new Error("Canvas 2D context unavailable");
     }
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, width, height);
     ctx.drawImage(img, 0, 0, width, height);
     const imageData = ctx.getImageData(0, 0, width, height);
     const jpegDataUrl = canvas.toDataURL("image/jpeg", 0.88);
@@ -184,6 +245,10 @@ async function decodeImageFile(
       naturalHeight,
     };
   } finally {
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
     URL.revokeObjectURL(url);
   }
 }
@@ -213,35 +278,34 @@ export function PlaygroundPage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [viewMode, setViewMode] = useState<ViewMode>("live");
-  const userPickedModelSourceRef = useRef(false);
-  const [modelSource, setModelSource] = useState<ModelSource>(() =>
-    import.meta.env.DEV && __LOCAL_MODELS_AVAILABLE__ ? "local" : locale === "zh" ? "modelscope" : "huggingface",
-  );
+  const [manualSource, setManualSource] = useState<ModelSource | null>(null);
   const [preferredBackend, setPreferredBackend] = useState<PreferredBackend>("auto");
-
-  // Keep default mirror aligned with locale transitions (e.g. initial auto-redirect to /en/)
-  // until the user explicitly chooses a mirror or starts inference.
-  useEffect(() => {
-    if (userPickedModelSourceRef.current || slicingRef.current) return;
-    if (import.meta.env.DEV && __LOCAL_MODELS_AVAILABLE__) return;
-    const expected: ModelSource = locale === "zh" ? "modelscope" : "huggingface";
-    setModelSource((prev) => (prev === expected ? prev : expected));
-  }, [locale]);
-
-  const effectiveBackend: ExecutionBackend =
-    preferredBackend !== "wasm" && webgpuSupported ? "webgpu" : "wasm";
-  const isCrossOriginIsolated =
-    typeof window !== "undefined" && Boolean(window.crossOriginIsolated);
+  const pendingSource =
+    manualSource ??
+    (import.meta.env.DEV && __LOCAL_MODELS_AVAILABLE__
+      ? "local"
+      : locale === "zh"
+        ? "modelscope"
+        : "huggingface");
+  // Decoding may finish after a locale change. Read the last committed defaults
+  // at admission, then keep the selector on that snapshot for the whole batch.
+  const settingsRef = useRef({ modelSource: pendingSource, preferredBackend });
+  useLayoutEffect(() => {
+    settingsRef.current = { modelSource: pendingSource, preferredBackend };
+  }, [pendingSource, preferredBackend]);
+  const [job, setJob] = useState<typeof settingsRef.current | null>(null);
+  const [initializedBackend, setInitializedBackend] = useState<ExecutionBackend | null>(null);
 
   const handleModelSourceChange = (next: ModelSource) => {
-    userPickedModelSourceRef.current = true;
-    setModelSource(next);
+    setManualSource(next);
+    setInitializedBackend(null);
     workerRef.current?.dispose();
     workerRef.current = null;
   };
 
   const handleBackendChange = (next: PreferredBackend) => {
     setPreferredBackend(next);
+    setInitializedBackend(null);
     workerRef.current?.dispose();
     workerRef.current = null;
   };
@@ -263,6 +327,7 @@ export function PlaygroundPage() {
   const [dragState, setDragState] = useState<{
     pageIndex: number;
     previewNodes: QuestionNode[];
+    pointerId: number;
     nodeId: string;
     boxIndex: number;
     mode: "move" | "se";
@@ -328,6 +393,8 @@ export function PlaygroundPage() {
     const gen = ++docGenRef.current;
     loadRef.current?.abort();
     if (slicingRef.current) workerRef.current?.dispose();
+    setInitializedBackend(null);
+    setJob(null);
     slicingRef.current = false;
     setProgress(null);
     setErrorMsg(null);
@@ -343,9 +410,16 @@ export function PlaygroundPage() {
     setDragState(null);
   }
 
-  async function runSliceOnSlots(targetSlots: PageSlot[], indices: number[], gen = docGenRef.current) {
+  async function runSliceOnSlots(
+    targetSlots: PageSlot[],
+    indices: number[],
+    gen = docGenRef.current,
+  ) {
     if (gen !== docGenRef.current || slicingRef.current || !indices.length) return;
     slicingRef.current = true;
+    const settings = settingsRef.current;
+    setJob(settings);
+    setInitializedBackend(null);
     // Snapshot the entire batch before init so edits on queued pages win too.
     const revisions = pageRevRef.current.slice();
     setRunning(true);
@@ -361,7 +435,8 @@ export function PlaygroundPage() {
         workerRef.current = new StudioWorkerClient();
       }
       const client = workerRef.current;
-      await client.init(
+      const { modelSource, preferredBackend } = settings;
+      const backend = await client.init(
         {
           mode: "local",
           modelBaseUrl: modelSource === "local" ? "/models" : undefined,
@@ -373,6 +448,8 @@ export function PlaygroundPage() {
         report,
       );
 
+      if (gen !== docGenRef.current) return;
+      if (backend === "webgpu" || backend === "wasm") setInitializedBackend(backend);
       for (const pageIdx of indices) {
         if (gen !== docGenRef.current) return;
         const slot = targetSlots[pageIdx];
@@ -393,13 +470,14 @@ export function PlaygroundPage() {
               : item,
           ),
         }));
-        setDragState((drag) => drag?.pageIndex === pageIdx ? null : drag);
+        setDragState((drag) => (drag?.pageIndex === pageIdx ? null : drag));
       }
     } catch (err) {
       if (gen === docGenRef.current) setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
       if (gen === docGenRef.current) {
         slicingRef.current = false;
+        setJob(null);
         setRunning(false);
         setProgress(null);
       }
@@ -420,10 +498,11 @@ export function PlaygroundPage() {
     }
   }
 
+  const loadInitialSample = useEffectEvent((sample: DemoSampleId) => loadSample(sample, false));
   const requested = searchParams.get("sample") as DemoSampleId | null;
   useEffect(() => {
-    if (requested && VALID_SAMPLES.includes(requested)) loadSample(requested, false);
-    else if (docGenRef.current === 0) loadSample("math-2col", false);
+    if (requested && VALID_SAMPLES.includes(requested)) loadInitialSample(requested);
+    else if (docGenRef.current === 0) loadInitialSample("math-2col");
   }, [requested]);
 
   async function loadSelectedFile(file: File) {
@@ -441,16 +520,29 @@ export function PlaygroundPage() {
           docName: file.name,
           activeSample: null,
           totalPdfPages: rendered.totalPdfPages,
-          pages: rendered.pages.map((asset) => ({ asset, result: null, nodes: [], ...emptySelection() })),
+          pages: rendered.pages.map((asset) => ({
+            asset,
+            result: null,
+            nodes: [],
+            ...emptySelection(),
+          })),
         });
       } else {
-        const { asset, naturalWidth, naturalHeight } = await decodeImageFile(file);
+        const { asset, naturalWidth, naturalHeight } = await decodeImageFile(
+          file,
+          controller.signal,
+        );
         if (gen !== docGenRef.current) return;
         const pages = [{ asset, result: null, nodes: [], ...emptySelection() }];
         const warning = isUltraTallScreenshot(naturalWidth, naturalHeight)
           ? { width: naturalWidth, height: naturalHeight }
           : undefined;
-        commitDocument(gen, { docName: file.name, activeSample: null, pages, ultraTallWarning: warning });
+        commitDocument(gen, {
+          docName: file.name,
+          activeSample: null,
+          pages,
+          ultraTallWarning: warning,
+        });
         if (!warning) await runSliceOnSlots(pages, [0], gen);
       }
     } catch (err) {
@@ -477,23 +569,30 @@ export function PlaygroundPage() {
     if (file) void loadSelectedFile(file);
   };
 
-  const handleBoxMouseDown = (
-    event: ReactMouseEvent,
+  const handleBoxPointerDown = (
+    event: ReactPointerEvent,
     node: QuestionNode,
     boxIndex: number,
     mode: "move" | "se",
   ) => {
     event.stopPropagation();
+    if (event.button !== 0 || dragState) return;
     const box = node.bboxes[boxIndex];
     if (!box) return;
     if (event.shiftKey || event.metaKey || event.ctrlKey) {
       setSelectedIds((prev) =>
         prev.includes(node.id) ? prev.filter((id) => id !== node.id) : [...prev, node.id],
       );
-    } else {
-      setSelectedIds([node.id]);
+      return;
+    }
+    setSelectedIds([node.id]);
+    try {
+      overlayRef.current?.setPointerCapture(event.pointerId);
+    } catch {
+      // Detached overlays and synthetic events may not support capture.
     }
     setDragState({
+      pointerId: event.pointerId,
       pageIndex: activePageIdx,
       previewNodes: activeNodes,
       nodeId: node.id,
@@ -505,8 +604,15 @@ export function PlaygroundPage() {
     });
   };
 
-  const handleOverlayMouseMove = (event: ReactMouseEvent) => {
-    if (!dragState || dragState.pageIndex !== activePageIdx || !overlayRef.current || !activeSlot) return;
+  const handleOverlayPointerMove = (event: ReactPointerEvent) => {
+    if (
+      !dragState ||
+      dragState.pointerId !== event.pointerId ||
+      dragState.pageIndex !== activePageIdx ||
+      !overlayRef.current ||
+      !activeSlot
+    )
+      return;
     const rect = overlayRef.current.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
 
@@ -516,7 +622,7 @@ export function PlaygroundPage() {
 
     const nextBox: BBox =
       dragState.mode === "move"
-        ? [x1 + dx, y1 + dy, x2 + dx, y2 + dy]
+        ? translateBox(dragState.origBox, dx, dy, activeSlot.asset.width, activeSlot.asset.height)
         : [x1, y1, Math.max(x1 + 24, x2 + dx), Math.max(y1 + 24, y2 + dy)];
 
     updateActiveNodes((prev) =>
@@ -531,12 +637,19 @@ export function PlaygroundPage() {
     );
   };
 
-  const handleOverlayMouseUp = () => {
-    if (dragState) setDragState(null);
+  const handleOverlayPointerUp = (event: ReactPointerEvent) => {
+    if (dragState?.pointerId !== event.pointerId) return;
+    setDragState(null);
+    try {
+      if (overlayRef.current?.hasPointerCapture(event.pointerId))
+        overlayRef.current.releasePointerCapture(event.pointerId);
+    } catch {
+      // Cancellation may have implicitly released this pointer.
+    }
   };
 
   const handleMergeSelected = () => {
-    if (selectedIds.length < 2) return;
+    if (!canMerge) return;
     updateActiveNodes((prev) => mergeQuestionNodes(prev, selectedIds));
     setSelectedIds([]);
   };
@@ -570,7 +683,8 @@ export function PlaygroundPage() {
   function exportCrop(imageData: ImageData, boxes: BBox[], filename: string) {
     const gen = docGenRef.current;
     void exportQuestionCropPng(imageData, boxes, filename).catch((error: unknown) => {
-      if (gen === docGenRef.current) setErrorMsg(error instanceof Error ? error.message : String(error));
+      if (gen === docGenRef.current)
+        setErrorMsg(error instanceof Error ? error.message : String(error));
     });
   }
 
@@ -578,14 +692,15 @@ export function PlaygroundPage() {
     if (!canExport) return;
     const baseName = (docName || "exam").replace(/\.[^.]+$/, "");
     const metadata = { schemaVersion: "0.2.0", documentName: docName, totalPdfPages };
-    const payload = pages.length === 1 && activeSlot
-      ? { ...metadata, ...serializePage(activeSlot) }
-      : {
-          ...metadata,
-          pageCount: pages.length,
-          truncated: (totalPdfPages ?? pages.length) > pages.length,
-          pages: pages.map(serializePage),
-        };
+    const payload =
+      pages.length === 1 && activeSlot
+        ? { ...metadata, ...serializePage(activeSlot) }
+        : {
+            ...metadata,
+            pageCount: pages.length,
+            truncated: (totalPdfPages ?? pages.length) > pages.length,
+            pages: pages.map(serializePage),
+          };
     downloadBlob(
       new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }),
       `${baseName}${pages.length > 1 ? ".multipage" : ""}.examslice.json`,
@@ -594,6 +709,12 @@ export function PlaygroundPage() {
 
   const activeNodes = activeSlot?.nodes ?? [];
   const activeResult = activeSlot?.result ?? null;
+  const canMerge = canMergeSelectedNodes(activeNodes, selectedIds);
+  const observedBackend = job
+    ? initializedBackend
+    : (activeResult?.backendUsed ?? initializedBackend);
+  const effectiveBackend =
+    observedBackend ?? (preferredBackend !== "wasm" && webgpuSupported ? "webgpu" : "wasm");
   const flatActiveNodes = useMemo(() => flattenNodes(activeNodes), [activeNodes]);
 
   const stats = useMemo(() => {
@@ -618,15 +739,20 @@ export function PlaygroundPage() {
   }, [activeResult]);
 
   const structureJsonString = useMemo(
-    () => viewMode === "json" && activeSlot
-      ? JSON.stringify({
-          schemaVersion: "0.2.0",
-          document: docName,
-          page: activePageIdx + 1,
-          totalPdfPages,
-          ...serializePage(activeSlot),
-        }, null, 2)
-      : "",
+    () =>
+      viewMode === "json" && activeSlot
+        ? JSON.stringify(
+            {
+              schemaVersion: "0.2.0",
+              document: docName,
+              page: activePageIdx + 1,
+              totalPdfPages,
+              ...serializePage(activeSlot),
+            },
+            null,
+            2,
+          )
+        : "",
     [viewMode, activePageIdx, activeSlot, docName, totalPdfPages],
   );
 
@@ -773,11 +899,11 @@ export function PlaygroundPage() {
               >
                 <ChevronLeft className="size-3.5" />
               </Button>
-              <Select
-                value={String(activePageIdx)}
-                onValueChange={(v) => changePage(Number(v))}
-              >
-                <SelectTrigger className="h-6 min-w-[96px] border-0 bg-transparent px-1.5 text-xs font-medium shadow-none hover:bg-muted/60 focus:ring-0">
+              <Select value={String(activePageIdx)} onValueChange={(v) => changePage(Number(v))}>
+                <SelectTrigger
+                  aria-label={locale === "zh" ? "页码" : "Page"}
+                  className="h-6 min-w-[96px] border-0 bg-transparent px-1.5 text-xs font-medium shadow-none hover:bg-muted/60 focus:ring-0"
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -836,13 +962,14 @@ export function PlaygroundPage() {
                     effectiveBackend === "webgpu" ? "text-emerald-700" : "text-amber-700",
                   )}
                 >
-                  {effectiveBackend === "webgpu"
-                    ? "WebGPU"
-                    : isCrossOriginIsolated
-                      ? locale === "zh"
-                        ? "CPU · 多线程"
-                        : "CPU · MT"
-                      : "CPU (WASM)"}
+                  {observedBackend
+                    ? locale === "zh"
+                      ? "实际 "
+                      : "Used "
+                    : locale === "zh"
+                      ? "预计 "
+                      : "Expected "}
+                  {effectiveBackend === "webgpu" ? "WebGPU" : "CPU (WASM)"}
                 </span>
                 <SlidersHorizontal className="size-3 text-muted-foreground" />
               </Button>
@@ -868,10 +995,10 @@ export function PlaygroundPage() {
                   </span>
                   <Select
                     disabled={running}
-                    value={modelSource}
+                    value={job?.modelSource ?? pendingSource}
                     onValueChange={(v) => handleModelSourceChange(v as ModelSource)}
                   >
-                    <SelectTrigger>
+                    <SelectTrigger aria-label={copy.mirrorLabel}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -890,10 +1017,10 @@ export function PlaygroundPage() {
                   </span>
                   <Select
                     disabled={running}
-                    value={preferredBackend}
+                    value={job?.preferredBackend ?? preferredBackend}
                     onValueChange={(v) => handleBackendChange(v as PreferredBackend)}
                   >
-                    <SelectTrigger>
+                    <SelectTrigger aria-label={copy.backendLabel}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -968,7 +1095,10 @@ export function PlaygroundPage() {
       ) : null}
 
       {totalPdfPages !== undefined && totalPdfPages > pages.length ? (
-        <div role="alert" className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900">
+        <div
+          role="alert"
+          className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900"
+        >
           {locale === "zh"
             ? `此 PDF 共 ${totalPdfPages} 页。受浏览器内存限制，仅加载前 ${pages.length} 页，切题和导出也仅包含这些页。`
             : `This PDF has ${totalPdfPages} pages. Only the first ${pages.length} are loaded and available for slicing and export.`}
@@ -994,8 +1124,34 @@ export function PlaygroundPage() {
         </div>
       ) : null}
 
+      {pages.some((slot) => slot.result?.warnings?.length) && (
+        <div
+          role="status"
+          className="max-h-24 overflow-y-auto break-words border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900"
+        >
+          <strong>{locale === "zh" ? "切题提示" : "Processing warnings"}</strong>
+          {pages.map(({ asset, result }) =>
+            result?.warnings?.map((warning, index) => {
+              const message = warningLabel(warning, locale);
+              const summary = `${asset.label} · ${message}`;
+              const key = `${asset.pageIndex}-${index}`;
+              return message === warning ? (
+                <p key={key}>{summary}</p>
+              ) : (
+                <details key={key}>
+                  <summary className="cursor-pointer">{summary}</summary>
+                  {warning}
+                </details>
+              );
+            }),
+          )}
+        </div>
+      )}
       {errorMsg ? (
-        <div className="border-b border-destructive/20 bg-destructive/10 px-4 py-1.5 text-xs font-medium text-destructive">
+        <div
+          role="alert"
+          className="border-b border-destructive/20 bg-destructive/10 px-4 py-1.5 text-xs font-medium text-destructive"
+        >
           {errorMsg}
         </div>
       ) : null}
@@ -1010,6 +1166,7 @@ export function PlaygroundPage() {
                 <button
                   key={layer.key}
                   type="button"
+                  aria-pressed={layer.active}
                   onClick={layer.toggle}
                   className={cn(
                     "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11.5px] font-medium transition-all cursor-pointer",
@@ -1053,7 +1210,15 @@ export function PlaygroundPage() {
                 type="button"
                 variant="ghost"
                 size="xs"
-                disabled={selectedIds.length < 2}
+                className="disabled:pointer-events-auto disabled:cursor-not-allowed"
+                disabled={!canMerge}
+                title={
+                  canMerge
+                    ? undefined
+                    : locale === "zh"
+                      ? "请选择同一父节点下两个或更多类型兼容的同级节点"
+                      : "Select two or more compatible sibling nodes with the same parent"
+                }
                 onClick={handleMergeSelected}
               >
                 <GitMerge className="size-3.5" />
@@ -1096,10 +1261,19 @@ export function PlaygroundPage() {
                 <div
                   ref={overlayRef}
                   className="relative inline-block max-w-full select-none rounded-sm bg-white shadow-md ring-1 ring-slate-900/10"
-                  onMouseMove={handleOverlayMouseMove}
-                  onMouseUp={handleOverlayMouseUp}
-                  onMouseLeave={handleOverlayMouseUp}
-                  onClick={() => setSelectedIds([])}
+                  onPointerMove={handleOverlayPointerMove}
+                  onPointerUp={handleOverlayPointerUp}
+                  onPointerCancel={handleOverlayPointerUp}
+                  onLostPointerCapture={handleOverlayPointerUp}
+                  style={{ touchAction: "none" }}
+                  onPointerDown={(e) => {
+                    if (
+                      e.button === 0 &&
+                      !dragState &&
+                      (e.target === e.currentTarget || e.target instanceof HTMLImageElement)
+                    )
+                      setSelectedIds([]);
+                  }}
                 >
                   <img
                     className="block max-h-[58vh] w-auto max-w-full lg:max-h-[calc(100vh-11.5rem)]"
@@ -1110,7 +1284,11 @@ export function PlaygroundPage() {
 
                   {flatActiveNodes.map((node) => {
                     if (node.nodeType === "section" && !showSections) return null;
-                    if ((node.nodeType === "question" || node.nodeType === "material") && !showQuestions) return null;
+                    if (
+                      (node.nodeType === "question" || node.nodeType === "material") &&
+                      !showQuestions
+                    )
+                      return null;
                     if (node.nodeType === "sub_question" && !showSubBoxes) return null;
 
                     const selected = selectedIds.includes(node.id);
@@ -1136,13 +1314,13 @@ export function PlaygroundPage() {
                           style={{ left, top, width, height }}
                           onMouseEnter={() => setHoveredId(node.id)}
                           onMouseLeave={() => setHoveredId(null)}
-                          onMouseDown={(e) => handleBoxMouseDown(e, node, bIdx, "move")}
+                          onPointerDown={(e) => handleBoxPointerDown(e, node, bIdx, "move")}
                           onClick={(e) => e.stopPropagation()}
                         >
                           <span className="slice-box-tag">{tag}</span>
                           <span
                             className="slice-box-handle"
-                            onMouseDown={(e) => handleBoxMouseDown(e, node, bIdx, "se")}
+                            onPointerDown={(e) => handleBoxPointerDown(e, node, bIdx, "se")}
                           />
                         </div>
                       );
@@ -1323,10 +1501,26 @@ export function PlaygroundPage() {
                     </div>
                     <div className="space-y-1">
                       <h3 className="text-sm font-semibold text-foreground">
-                        {copy.emptyTreeTitle}
+                        {errorMsg
+                          ? locale === "zh"
+                            ? "处理失败"
+                            : "Processing failed"
+                          : activeResult
+                            ? locale === "zh"
+                              ? "未检测到题目"
+                              : "No questions detected"
+                            : running
+                              ? copy.slicing
+                              : copy.emptyTreeTitle}
                       </h3>
                       <p className="text-xs leading-relaxed text-muted-foreground">
-                        {copy.emptyTreeHint}
+                        {errorMsg || activeResult
+                          ? locale === "zh"
+                            ? "请重试或手动添加题框。"
+                            : "Try again or add a box manually."
+                          : running
+                            ? null
+                            : copy.emptyTreeHint}
                       </p>
                     </div>
                     {activeSlot ? (

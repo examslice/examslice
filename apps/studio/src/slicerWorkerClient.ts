@@ -1,8 +1,4 @@
-import type {
-  ImageSliceRunOptions,
-  PageSliceResult,
-  SliceProgressEvent,
-} from "examslice";
+import type { ImageSliceRunOptions, PageSliceResult, SliceProgressEvent } from "examslice";
 import type { WorkerRequest, WorkerResponse } from "examslice/worker";
 
 type ProgressHandler = (event: SliceProgressEvent) => void;
@@ -100,8 +96,13 @@ export class StudioWorkerClient {
     onProgress?: ProgressHandler,
   ): Promise<string> {
     const key = JSON.stringify([
-      config.mirror, config.modelBaseUrl, config.preferredBackend, config.verifySha256,
-      config.wasmPaths, config.wasmNumThreads, config.mode,
+      config.mirror,
+      config.modelBaseUrl,
+      config.preferredBackend,
+      config.verifySha256,
+      config.wasmPaths,
+      config.wasmNumThreads,
+      config.mode,
     ]);
     if (this.initialization?.key === key) return this.initialization.promise;
     if (this.initialization) this.dispose();

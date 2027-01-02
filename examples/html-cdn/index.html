@@ -29,7 +29,7 @@
     <h1>ExamSlice Web Component (&lt;exam-slice-canvas&gt;)</h1>
     <div class="toolbar">
       <input id="file" type="file" accept="image/*" />
-      <label><input id="draw" type="checkbox" /> Draw manual box</label>
+      <label><input id="draw" disabled type="checkbox" /> Draw manual box</label>
       <button id="merge" type="button" hidden>Merge Selected</button>
       <button id="del" type="button" hidden>Delete Selected</button>
     </div>
@@ -41,8 +41,8 @@
     </div>
 
     <script type="module">
-      import "https://esm.sh/@examslice/elements@0.1.10/define";
-      import { countQuestions, ExamSliceController } from "https://esm.sh/@examslice/elements@0.1.10";
+      import "https://esm.sh/@examslice/elements@0.2.0/define";
+      import { countQuestions, ExamSliceController } from "https://esm.sh/@examslice/elements@0.2.0";
 
       const slicer = new ExamSliceController({
         config: {
@@ -61,6 +61,7 @@
 
       let selectedIds = [];
       let activeObjectUrl = null;
+      let generation = 0;
 
       function syncSelectionUI() {
         canvas.selectedIds = selectedIds;
@@ -68,14 +69,13 @@
         delBtn.hidden = selectedIds.length !== 1;
       }
 
-      slicer.subscribe((snap) => {
+      const unsubscribe = slicer.subscribe((snap) => {
         const extra = snap.progress ? ` · ${snap.progress.message}` : "";
         const count = snap.result ? ` · Questions: ${countQuestions(snap.nodes)}` : "";
         statusEl.textContent = snap.error
           ? `Error: ${snap.error.message}`
           : `Status: ${snap.status}${snap.backend ? ` (${snap.backend})` : ""}${extra}${count}`;
         if (snap.result) {
-          stage.hidden = false;
           canvas.imageWidth = snap.result.imageWidth;
           canvas.imageHeight = snap.result.imageHeight;
           canvas.nodes = snap.nodes;
@@ -120,19 +120,47 @@
         }
       });
 
+      function clearPage() {
+        generation++;
+        stage.hidden = true;
+        canvas.editable = false;
+        canvas.nodes = [];
+        canvas.selectedIds = [];
+        canvas.imageSrc = "";
+        if (activeObjectUrl) URL.revokeObjectURL(activeObjectUrl);
+        activeObjectUrl = null;
+        selectedIds = [];
+        syncSelectionUI();
+        drawInput.checked = false;
+        drawInput.disabled = true;
+        canvas.drawMode = false;
+      }
+
       document.getElementById("file").addEventListener("change", async (e) => {
         const file = e.target.files?.[0];
         if (!file) return;
-        if (activeObjectUrl) URL.revokeObjectURL(activeObjectUrl);
-        activeObjectUrl = URL.createObjectURL(file);
-        canvas.imageSrc = activeObjectUrl;
-        selectedIds = [];
-        syncSelectionUI();
-        await slicer.slice(file, { enableAntiMergeSplit: true, enableNeuralGrouper: true });
+        clearPage();
+        const page = generation;
+        slicer.reset();
+        try {
+          await slicer.slice(file, { enableAntiMergeSplit: true, enableNeuralGrouper: true });
+          if (page !== generation) return;
+          activeObjectUrl = URL.createObjectURL(file);
+          canvas.imageSrc = activeObjectUrl;
+          canvas.editable = true;
+          stage.hidden = false;
+          drawInput.disabled = false;
+        } catch (reason) {
+          if (page !== generation || reason?.name === "AbortError") return;
+          clearPage();
+          statusEl.textContent = reason.message ?? String(reason);
+        }
       });
 
-      window.addEventListener("beforeunload", () => {
-        void slicer.dispose();
+      window.addEventListener("pagehide", (event) => {
+        clearPage();
+        if (!event.persisted) unsubscribe();
+        void slicer.dispose().catch(console.error);
       });
     </script>
   </body>

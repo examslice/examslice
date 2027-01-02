@@ -5,16 +5,26 @@ import type {
   QuestionNode,
   RgbaImage,
   SliceProgressEvent,
+  WebGpuCapability,
+  WebGpuRuntimeConfig,
 } from "examslice";
-import { act, StrictMode, useEffect } from "react";
+import { act, StrictMode, Suspense, startTransition, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  decoder,
+  interactions,
+  lifecycle,
+  pixels,
+  result,
+  runtime,
+} from "../../elements/test/contracts.js";
+import {
   decodeImageToRgba,
   ExamSliceCanvas,
-  useExamSlicer,
   type ExamSliceRuntimeLike,
   type UseExamSlicerReturn,
+  useExamSlicer,
 } from "../src/index.js";
 
 function makeSampleNodes(): QuestionNode[] {
@@ -102,13 +112,15 @@ function createMockRuntime(overrides: Partial<ExamSliceRuntimeLike> = {}): {
   );
 
   const runtime: ExamSliceRuntimeLike = {
-    probeCapability: vi.fn(async () => ({
-      webgpuSupported: true,
-      wasmSupported: true,
-      sharedArrayBufferSupported: false,
-      recommendedBackend: "webgpu" as const,
-      adapterSummary: "Mock GPU",
-    })),
+    probeCapability: vi.fn(
+      async () =>
+        ({
+          webgpuSupported: true,
+          recommendedBackend: "webgpu",
+          adapterName: "Mock GPU",
+          reason: null,
+        }) satisfies WebGpuCapability,
+    ),
     initModels: initSpy,
     sliceImage: sliceImageSpy,
     sliceBlocks: vi.fn(async () => makeFakeResult()),
@@ -143,8 +155,9 @@ describe("@examslice/react", () => {
     const { runtime, disposeSpy, initSpy } = createMockRuntime();
     let latest!: UseExamSlicerReturn;
 
+    const runtimeFactory = () => runtime;
     function Harness() {
-      const api = useExamSlicer({ runtimeFactory: () => runtime });
+      const api = useExamSlicer({ runtimeFactory });
       useEffect(() => {
         latest = api;
       });
@@ -255,9 +268,9 @@ describe("@examslice/react", () => {
     });
 
     // Launch slow call #1, let it enter runtime.sliceImage, then supersede with fast call #2
-    let firstPromise!: Promise<PageSliceResult>;
+    let firstPromise!: Promise<unknown>;
     await act(async () => {
-      firstPromise = latest.slice(makeRgba()).catch(() => makeFakeResult([]));
+      firstPromise = latest.slice(makeRgba()).catch((reason: unknown) => reason);
       await Promise.resolve();
       await latest.slice(makeRgba());
     });
@@ -267,7 +280,7 @@ describe("@examslice/react", () => {
     // Resolve stale call #1 late — must NOT overwrite Q_FRESH
     await act(async () => {
       resolveFirst(makeFakeResult());
-      await firstPromise;
+      expect(await firstPromise).toMatchObject({ name: "AbortError" });
     });
     expect(latest.nodes[0]?.id).toBe("Q_FRESH");
     expect(createdRuntimes.length).toBeGreaterThanOrEqual(1);
@@ -329,11 +342,18 @@ describe("@examslice/react", () => {
     });
     await act(async () => {
       svg.dispatchEvent(
-        new PointerEvent("pointermove", { bubbles: true, pointerId: 1, clientX: 300, clientY: 250 }),
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          pointerId: 1,
+          clientX: 300,
+          clientY: 250,
+        }),
       );
     });
     await act(async () => {
-      svg.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1 }));
+      svg.dispatchEvent(
+        new PointerEvent("pointerup", { bubbles: true, pointerId: 1, clientX: 300, clientY: 250 }),
+      );
     });
     const expectedBbox: BBox = [40, 110, 600, 500];
     expect(onUpdateBbox).toHaveBeenCalledWith("Q1", expectedBbox, 0);
@@ -371,16 +391,29 @@ describe("@examslice/react", () => {
 
     await act(async () => {
       svg.dispatchEvent(
-        new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 2, clientX: 50, clientY: 60 }),
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          button: 0,
+          pointerId: 2,
+          clientX: 50,
+          clientY: 60,
+        }),
       );
     });
     await act(async () => {
       svg.dispatchEvent(
-        new PointerEvent("pointermove", { bubbles: true, pointerId: 2, clientX: 200, clientY: 210 }),
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          pointerId: 2,
+          clientX: 200,
+          clientY: 210,
+        }),
       );
     });
     await act(async () => {
-      svg.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 2 }));
+      svg.dispatchEvent(
+        new PointerEvent("pointerup", { bubbles: true, pointerId: 2, clientX: 200, clientY: 210 }),
+      );
     });
     expect(onAddManualBox).toHaveBeenCalledWith([100, 120, 400, 420]);
 
@@ -391,8 +424,9 @@ describe("@examslice/react", () => {
       }),
     });
     let latest!: UseExamSlicerReturn;
+    const runtimeFactory = () => runtime;
     function ErrorHarness() {
-      const api = useExamSlicer({ runtimeFactory: () => runtime });
+      const api = useExamSlicer({ runtimeFactory });
       useEffect(() => {
         latest = api;
       });
@@ -432,4 +466,154 @@ describe("@examslice/react", () => {
     ac.abort();
     await expect(decodePromise).rejects.toMatchObject({ name: "AbortError" });
   });
+});
+
+decoder(decodeImageToRgba);
+
+lifecycle(async (runtimeFactory, config) => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const root = createRoot(document.createElement("div"));
+  let latest!: UseExamSlicerReturn;
+  function App({ options }: { options?: WebGpuRuntimeConfig }) {
+    const api = useExamSlicer({ runtimeFactory, config: options });
+    useEffect(() => {
+      latest = api;
+    });
+    return null;
+  }
+  const configure = async (options?: WebGpuRuntimeConfig) => {
+    await act(async () => root.render(<App options={options} />));
+  };
+  await configure(config);
+  return {
+    api: latest,
+    snapshot: () => latest,
+    configure,
+    update: async (change) => {
+      await act(async () => {
+        await change();
+      });
+    },
+    close: async () => {
+      await act(async () => root.unmount());
+    },
+  };
+}, true);
+
+interactions(async (props, onSelect, onUpdateBbox, onAddManualBox) => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const flush = async (fn: () => void) => {
+    await act(async () => {
+      fn();
+    });
+  };
+  const render = async (changes: Partial<typeof props>) => {
+    Object.assign(props, changes);
+    await flush(() =>
+      root.render(
+        <ExamSliceCanvas
+          {...props}
+          onSelect={onSelect}
+          onUpdateBbox={onUpdateBbox}
+          onAddManualBox={onAddManualBox}
+        />,
+      ),
+    );
+  };
+  await render({});
+  return {
+    svg: host.querySelector("svg")!,
+    render,
+    flush,
+    close: async () => {
+      await flush(() => root.unmount());
+      host.remove();
+    },
+  };
+});
+
+it("keeps a suspended Pro render invisible to the committed local handler", async () => {
+  const transport = vi.fn();
+  const suspended = vi.fn();
+  const gate = new Promise<never>(() => {});
+  const factory = vi.fn((cfg: WebGpuRuntimeConfig) =>
+    runtime({
+      sliceImage: async () => {
+        if (cfg.mode === "pro" || cfg.vlm) transport();
+        return result();
+      },
+    }),
+  );
+  const root = createRoot(document.createElement("div"));
+  let api!: UseExamSlicerReturn;
+  function App({ cloud = false }: { cloud?: boolean }) {
+    const current = useExamSlicer({
+      runtimeFactory: factory,
+      config: cloud
+        ? {
+            mode: "pro",
+            pro: { apiKey: "dummy" },
+            vlm: { baseUrl: "https://mock.invalid", model: "model" },
+          }
+        : { mode: "local" },
+    });
+    useEffect(() => {
+      api = current;
+    });
+    if (cloud) {
+      suspended();
+      throw gate;
+    }
+    return null;
+  }
+  const render = (cloud = false) =>
+    root.render(
+      <Suspense fallback={null}>
+        <App cloud={cloud} />
+      </Suspense>,
+    );
+  await act(async () => render());
+  await act(async () => {
+    startTransition(() => render(true));
+  });
+  expect(suspended).toHaveBeenCalled();
+  await act(async () => {
+    await api.slice(pixels, { imageDataUrl: "data:image/png;base64,AAAA" });
+  });
+  expect(factory.mock.calls[0]?.[0].mode).toBe("local");
+  expect(transport).not.toHaveBeenCalled();
+  await act(async () => root.unmount());
+});
+
+it("keeps StrictMode runtime alive when disabling autoInit and retires it exactly once", async () => {
+  const factory = vi.fn(() => runtime());
+  let api!: UseExamSlicerReturn;
+  function App({ enabled }: { enabled: boolean }) {
+    const value = useExamSlicer({
+      runtimeFactory: factory,
+      config: { mode: "local" },
+      autoInit: enabled,
+    });
+    useEffect(() => {
+      api = value;
+    });
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  const render = (enabled: boolean) =>
+    root.render(
+      <StrictMode>
+        <App enabled={enabled} />
+      </StrictMode>,
+    );
+  await act(async () => render(true));
+  const live = factory.mock.results.at(-1)!.value;
+  expect(api.status).toBe("ready");
+  await act(async () => render(false));
+  expect(live.dispose).not.toHaveBeenCalled();
+  expect(api.backend).toBe("wasm");
+  await act(async () => root.unmount());
+  for (const mock of factory.mock.results) expect(mock.value.dispose).toHaveBeenCalledTimes(1);
 });

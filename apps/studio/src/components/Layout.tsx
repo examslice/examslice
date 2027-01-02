@@ -1,9 +1,14 @@
-import { useEffect, useState } from "react";
-import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { Menu, X } from "lucide-react";
+import { type MouseEvent, useEffect, useState } from "react";
+import { Link, Outlet, useLocation } from "react-router-dom";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { buildLocalizedPath, stripLocalePrefix, useStudio } from "../context/StudioContext.js";
+import {
+  buildLocalizedPath,
+  saveLocalePreference,
+  stripLocalePrefix,
+  useStudio,
+} from "../context/StudioContext.js";
 import { applyDocumentSeo } from "../seo.js";
 import { BrandLogo } from "./BrandLogo.js";
 
@@ -19,6 +24,12 @@ function GitHubMark({ className }: { className?: string }) {
   );
 }
 
+function rememberLocale(e: MouseEvent<HTMLAnchorElement>, locale: "zh" | "en") {
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
+    return;
+  saveLocalePreference(locale);
+}
+
 export function Layout() {
   const { locale, localizedPath, copy } = useStudio();
   const location = useLocation();
@@ -31,18 +42,14 @@ export function Layout() {
 
   useEffect(() => {
     applyDocumentSeo(location.pathname, locale);
+    setMobileMenuOpen(false);
   }, [location.pathname, locale]);
 
-  // Close mobile drawer on any navigation
-  useEffect(() => {
-    setMobileMenuOpen(false);
-  }, [location.pathname, location.search]);
-
   const navItems = [
-    { to: localizedPath("/"), label: copy.navHome, end: true },
-    { to: localizedPath("/playground"), label: copy.navPlayground, end: false },
-    { to: localizedPath("/docs"), label: copy.navDocs, end: false },
-    { to: localizedPath("/compare"), label: copy.navCompare, end: false },
+    { path: "/", label: copy.navHome },
+    { path: "/playground", label: copy.navPlayground },
+    { path: "/docs", label: copy.navDocs },
+    { path: "/compare", label: copy.navCompare },
   ] as const;
 
   return (
@@ -71,26 +78,21 @@ export function Layout() {
             </Link>
 
             {/* Center: Desktop centered navigation */}
-            <nav
-              className="hidden items-center justify-center gap-1 md:flex"
-              aria-label="Primary"
-            >
+            <nav className="hidden items-center justify-center gap-1 md:flex" aria-label="Primary">
               {navItems.map((item) => (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  end={item.end}
-                  className={({ isActive }) =>
-                    cn(
-                      "inline-flex items-center whitespace-nowrap rounded-full px-3 py-1.5 text-[13.5px] font-medium transition-colors",
-                      isActive
-                        ? "bg-muted font-semibold text-foreground"
-                        : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
-                    )
-                  }
+                <Link
+                  key={item.path}
+                  to={localizedPath(item.path)}
+                  aria-current={item.path === baseRoute ? "page" : undefined}
+                  className={cn(
+                    "inline-flex items-center whitespace-nowrap rounded-full px-3 py-1.5 text-[13.5px] font-medium transition-colors",
+                    item.path === baseRoute
+                      ? "bg-muted font-semibold text-foreground"
+                      : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                  )}
                 >
                   {item.label}
-                </NavLink>
+                </Link>
               ))}
             </nav>
 
@@ -102,6 +104,7 @@ export function Layout() {
               >
                 <Link
                   to={zhRoute}
+                  onClick={(e) => rememberLocale(e, "zh")}
                   aria-current={locale === "zh" ? "page" : undefined}
                   hrefLang="zh-CN"
                   className={cn(
@@ -115,6 +118,7 @@ export function Layout() {
                 </Link>
                 <Link
                   to={enRoute}
+                  onClick={(e) => rememberLocale(e, "en")}
                   aria-current={locale === "en" ? "page" : undefined}
                   hrefLang="en"
                   className={cn(
@@ -159,21 +163,20 @@ export function Layout() {
             >
               <div className="grid grid-cols-2 gap-1.5">
                 {navItems.map((item) => (
-                  <NavLink
-                    key={item.to}
-                    to={item.to}
-                    end={item.end}
-                    className={({ isActive }) =>
-                      cn(
-                        "flex items-center justify-center rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-                        isActive
-                          ? "bg-primary/10 font-semibold text-primary"
-                          : "bg-muted/50 text-foreground/80 hover:bg-muted",
-                      )
-                    }
+                  <Link
+                    key={item.path}
+                    onClick={() => setMobileMenuOpen(false)}
+                    to={localizedPath(item.path)}
+                    aria-current={item.path === baseRoute ? "page" : undefined}
+                    className={cn(
+                      "flex items-center justify-center rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                      item.path === baseRoute
+                        ? "bg-primary/10 font-semibold text-primary"
+                        : "bg-muted/50 text-foreground/80 hover:bg-muted",
+                    )}
                   >
                     {item.label}
-                  </NavLink>
+                  </Link>
                 ))}
               </div>
             </nav>

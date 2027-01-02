@@ -1,12 +1,12 @@
-import { abortable, readBoundedBytes } from "./response.js";
 import type { ModelCache } from "./cache.js";
 import {
   DEFAULT_MODEL_MANIFEST,
-  resolveArtifactUrl,
   type ModelArtifact,
   type ModelManifest,
   type ModelMirror,
+  resolveArtifactUrl,
 } from "./manifest.js";
+import { abortable, readBoundedBytes } from "./response.js";
 
 export interface ModelLoadProgress {
   artifactId: string;
@@ -55,18 +55,28 @@ interface PendingLoad {
 
 const pendingLoads = new WeakMap<ModelCache, Map<string, PendingLoad>>();
 
-// Never persist query parameters, credentials or opaque path tokens in filenames.
+// Only a digest of the source enters cache filenames and in-flight keys.
+const AUTH_PARAM =
+  /^(?:token|sig|signature|key|apikey|api_key|auth|authorization|access_token|expires|policy|credential|x-(?:amz|goog|oss)-.*)$/i;
 function sourceIdentity(url: string): string {
   const source = new URL(url, globalThis.location?.href ?? "https://local.invalid/");
-  return source.origin + source.pathname;
+  for (const name of new Set(source.searchParams.keys())) {
+    if (AUTH_PARAM.test(name)) source.searchParams.delete(name);
+  }
+  source.searchParams.sort();
+  return source.origin + source.pathname + source.search;
 }
 
 async function sourceNamespace(source: string): Promise<string> {
   const bytes = new TextEncoder().encode(source);
   const digest = await computeSha256Hex(bytes);
   if (digest) return digest;
-  // Non-secure development contexts may lack SubtleCrypto. FNV-1a is
-  // sufficient for cache naming only and never used for verification.
+  return opaqueKey(bytes);
+}
+
+// Synchronous FNV-1a keeps in-flight registration atomic even without SubtleCrypto.
+// Used for cache naming only, never for artifact verification.
+function opaqueKey(bytes: Uint8Array): string {
   let hash = 0xcbf29ce484222325n;
   for (const byte of bytes) hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
   return hash.toString(16);
@@ -99,8 +109,13 @@ export class ModelLoader {
     this.signal = options.signal;
     this.timeoutMs = options.timeoutMs ?? 180_000;
     this.maxBytes = options.maxBytes ?? 256 * 1024 * 1024;
-    if (!Number.isSafeInteger(this.maxBytes) || this.maxBytes <= 0 ||
-        !Number.isSafeInteger(this.timeoutMs) || this.timeoutMs <= 0 || this.timeoutMs > 2_147_483_647) {
+    if (
+      !Number.isSafeInteger(this.maxBytes) ||
+      this.maxBytes <= 0 ||
+      !Number.isSafeInteger(this.timeoutMs) ||
+      this.timeoutMs <= 0 ||
+      this.timeoutMs > 2_147_483_647
+    ) {
       throw new RangeError("Invalid model download limit");
     }
   }
@@ -153,8 +168,9 @@ export class ModelLoader {
     const artifact = this.getArtifact(artifactId);
     const url = this.resolveUrl(artifact);
     const source = this.verifySha256 ? null : sourceIdentity(url);
+    const identity = source === null ? null : opaqueKey(new TextEncoder().encode(source));
     const limit = this.verifySha256 && artifact.sizeBytes > 0 ? artifact.sizeBytes : this.maxBytes;
-    const key = JSON.stringify([source, artifact.filename, artifact.sha256, limit]);
+    const key = JSON.stringify([identity, artifact.filename, artifact.sha256, limit]);
     const pending = pendingLoads.get(this.cache) ?? new Map<string, PendingLoad>();
     pendingLoads.set(this.cache, pending);
     let load = pending.get(key);
@@ -177,7 +193,10 @@ export class ModelLoader {
     const caller = new AbortController();
     const abort = () => caller.abort(this.signal?.reason);
     this.signal?.addEventListener("abort", abort, { once: true });
-    const timer = setTimeout(() => caller.abort(new DOMException("Model download timed out", "TimeoutError")), this.timeoutMs);
+    const timer = setTimeout(
+      () => caller.abort(new DOMException("Model download timed out", "TimeoutError")),
+      this.timeoutMs,
+    );
     const notify = (event: ModelLoadProgress) => {
       try {
         this.onProgress?.(event);
@@ -201,8 +220,12 @@ export class ModelLoader {
   }
 
   private async readArtifact(
-    artifact: ModelArtifact, source: string | null, url: string, limit: number,
-    signal: AbortSignal, progress: (event: ModelLoadProgress) => void,
+    artifact: ModelArtifact,
+    source: string | null,
+    url: string,
+    limit: number,
+    signal: AbortSignal,
+    progress: (event: ModelLoadProgress) => void,
   ): Promise<Uint8Array> {
     const namespace = source === null ? "" : `unchecked_${await sourceNamespace(source)}__`;
     const cacheKey = `${namespace}${artifact.filename}__${artifact.sha256.slice(0, 12) || "v1"}`;
@@ -246,7 +269,13 @@ export class ModelLoader {
     }
     const totalBytes = Number(resp.headers.get("content-length")) || artifact.sizeBytes || 0;
     const bytes = await readBoundedBytes(resp, limit, signal, (loadedBytes) => {
-      progress({ artifactId: artifact.id, filename: artifact.filename, loadedBytes, totalBytes, fromCache: false });
+      progress({
+        artifactId: artifact.id,
+        filename: artifact.filename,
+        loadedBytes,
+        totalBytes,
+        fromCache: false,
+      });
     });
 
     const downloadProblem = await this.verifyBytes(artifact, bytes);

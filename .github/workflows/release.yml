@@ -21,6 +21,8 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    outputs:
+      dist_tag: ${{ steps.release.outputs.dist_tag }}
     permissions:
       contents: read
     steps:
@@ -35,14 +37,22 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      - name: Require a matching version tag for publication
-        if: github.event_name == 'push' || inputs.dry_run == false
+      - name: Verify package versions, release tag and public documentation
+        id: release
+        env:
+          PUBLISH: ${{ github.event_name == 'push' || inputs.dry_run == false }}
         run: |
-          version="$(node -p "require('./packages/examslice/package.json').version")"
-          if [[ "$GITHUB_REF" != "refs/tags/v$version" ]]; then
-            echo "::error::Publication requires the release tag v$version"
-            exit 1
+          set -euo pipefail
+          version="$(node .github/workflows/verify-release.mjs)"
+          if [[ "$PUBLISH" == true || "$GITHUB_REF" == refs/tags/* ]]; then
+            if [[ "$GITHUB_REF" != "refs/tags/v$version" ]]; then
+              echo "::error::Release requires the matching tag v$version"
+              exit 1
+            fi
           fi
+          DIST_TAG=latest
+          if [[ "$version" == *-* ]]; then DIST_TAG=next; fi
+          echo "dist_tag=$DIST_TAG" >> "$GITHUB_OUTPUT"
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -53,13 +63,23 @@ jobs:
           pnpm test
           pnpm build
 
+      - name: Check generated route metadata and JSON-LD against Studio
+        env:
+          CHECK_STUDIO_DIST: "1"
+        run: pnpm --filter @examslice/studio exec vitest run test/seo.test.ts
+
       - name: Pack and preview releases
+        env:
+          DIST_TAG: ${{ steps.release.outputs.dist_tag }}
         run: |
+          set -euo pipefail
           mkdir -p "$RUNNER_TEMP/releases"
           for pkg in core webgpu examslice react vue elements; do
-            archive="$RUNNER_TEMP/releases/$pkg.tgz"
-            pnpm --dir "packages/$pkg" pack --out "$archive"
-            npm publish "$archive" --access public --ignore-scripts --dry-run
+            pnpm --dir "packages/$pkg" pack --pack-destination "$RUNNER_TEMP/releases"
+          done
+          node .github/workflows/verify-release.mjs "$RUNNER_TEMP/releases"
+          for archive in "$RUNNER_TEMP/releases/"*.tgz; do
+            npm publish "$archive" --access public --ignore-scripts --dry-run --tag "$DIST_TAG"
           done
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -89,15 +109,25 @@ jobs:
       - name: Preflight all versions before publishing in dependency order
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          DIST_TAG: ${{ needs.verify.outputs.dist_tag }}
           IS_PRIVATE: ${{ github.event.repository.private }}
         shell: bash
         run: |
           set -euo pipefail
           pending=()
-          for archive in core.tgz webgpu.tgz examslice.tgz react.tgz vue.tgz elements.tgz; do
+          expected_version="${GITHUB_REF_NAME#v}"
+          for pkg in core webgpu examslice react vue elements; do
+            expected_name="@examslice/$pkg"
+            if [[ "$pkg" == examslice ]]; then expected_name=examslice; fi
+            stem="${expected_name#@}"
+            archive="${stem/\//-}-$expected_version.tgz"
             manifest="$(tar -xOf "$archive" package/package.json)"
             name="$(printf '%s' "$manifest" | jq -er .name)"
             version="$(printf '%s' "$manifest" | jq -er .version)"
+            if [[ "$name" != "$expected_name" || "$version" != "$expected_version" ]]; then
+              echo "::error::Unexpected package in $archive"
+              exit 1
+            fi
             spec="$name@$version"
             errors="$RUNNER_TEMP/npm-view.log"
             if found="$(npm view "$spec" version --fetch-retries=2 2>"$errors")"; then
@@ -119,7 +149,7 @@ jobs:
           if [[ "$IS_PRIVATE" != true ]]; then flags+=(--provenance); fi
           for archive in "${pending[@]}"; do
             : "${NODE_AUTH_TOKEN:?Missing NPM_TOKEN repository secret}"
-            npm publish "$archive" "${flags[@]}"
+            npm publish "$archive" "${flags[@]}" --tag "$DIST_TAG"
           done
 
       - name: Create GitHub Release

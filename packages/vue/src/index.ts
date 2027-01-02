@@ -1,16 +1,16 @@
 export * from "examslice";
+export { ExamSliceCanvas } from "./ExamSliceCanvas.js";
 export {
-  decodeImageToRgba,
   type BoxCornerHandle,
+  decodeImageToRgba,
   type ExamSliceRuntimeLike,
-  type ExamSliceSelectionEvent,
   type ExamSlicerStatus,
+  type ExamSliceSelectionEvent,
   type ImageSliceInput,
   type RuntimeFactory,
 } from "./internal.js";
 export {
-  useExamSlicer,
   type UseExamSlicerOptions,
   type UseExamSlicerReturn,
+  useExamSlicer,
 } from "./useExamSlicer.js";
-export { ExamSliceCanvas } from "./ExamSliceCanvas.js";

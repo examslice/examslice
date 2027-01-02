@@ -37,3 +37,8 @@ jobs:
 
       - name: Build all packages and studio
         run: pnpm build
+
+      - name: Check generated route metadata and JSON-LD against Studio
+        env:
+          CHECK_STUDIO_DIST: "1"
+        run: pnpm --filter @examslice/studio exec vitest run test/seo.test.ts

@@ -1,15 +1,7 @@
 export type BBox = readonly [x1: number, y1: number, x2: number, y2: number];
 
 export type BlockType =
-  | "text"
-  | "title"
-  | "figure"
-  | "table"
-  | "formula"
-  | "caption"
-  | "header"
-  | "footer"
-  | "other";
+  "text" | "title" | "figure" | "table" | "formula" | "caption" | "header" | "footer" | "other";
 
 export type QuestionNodeType = "section" | "material" | "question" | "sub_question";
 
@@ -43,8 +35,10 @@ export interface StageTiming {
 }
 
 export interface SliceOptions {
+  /** Deskew is Pro-only. Local processing continues with a warning when requested. */
   enableDeskew?: boolean;
   enableAntiMergeSplit?: boolean;
+  /** Apply heuristic role and attachment corrections during neural grouping (default true). */
   enableHeuristicGuardrails?: boolean;
   preferredBackend?: ExecutionBackend | "auto";
 }
@@ -54,6 +48,8 @@ export interface PageSliceResult {
   imageWidth: number;
   imageHeight: number;
   backendUsed: ExecutionBackend;
+  /** Distinct ONNX session providers used by successful stages in this local image run. */
+  providersUsed?: ExecutionBackend[];
   atomicBlocks: AtomicBlock[];
   ignoredBlockIds: string[];
   nodes: QuestionNode[];

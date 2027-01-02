@@ -72,72 +72,120 @@ export function updateNodeBbox(
   });
 }
 
-function cleanReferences(nodes: QuestionNode[], replacements = new Map<string, string>()): QuestionNode[] {
+function cleanReferences(
+  nodes: QuestionNode[],
+  replacements = new Map<string, string>(),
+): QuestionNode[] {
   const ids = new Set(flattenNodes(nodes).map((node) => node.id));
   const clean = (node: QuestionNode): QuestionNode => ({
     ...node,
-    sharedRefIds: [...new Set(node.sharedRefIds.map((id) => replacements.get(id) ?? id))]
-      .filter((id) => id !== node.id && ids.has(id)),
+    sharedRefIds: [...new Set(node.sharedRefIds.map((id) => replacements.get(id) ?? id))].filter(
+      (id) => id !== node.id && ids.has(id),
+    ),
     children: node.children.map(clean),
   });
   return nodes.map(clean);
 }
 
-/**
- * Merges two or more selected nodes (anywhere in the tree) into a single combined question node.
- */
+/** Only siblings of compatible types may be combined. Material may join a question. */
+export function canMergeNodes(
+  nodes: readonly QuestionNode[],
+  targetIds: readonly string[],
+): { ok: boolean; reason?: string } {
+  const ids = new Set(targetIds);
+  if (ids.size < 2) return { ok: false, reason: "Select at least two different nodes" };
+  const all = flattenNodes(nodes);
+  const targets = all.filter((node) => ids.has(node.id));
+  if (targets.length !== ids.size)
+    return { ok: false, reason: "Unknown or duplicate merge target" };
+
+  const siblings = [nodes, ...all.map((node) => node.children)].some(
+    (list) => list.filter((node) => ids.has(node.id)).length === ids.size,
+  );
+  const types = new Set(targets.map((node) => node.nodeType));
+  if (
+    !siblings ||
+    (types.size > 1 &&
+      !targets.every((node) => node.nodeType === "material" || node.nodeType === "question"))
+  ) {
+    return { ok: false, reason: "Cannot merge nodes across incompatible hierarchy levels" };
+  }
+  return { ok: true };
+}
+
+function sameColumn(a: BBox, b: BBox): boolean {
+  const overlap = Math.min(a[2], b[2]) - Math.max(a[0], b[0]);
+  return overlap >= Math.min(a[2] - a[0], b[2] - b[0]) / 2;
+}
+
+function mergeFragments(boxes: BBox[]): BBox[] {
+  const columns: BBox[][] = [];
+  for (const box of boxes.sort((a, b) => a[0] - b[0])) {
+    const column = columns.find((group) => sameColumn(group[0]!, box));
+    if (column) column.push(box);
+    else columns.push([box]);
+  }
+  return columns.flatMap((column) => {
+    const spans: BBox[] = [];
+    for (const box of column.sort((a, b) => a[1] - b[1])) {
+      const previous = spans.at(-1);
+      if (previous && sameColumn(previous, box)) {
+        const height = Math.min(previous[3] - previous[1], box[3] - box[1]);
+        const maxGap = Math.min(20, Math.max(4, height / 4));
+        if (box[1] - previous[3] <= maxGap) {
+          spans[spans.length - 1] = unionBboxes([previous, box])!;
+          continue;
+        }
+      }
+      spans.push(box);
+    }
+    return spans;
+  });
+}
+
+/** Combines sibling nodes in tree order and redirects references to the first ID. */
 export function mergeQuestionNodes(
   nodes: readonly QuestionNode[],
   nodeIds: readonly string[],
 ): QuestionNode[] {
   const idSet = new Set(nodeIds);
-  if (idSet.size < 2) {
-    return [...nodes];
-  }
-
-  const all = flattenNodes(nodes);
-  const targets = all.filter((n) => idSet.has(n.id));
-  const first = targets[0];
-  if (!first || targets.length < 2) {
-    return [...nodes];
-  }
-
-  // A question often aggregates its children's blocks already. Consume each
-  // selected subtree once and lift surviving children to the merged node.
-  const children: QuestionNode[] = [];
-  const prune = (list: readonly QuestionNode[]): QuestionNode[] =>
-    list.flatMap((node) => {
-      const remaining = prune(node.children);
-      return idSet.has(node.id) ? remaining : [{ ...node, children: remaining }];
-    });
-  const roots = (list: readonly QuestionNode[]): QuestionNode[] =>
-    list.flatMap((node) => idSet.has(node.id) ? [node] : roots(node.children));
-  for (const root of roots(nodes)) children.push(...prune(root.children));
-
+  if (idSet.size < 2) return [...nodes];
+  const validation = canMergeNodes(nodes, nodeIds);
+  if (!validation.ok) throw new Error(validation.reason);
+  const targets = flattenNodes(nodes).filter((n) => idSet.has(n.id));
+  const first = targets[0]!;
   const blockIds = new Set<string>();
-  const texts = new Set<string>();
-  const seenLines = new Set<string>();
+  const texts: string[] = [];
   for (const node of targets) {
-    if (!node.blockIds.length || node.blockIds.some((id) => !blockIds.has(id))) {
-      const overlapping = node.blockIds.some((id) => blockIds.has(id));
-      const lines = node.text.trim().split("\n");
-      const text = overlapping ? lines.filter((line) => !seenLines.has(line)).join("\n") : node.text.trim();
-      if (text) texts.add(text);
-      for (const line of lines) seenLines.add(line);
+    const text = node.text.trim();
+    const lines = text.split("\n");
+    // Only map lines individually when the aggregate has one line per block.
+    if (lines.length === node.blockIds.length) {
+      lines.forEach((line, index) => {
+        const id = node.blockIds[index]!;
+        if (line && !blockIds.has(id)) texts.push(line);
+        blockIds.add(id);
+      });
+    } else {
+      if (text && (!node.blockIds.length || node.blockIds.some((id) => !blockIds.has(id)))) {
+        texts.push(text);
+      }
+      for (const id of node.blockIds) blockIds.add(id);
     }
-    for (const id of node.blockIds) blockIds.add(id);
   }
-  const mergedBbox = unionBboxes(targets.flatMap((n) => n.bboxes));
   const combined: QuestionNode = {
     ...first,
-    nodeType: "question",
+    nodeType: targets.some((n) => n.nodeType === "question") ? "question" : first.nodeType,
     blockIds: [...blockIds],
     sharedRefIds: targets.flatMap((n) => n.sharedRefIds),
-    bboxes: mergedBbox ? [mergedBbox] : [],
-    figureBboxes: [...new Map(targets.flatMap((n) =>
-      n.figureBboxes.map((box) => [box.join(","), box] as const))).values()],
-    text: [...texts].join("\n"),
-    children,
+    bboxes: mergeFragments(targets.flatMap((n) => n.bboxes)),
+    figureBboxes: [
+      ...new Map(
+        targets.flatMap((n) => n.figureBboxes.map((box) => [box.join(","), box] as const)),
+      ).values(),
+    ],
+    text: texts.join("\n"),
+    children: targets.flatMap((n) => n.children),
   };
 
   const transform = (list: readonly QuestionNode[]): QuestionNode[] =>
@@ -150,15 +198,15 @@ export function mergeQuestionNodes(
   return cleanReferences(transform(nodes), new Map(targets.map((node) => [node.id, first.id])));
 }
 
+export { mergeQuestionNodes as mergeNodes };
+
 /**
  * Recursively deletes a node by ID from a nested tree.
  */
-export function deleteQuestionNode(
-  nodes: readonly QuestionNode[],
-  nodeId: string,
-): QuestionNode[] {
+export function deleteQuestionNode(nodes: readonly QuestionNode[], nodeId: string): QuestionNode[] {
   const remove = (list: readonly QuestionNode[]): QuestionNode[] =>
-    list.filter((node) => node.id !== nodeId)
+    list
+      .filter((node) => node.id !== nodeId)
       .map((node) => ({ ...node, children: remove(node.children) }));
   return cleanReferences(remove(nodes));
 }

@@ -1,5 +1,5 @@
-import { SECTION_HEADER_RE } from "./grouping.js";
 import { bboxArea, bboxIoa, unionBboxes } from "./geometry.js";
+import { SECTION_HEADER_RE } from "./grouping.js";
 import type { AtomicBlock, BBox } from "./types.js";
 
 export interface OcrLine {
@@ -13,7 +13,7 @@ export interface OcrLine {
  * directly by parenthesized tags like `6（综合与实践）` or `4（教材P7变式）`.
  */
 const TOP_LEVEL_ARABIC_Q_RE =
-  /^\s*(?:[（(]\s*[A-Za-z]?\s*[)）]?\s*)?(\d{1,3})\s*(?:([、.．)）])|(?=[（(【\[]))(?!\d)/;
+  /^\s*(?:[（(]\s*[A-Za-z]?\s*[)）]?\s*)?(\d{1,3})\s*(?:([、.．)）])|(?=[（(【[]))(?!\d)/;
 const CHOICE_OPTION_RE = /^\s*[A-H]\s*[.、．)）](?!\s*\d{1,2}\s*[.、．])/;
 const SUBQUESTION_RE = /^\s*(?:[（(]\s*\d{1,3}\s*[)）]|[①②③④⑤⑥⑦⑧⑨⑩])/;
 
@@ -193,7 +193,7 @@ export function attachOcrAndSplitMergedBlocks(
   for (let i = 0; i < ocrLines.length; i += 1) {
     if (usedLineIdx.has(i)) continue;
     const ln = ocrLines[i];
-    if (!ln || !ln.text.trim()) continue;
+    if (!ln?.text.trim()) continue;
     const lnW = Math.max(ln.bbox[2] - ln.bbox[0], 1);
     let bestBlkIdx = -1;
     let bestGap = Infinity;
@@ -204,8 +204,7 @@ export function attachOcrAndSplitMergedBlocks(
       if (blk.blockType !== "text" && blk.blockType !== "formula" && blk.blockType !== "title") {
         continue;
       }
-      const horizOverlap =
-        Math.min(ln.bbox[2], blk.bbox[2]) - Math.max(ln.bbox[0], blk.bbox[0]);
+      const horizOverlap = Math.min(ln.bbox[2], blk.bbox[2]) - Math.max(ln.bbox[0], blk.bbox[0]);
       if (horizOverlap < lnW * 0.6) continue;
       // Vertical gap (negative means slight vertical overlap)
       const vGap =
@@ -303,7 +302,10 @@ export function attachOcrAndSplitMergedBlocks(
     for (let rIdx = 0; rIdx < rows.length; rIdx += 1) {
       const row = rows[rIdx];
       if (!row || row.length === 0) continue;
-      const joined = row.map((l) => l.text.trim()).join(" ").trim();
+      const joined = row
+        .map((l) => l.text.trim())
+        .join(" ")
+        .trim();
       const firstLine = row[0];
       const rowLeftX = firstLine ? firstLine.bbox[0] : blockLeftX;
       const isChoice = CHOICE_OPTION_RE.test(joined);
@@ -396,7 +398,7 @@ export function attachOcrAndSplitMergedBlocks(
   for (let i = 0; i < ocrLines.length; i += 1) {
     if (usedLineIdx.has(i)) continue;
     const ln = ocrLines[i];
-    if (!ln || !ln.text.trim() || ln.confidence < 0.5) continue;
+    if (!ln?.text.trim() || ln.confidence < 0.5) continue;
     seq += 1;
     out.push({
       id: `B${seq}`,

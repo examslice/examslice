@@ -1,5 +1,5 @@
-import * as pdfjsLib from "pdfjs-dist";
-import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
+import pdfWorkerUrl from "pdfjs-dist/legacy/build/pdf.worker.mjs?url";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -27,7 +27,9 @@ export async function renderPdfFileToPages(
   signal?.throwIfAborted();
   const loadingTask = pdfjsLib.getDocument({ data: bytes });
   let rejectAbort: (reason: unknown) => void;
-  const aborted = new Promise<never>((_, reject) => { rejectAbort = reject; });
+  const aborted = new Promise<never>((_, reject) => {
+    rejectAbort = reject;
+  });
   const onAbort = () => rejectAbort(signal?.reason);
   signal?.addEventListener("abort", onAbort, { once: true });
   try {
@@ -40,7 +42,8 @@ export async function renderPdfFileToPages(
       try {
         signal?.throwIfAborted();
         const base = page.getViewport({ scale: 1 });
-        const scale = options.scale ?? Math.min(2.2, maxSide / Math.max(base.width, base.height, 1));
+        const scale =
+          options.scale ?? Math.min(2.2, maxSide / Math.max(base.width, base.height, 1));
         const viewport = page.getViewport({ scale });
         const width = Math.max(1, Math.round(viewport.width));
         const height = Math.max(1, Math.round(viewport.height));

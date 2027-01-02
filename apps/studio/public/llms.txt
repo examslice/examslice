@@ -4,6 +4,8 @@
 
 Full single-file technical reference for LLMs & agents: https://examslice.cc/llms-full.txt
 
+Local mode keeps documents on the device. The first run normally downloads ORT WASM and ONNX weights. For isolated networks, self-host both and the application. Studio uses a Web Worker. SDK calls run on the caller's thread unless you start a worker.
+
 ## Primary Links
 
 - Live Studio (Auto-Locale / ZH Default): https://examslice.cc/
@@ -16,7 +18,7 @@ Full single-file technical reference for LLMs & agents: https://examslice.cc/llm
 - ModelScope Models (CN Mirror): https://www.modelscope.cn/models/neatfold/examslice-models
 - Contact: ooxpage@gmail.com
 
-## Official npm Packages (v0.1.10)
+## Official npm Packages (v0.2.0)
 
 - `examslice`: https://www.npmjs.com/package/examslice — Unified browser SDK (`createExamSlicer()` + `examslice/worker`)
 - `@examslice/react`: https://www.npmjs.com/package/@examslice/react — React 18/19 `useExamSlicer()` hook (Strict-Mode-safe auto-disposal) + zero-CSS `<ExamSliceCanvas />`

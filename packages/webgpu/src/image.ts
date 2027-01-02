@@ -1,4 +1,4 @@
-import { checkedPageBbox, validatePageSize, type BBox } from "@examslice/core";
+import { type BBox, checkedPageBbox, validatePageSize } from "@examslice/core";
 
 /**
  * Environment-agnostic RGBA image buffer (compatible with browser ImageData, OffscreenCanvas, and Node decoders).
@@ -11,10 +11,30 @@ export interface RgbaImage {
 
 export function validateRgbaImage(image: RgbaImage): void {
   validatePageSize(image.width, image.height);
-  if (!(image.data instanceof Uint8ClampedArray) ||
-      image.data.byteLength < image.width * image.height * 4) {
+  if (
+    !(image.data instanceof Uint8ClampedArray) ||
+    image.data.byteLength < image.width * image.height * 4
+  ) {
     throw new RangeError("Invalid RGBA buffer length");
   }
+}
+
+// Composite before interpolation so invisible RGB never bleeds into adjacent strokes.
+// Keep the caller's pixels intact and avoid allocating a copy for opaque pages.
+function onWhite(image: RgbaImage): Uint8ClampedArray {
+  const { data, width, height } = image;
+  const length = width * height * 4;
+  let copy: Uint8ClampedArray | undefined;
+  for (let p = 0; p < length; p += 4) {
+    const alpha = data[p + 3]!;
+    if (alpha === 255) continue;
+    copy ??= data.slice(0, length);
+    for (let c = 0; c < 3; c++) {
+      copy[p + c] = Math.round((data[p + c]! * alpha + 255 * (255 - alpha)) / 255);
+    }
+    copy[p + 3] = 255;
+  }
+  return copy ?? data;
 }
 
 /**
@@ -23,7 +43,8 @@ export function validateRgbaImage(image: RgbaImage): void {
 export function resizeRgbaBilinear(image: RgbaImage, dstW: number, dstH: number): RgbaImage {
   validateRgbaImage(image);
   validatePageSize(dstW, dstH);
-  const { width: srcW, height: srcH, data: src } = image;
+  const { width: srcW, height: srcH } = image;
+  const src = onWhite(image);
   const out = new Uint8ClampedArray(dstW * dstH * 4);
 
   const scaleX = srcW / dstW;
@@ -87,7 +108,10 @@ export function cropRgba(image: RgbaImage, bbox: BBox): RgbaImage {
 /**
  * Packs an RGBA image into `PP-DocLayout-Plus-L` inputs (`[1, 3, 800, 800]` RGB [0, 1]).
  */
-export function prepareDocLayoutTensor(image: RgbaImage, targetSize = 800): {
+export function prepareDocLayoutTensor(
+  image: RgbaImage,
+  targetSize = 800,
+): {
   imageData: Float32Array;
   imShape: Float32Array;
   scaleFactor: Float32Array;
@@ -117,7 +141,10 @@ export function prepareDocLayoutTensor(image: RgbaImage, targetSize = 800): {
  * Packs an RGBA image into `PP-OCRv5_server_det` CHW tensor (BGR, ImageNet mean/std,
  * long side resized to <= `maxSide` and dimensions rounded to multiples of 32).
  */
-export function prepareOcrDetTensor(image: RgbaImage, maxSide = 960): {
+export function prepareOcrDetTensor(
+  image: RgbaImage,
+  maxSide = 960,
+): {
   tensorData: Float32Array;
   dims: [1, 3, number, number];
   scaleX: number;

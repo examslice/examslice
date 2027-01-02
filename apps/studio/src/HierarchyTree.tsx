@@ -1,6 +1,6 @@
-import { useMemo } from "react";
 import type { BBox, QuestionNode } from "examslice";
 import { ChevronDown, ChevronRight, Download, Image as ImageIcon } from "lucide-react";
+import { useMemo } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -129,6 +129,18 @@ export function HierarchyTree({
             isSelected && "ring-2 ring-primary/35 border-primary/60 bg-blue-50/50",
             node.nodeType === "section" && "bg-violet-50/30",
           )}
+          role="button"
+          aria-pressed={isSelected}
+          tabIndex={0}
+          onKeyDown={(event) => {
+            if (
+              event.target !== event.currentTarget ||
+              (event.key !== "Enter" && event.key !== " ")
+            )
+              return;
+            event.preventDefault();
+            onSelect(node.id, event.shiftKey || event.metaKey || event.ctrlKey);
+          }}
           onMouseEnter={() => onHover(node.id)}
           onMouseLeave={() => onHover(null)}
           onClick={(e) => {
@@ -200,11 +212,7 @@ export function HierarchyTree({
                   className="h-6 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
                   onClick={(e) => {
                     e.stopPropagation();
-                    onExportCrop(
-                      imageData,
-                      node.bboxes,
-                      `p${pageIndex + 1}_${node.id}.png`,
-                    );
+                    onExportCrop(imageData, node.bboxes, `p${pageIndex + 1}_${node.id}.png`);
                   }}
                 >
                   <Download className="size-3" />
@@ -272,7 +280,11 @@ export function HierarchyTree({
 
   return (
     <>
-      {previewError ? <p role="alert" className="text-xs text-destructive">{previewError}</p> : null}
+      {previewError ? (
+        <p role="alert" className="text-xs text-destructive">
+          {previewError}
+        </p>
+      ) : null}
       <ul className="space-y-2">{nodes.map((node) => renderBranch(node, 0))}</ul>
     </>
   );

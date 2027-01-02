@@ -1,6 +1,15 @@
-import { useClipboard } from "../useClipboard.js";
-import { Link } from "react-router-dom";
-import { AlertTriangle, ArrowRight, Check, Copy, Mail, MessageCircle, Sparkles, X } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowRight,
+  Check,
+  Copy,
+  Mail,
+  MessageCircle,
+  Sparkles,
+  X,
+} from "lucide-react";
+import { useEffect } from "react";
+import { Link, useLocation } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,6 +22,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useStudio } from "../context/StudioContext.js";
+import { useClipboard } from "../useClipboard.js";
 
 type CellValue = boolean | { zh: string; en: string };
 
@@ -294,7 +304,7 @@ function MatrixCell({
             ? "inline-flex size-6 items-center justify-center rounded-full bg-primary/12 text-primary"
             : "inline-flex size-6 items-center justify-center rounded-full bg-emerald-500/12 text-emerald-600"
         }
-        aria-label="Supported"
+        aria-label={locale === "zh" ? "支持" : "Supported"}
       >
         <Check className="size-3.5 stroke-[2.5]" />
       </span>
@@ -302,20 +312,31 @@ function MatrixCell({
       <span
         role="img"
         className="inline-flex size-6 items-center justify-center rounded-full bg-muted text-muted-foreground/55"
-        aria-label="Not included"
+        aria-label={locale === "zh" ? "不包含" : "Not included"}
       >
         <X className="size-3.5 stroke-[2.2]" />
       </span>
     );
   }
   return (
-    <span className={accent ? "text-xs font-semibold text-primary" : "text-xs font-medium text-foreground"}>
+    <span
+      className={
+        accent ? "text-xs font-semibold text-primary" : "text-xs font-medium text-foreground"
+      }
+    >
       {locale === "zh" ? value.zh : value.en}
     </span>
   );
 }
 
 export function ComparePage() {
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (hash !== "#contact" && hash !== "#parsers") return;
+    const section = document.getElementById(hash.slice(1));
+    section?.focus({ preventScroll: true });
+    section?.scrollIntoView({ block: "start" });
+  }, [hash]);
   const { locale, copy, localizedPath } = useStudio();
   const clipboard = useClipboard();
 
@@ -367,7 +388,9 @@ export function ComparePage() {
                 </li>
                 <li className="flex items-center gap-2">
                   <Check className="size-3.5 text-emerald-600" />
-                  {locale === "zh" ? "交互改框 + 题图/附图 PNG 导出" : "Interactive editor & PNG export"}
+                  {locale === "zh"
+                    ? "交互改框 + 题图/附图 PNG 导出"
+                    : "Interactive editor & PNG export"}
                 </li>
               </ul>
             </div>
@@ -434,7 +457,9 @@ export function ComparePage() {
       <Card className="overflow-hidden">
         <div className="flex items-center justify-between border-b border-border bg-muted/40 px-4 py-2 text-xs">
           <span className="font-semibold text-foreground">
-            {locale === "zh" ? "真值集实测（12 页 / 64 题）" : "Ground-Truth Benchmark (12 pages / 64 GT)"}
+            {locale === "zh"
+              ? "真值集实测（12 页 / 64 题）"
+              : "Ground-Truth Benchmark (12 pages / 64 GT)"}
           </span>
           <span className="font-mono text-[11px] text-muted-foreground">
             {locale === "zh" ? "开源版 vs 商用版" : "Open Source vs Pro"}
@@ -494,14 +519,18 @@ export function ComparePage() {
               : "Open-Source Scope & Limitations (When to Upgrade to Pro)"}
           </span>
           <span className="hidden font-mono text-[11px] text-amber-700/80 sm:inline">
-            {locale === "zh" ? "标准单页 PDF / 清晰扫描件优先" : "Best for clean single-page scans & PDFs"}
+            {locale === "zh"
+              ? "标准单页 PDF / 清晰扫描件优先"
+              : "Best for clean single-page scans & PDFs"}
           </span>
         </div>
         <div className="grid grid-cols-1 divide-y divide-amber-500/15 sm:grid-cols-2 sm:divide-x sm:divide-y-0">
           {OSS_LIMITATIONS.map((item, idx) => (
             <div
               key={item.titleEn}
-              className={idx >= 2 ? "space-y-1 p-4 sm:border-t sm:border-amber-500/15" : "space-y-1 p-4"}
+              className={
+                idx >= 2 ? "space-y-1 p-4 sm:border-t sm:border-amber-500/15" : "space-y-1 p-4"
+              }
             >
               <div className="text-xs font-semibold text-foreground">
                 {locale === "zh" ? item.titleZh : item.titleEn}
@@ -518,40 +547,40 @@ export function ComparePage() {
       <Card className="overflow-hidden">
         <div className="overflow-x-auto">
           <Table className="min-w-[340px]">
-          <TableHeader className="bg-muted/50">
-            <TableRow className="hover:bg-transparent">
-              <TableHead className="w-[54%] text-foreground">
-                {locale === "zh" ? "功能对比" : "Feature"}
-              </TableHead>
-              <TableHead className="w-[23%] text-center text-foreground">
-                {locale === "zh" ? "开源版" : "Open Source"}
-              </TableHead>
-              <TableHead className="w-[23%] bg-blue-50/50 text-center text-primary">
-                {locale === "zh" ? "商用版" : "Commercial Pro"}
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {MATRIX_ROWS.map((row) => (
-              <TableRow key={row.labelEn}>
-                <TableCell className="py-3 text-xs font-medium text-foreground sm:text-sm">
-                  {locale === "zh" ? row.labelZh : row.labelEn}
-                </TableCell>
-                <TableCell className="py-3 text-center">
-                  <MatrixCell value={row.open} locale={locale} />
-                </TableCell>
-                <TableCell className="bg-blue-50/25 py-3 text-center">
-                  <MatrixCell value={row.pro} locale={locale} accent />
-                </TableCell>
+            <TableHeader className="bg-muted/50">
+              <TableRow className="hover:bg-transparent">
+                <TableHead className="w-[54%] text-foreground">
+                  {locale === "zh" ? "功能对比" : "Feature"}
+                </TableHead>
+                <TableHead className="w-[23%] text-center text-foreground">
+                  {locale === "zh" ? "开源版" : "Open Source"}
+                </TableHead>
+                <TableHead className="w-[23%] bg-blue-50/50 text-center text-primary">
+                  {locale === "zh" ? "商用版" : "Commercial Pro"}
+                </TableHead>
               </TableRow>
-            ))}
-          </TableBody>
+            </TableHeader>
+            <TableBody>
+              {MATRIX_ROWS.map((row) => (
+                <TableRow key={row.labelEn}>
+                  <TableCell className="py-3 text-xs font-medium text-foreground sm:text-sm">
+                    {locale === "zh" ? row.labelZh : row.labelEn}
+                  </TableCell>
+                  <TableCell className="py-3 text-center">
+                    <MatrixCell value={row.open} locale={locale} />
+                  </TableCell>
+                  <TableCell className="bg-blue-50/25 py-3 text-center">
+                    <MatrixCell value={row.pro} locale={locale} accent />
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
           </Table>
         </div>
       </Card>
 
       {/* Tool Selection Comparison: ExamSlice vs General Document Parsers */}
-      <Card id="parsers" className="scroll-mt-20 overflow-hidden">
+      <Card tabIndex={-1} id="parsers" className="scroll-mt-20 overflow-hidden">
         <CardHeader className="border-b border-border/70 pb-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -613,6 +642,7 @@ export function ComparePage() {
 
       {/* Contact & Commercial Deployment Card (exact oxpage.cc layout + WeChat QR) */}
       <Card
+        tabIndex={-1}
         id="contact"
         className="scroll-mt-20 rounded-2xl border-primary/20 bg-gradient-to-r from-blue-50/55 via-slate-50/45 to-blue-50/35 shadow-xs"
       >

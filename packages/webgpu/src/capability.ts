@@ -24,7 +24,8 @@ interface NavigatorWithGpu {
  * Safely probes browser WebGPU availability and recommends either `"webgpu"` or `"wasm"`.
  */
 export async function detectWebGpuCapability(): Promise<WebGpuCapability> {
-  const nav = typeof navigator !== "undefined" ? (navigator as unknown as NavigatorWithGpu) : undefined;
+  const nav =
+    typeof navigator !== "undefined" ? (navigator as unknown as NavigatorWithGpu) : undefined;
   if (!nav?.gpu) {
     return {
       webgpuSupported: false,

@@ -1,10 +1,6 @@
-import { flattenNodes, type BBox, type QuestionNode } from "examslice";
-import {
-  clampResizedBbox,
-  NODE_STYLE_MAP,
-  normalizeDragBbox,
-  type BoxCornerHandle,
-} from "./internal.js";
+import type { BBox, QuestionNode } from "examslice";
+import { type DragSession, overlayNodes, PointerSession } from "./drag.js";
+import { type BoxCornerHandle, NODE_STYLE_MAP } from "./internal.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const CORNERS: readonly BoxCornerHandle[] = ["nw", "ne", "sw", "se"];
@@ -28,24 +24,6 @@ export interface ExamSliceAddBoxDetail {
   bbox: BBox;
 }
 
-interface ResizeSession {
-  kind: "resize";
-  nodeId: string;
-  boxIndex: number;
-  corner: BoxCornerHandle;
-  origin: BBox;
-  current: BBox;
-}
-
-interface DrawSession {
-  kind: "draw";
-  startX: number;
-  startY: number;
-  current: BBox;
-}
-
-type DragSession = ResizeSession | DrawSession;
-
 const BaseHTMLElement: typeof HTMLElement =
   typeof HTMLElement !== "undefined" ? HTMLElement : (class {} as unknown as typeof HTMLElement);
 
@@ -62,6 +40,38 @@ function svgEl<K extends keyof SVGElementTagNameMap>(
   return el;
 }
 
+// Reuse children by key and avoid moving an unchanged hit target during hover.
+function layer(parent: SVGElement) {
+  const old = new Map(
+    Array.from(parent.children, (child) => [child.getAttribute("data-key"), child]),
+  );
+  let index = 0;
+  return {
+    patch<K extends keyof SVGElementTagNameMap>(
+      tag: K,
+      key: string,
+      attrs: Record<string, string | number | undefined>,
+      init?: (el: SVGElementTagNameMap[K]) => void,
+    ) {
+      const existing = old.get(key);
+      const el =
+        (existing as SVGElementTagNameMap[K] | undefined) ?? svgEl(tag, { "data-key": key });
+      if (!existing) init?.(el);
+      old.delete(key);
+      for (const [name, value] of Object.entries(attrs)) {
+        if (value === undefined) el.removeAttribute(name);
+        else if (el.getAttribute(name) !== String(value)) el.setAttribute(name, String(value));
+      }
+      const at = parent.children.item(index++);
+      if (at !== el) parent.insertBefore(el, at);
+      return el;
+    },
+    finish() {
+      for (const child of old.values()) child.remove();
+    },
+  };
+}
+
 /**
  * Standard, zero-framework Custom Element (`<exam-slice-canvas>`) using Shadow DOM
  * for rendering and editing ExamSlice question bounding boxes in Vanilla HTML, Svelte,
@@ -72,6 +82,7 @@ export class ExamSliceCanvasElement extends BaseHTMLElement {
 
   static get observedAttributes(): string[] {
     return [
+      "src",
       "image-src",
       "image-width",
       "image-height",
@@ -98,6 +109,7 @@ export class ExamSliceCanvasElement extends BaseHTMLElement {
   private _drawMode = false;
   private _alt = "Exam page";
 
+  private readonly session = new PointerSession();
   private drag: DragSession | null = null;
   private readonly root: ShadowRoot;
   private readonly imgEl: HTMLImageElement;
@@ -143,26 +155,67 @@ export class ExamSliceCanvasElement extends BaseHTMLElement {
     this.imgEl.alt = this._alt;
 
     this.svgEl = svgEl("svg", { preserveAspectRatio: "none" });
-    this.svgEl.addEventListener("pointerdown", this.handleCanvasPointerDown);
-    this.svgEl.addEventListener("pointermove", this.handlePointerMove);
-    this.svgEl.addEventListener("pointerup", this.handlePointerUp);
-    this.svgEl.addEventListener("pointercancel", () => {
-      this.drag = null;
-      this.renderSvg();
-    });
-
+    this.svgEl.addEventListener("pointerdown", (event) => this.session.start(this.svgEl, event));
     wrapper.append(this.imgEl, this.svgEl);
     this.root.append(style, wrapper);
   }
 
+  private _upgradeProperty(prop: keyof ExamSliceCanvasElement) {
+    if (!Object.hasOwn(this, prop)) return;
+    const value = this[prop];
+    Reflect.deleteProperty(this, prop);
+    Reflect.set(this, prop, value);
+  }
+
   connectedCallback(): void {
+    for (const prop of [
+      "imageSrc",
+      "src",
+      "alt",
+      "nodes",
+      "imageWidth",
+      "imageHeight",
+      "selectedIds",
+      "hoveredId",
+      "editable",
+      "drawMode",
+      "showSections",
+      "showFigures",
+      "showLabels",
+    ] as const)
+      this._upgradeProperty(prop);
     this.render();
+  }
+  disconnectedCallback() {
+    this.session.cancel();
+  }
+
+  private reflect(name: string, value: string | null) {
+    if (this.getAttribute(name) === value) return;
+    if (value === null) this.removeAttribute(name);
+    else this.setAttribute(name, value);
+  }
+
+  get src() {
+    return this._imageSrc;
+  }
+  set src(value: string) {
+    this.imageSrc = value;
+  }
+
+  private reflectSource() {
+    const value = this._imageSrc || null;
+    this.reflect("src", value);
+    this.reflect("image-src", value);
   }
 
   attributeChangedCallback(name: string, _oldValue: string | null, newValue: string | null): void {
+    if (_oldValue === newValue) return;
     switch (name) {
+      case "src":
       case "image-src":
         this._imageSrc = newValue ?? "";
+        this.reflectSource();
         break;
       case "image-width":
         this._imageWidth = Number(newValue) || 1;
@@ -201,112 +254,84 @@ export class ExamSliceCanvasElement extends BaseHTMLElement {
     return this._imageSrc;
   }
   set imageSrc(value: string) {
-    this._imageSrc = value;
-    this.render();
+    this.reflect("image-src", value);
   }
-
   get imageWidth(): number {
     return this._imageWidth;
   }
   set imageWidth(value: number) {
-    this._imageWidth = value;
-    this.render();
+    this.reflect("image-width", String(value));
   }
-
   get imageHeight(): number {
     return this._imageHeight;
   }
   set imageHeight(value: number) {
-    this._imageHeight = value;
-    this.render();
+    this.reflect("image-height", String(value));
   }
-
   get nodes(): readonly QuestionNode[] {
     return this._nodes;
   }
   set nodes(value: readonly QuestionNode[]) {
+    if (this._nodes === value) return;
     this._nodes = Array.isArray(value) ? value : [];
     this.renderSvg();
   }
-
   get selectedIds(): readonly string[] {
     return this._selectedIds;
   }
   set selectedIds(value: readonly string[]) {
+    if (this._selectedIds === value) return;
     this._selectedIds = Array.isArray(value) ? value : [];
     this.renderSvg();
   }
-
   get hoveredId(): string | null {
     return this._hoveredId;
   }
   set hoveredId(value: string | null) {
-    this._hoveredId = value;
-    this.renderSvg();
+    this.reflect("hovered-id", value);
   }
-
   get showSections(): boolean {
     return this._showSections;
   }
   set showSections(value: boolean) {
-    this._showSections = value;
-    this.renderSvg();
+    this.reflect("show-sections", value ? "" : "false");
   }
-
   get showFigures(): boolean {
     return this._showFigures;
   }
   set showFigures(value: boolean) {
-    this._showFigures = value;
-    this.renderSvg();
+    this.reflect("show-figures", value ? "" : "false");
   }
-
   get showLabels(): boolean {
     return this._showLabels;
   }
   set showLabels(value: boolean) {
-    this._showLabels = value;
-    this.renderSvg();
+    this.reflect("show-labels", value ? "" : "false");
   }
-
   get editable(): boolean {
     return this._editable;
   }
   set editable(value: boolean) {
-    this._editable = value;
-    this.renderSvg();
+    this.reflect("editable", value ? "" : null);
   }
-
   get drawMode(): boolean {
     return this._drawMode;
   }
   set drawMode(value: boolean) {
-    this._drawMode = value;
-    this.renderSvg();
+    this.reflect("draw-mode", value ? "" : null);
   }
-
   get alt(): string {
     return this._alt;
   }
   set alt(value: string) {
-    this._alt = value;
-    this.imgEl.alt = value;
+    this.reflect("alt", value);
   }
-
   private safeWidth(): number {
     return Math.max(1, this._imageWidth);
   }
 
   private safeHeight(): number {
     return Math.max(1, this._imageHeight);
-  }
-
-  private clientToImagePoint(clientX: number, clientY: number): [number, number] | null {
-    const rect = this.svgEl.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return null;
-    const x = ((clientX - rect.left) / rect.width) * this.safeWidth();
-    const y = ((clientY - rect.top) / rect.height) * this.safeHeight();
-    return [x, y];
   }
 
   private emit<T>(name: string, detail: T): void {
@@ -319,79 +344,12 @@ export class ExamSliceCanvasElement extends BaseHTMLElement {
     );
   }
 
-  private readonly handleCanvasPointerDown = (event: PointerEvent): void => {
-    if (!this._editable || !this._drawMode || event.button !== 0) return;
-    const pt = this.clientToImagePoint(event.clientX, event.clientY);
-    if (!pt) return;
-    this.svgEl.setPointerCapture?.(event.pointerId);
-    this.drag = {
-      kind: "draw",
-      startX: pt[0],
-      startY: pt[1],
-      current: [pt[0], pt[1], pt[0], pt[1]],
-    };
-    this.renderSvg();
-  };
-
-  private readonly handlePointerMove = (event: PointerEvent): void => {
-    if (!this.drag) return;
-    const pt = this.clientToImagePoint(event.clientX, event.clientY);
-    if (!pt) return;
-
-    if (this.drag.kind === "resize") {
-      this.drag = {
-        ...this.drag,
-        current: clampResizedBbox(
-          this.drag.origin,
-          this.drag.corner,
-          pt[0],
-          pt[1],
-          this.safeWidth(),
-          this.safeHeight(),
-        ),
-      };
-    } else {
-      this.drag = {
-        ...this.drag,
-        current: normalizeDragBbox(
-          this.drag.startX,
-          this.drag.startY,
-          pt[0],
-          pt[1],
-          this.safeWidth(),
-          this.safeHeight(),
-        ),
-      };
-    }
-    this.renderSvg();
-  };
-
-  private readonly handlePointerUp = (event: PointerEvent): void => {
-    if (!this.drag) return;
-    this.svgEl.releasePointerCapture?.(event.pointerId);
-    const finished = this.drag;
-    this.drag = null;
-    this.renderSvg();
-
-    if (finished.kind === "resize") {
-      this.emit<ExamSliceUpdateBboxDetail>("examslice-update-bbox", {
-        nodeId: finished.nodeId,
-        bbox: finished.current,
-        boxIndex: finished.boxIndex,
-      });
-    } else {
-      const [x1, y1, x2, y2] = finished.current;
-      if (x2 - x1 >= 12 && y2 - y1 >= 12) {
-        this.emit<ExamSliceAddBoxDetail>("examslice-add-box", { bbox: finished.current });
-      }
-    }
-  };
-
   private render(): void {
-    if (this.imgEl.getAttribute("src") !== this._imageSrc) {
+    if (!this._imageSrc) this.imgEl.removeAttribute("src");
+    else if (this.imgEl.getAttribute("src") !== this._imageSrc) {
       this.imgEl.src = this._imageSrc;
     }
-    this.imgEl.alt = this._alt;
+    if (this.imgEl.alt !== this._alt) this.imgEl.alt = this._alt;
     this.renderSvg();
   }
 
@@ -405,22 +363,72 @@ export class ExamSliceCanvasElement extends BaseHTMLElement {
     this.svgEl.setAttribute("viewBox", `0 0 ${width} ${height}`);
     this.svgEl.style.cursor = this._editable && this._drawMode ? "crosshair" : "default";
     this.svgEl.style.touchAction = this._editable ? "none" : "auto";
-    this.svgEl.replaceChildren();
 
     const selectedSet = new Set(this._selectedIds);
-    const flatNodes = flattenNodes(this._nodes).filter((node) =>
-      this._showSections ? true : node.nodeType !== "section",
-    );
+    const flatNodes = overlayNodes(this._nodes, this._showSections);
 
+    this.session.sync(
+      {
+        imageSrc: this._imageSrc,
+        imageWidth: width,
+        imageHeight: height,
+        editable: this._editable,
+        drawMode: this._drawMode,
+        selectedIds: this._selectedIds,
+        nodes: flatNodes,
+      },
+      (next) => {
+        this.drag = next;
+        this.renderSvg();
+      },
+      (finished) => {
+        if (finished.kind === "resize")
+          this.emit<ExamSliceUpdateBboxDetail>("examslice-update-bbox", {
+            nodeId: finished.nodeId,
+            bbox: finished.current,
+            boxIndex: finished.boxIndex,
+          });
+        else this.emit<ExamSliceAddBoxDetail>("examslice-add-box", { bbox: finished.current });
+      },
+    );
+    const root = layer(this.svgEl);
+    const shapes = layer(root.patch("g", "shapes", { "data-layer": "shapes" }));
+    const draft = layer(root.patch("g", "draft", { "data-layer": "draft" }));
+    const handles = layer(root.patch("g", "handles", { "data-layer": "handles" }));
     for (const node of flatNodes) {
       const palette = NODE_STYLE_MAP[node.nodeType] ?? NODE_STYLE_MAP.question;
       const isSelected = selectedSet.has(node.id);
       const isHovered = this._hoveredId === node.id;
 
-      const nodeGroup = svgEl("g", {
-        "data-node-id": node.id,
-        "data-node-type": node.nodeType,
-      });
+      const id = node.id;
+      const select = (event: KeyboardEvent | MouseEvent) => {
+        event.stopPropagation();
+        this.emit<ExamSliceSelectDetail>("examslice-select", {
+          nodeId: id,
+          multi: event.shiftKey || event.metaKey || event.ctrlKey,
+        });
+      };
+      const nodeGroup = layer(
+        shapes.patch(
+          "g",
+          id,
+          {
+            role: "button",
+            tabindex: 0,
+            "aria-pressed": String(isSelected),
+            "aria-label": node.label || id,
+            "data-node-id": node.id,
+            "data-node-type": node.nodeType,
+          },
+          (group) =>
+            group.addEventListener("keydown", (event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                select(event);
+              }
+            }),
+        ),
+      );
 
       node.bboxes.forEach((rawBox, boxIndex) => {
         const isResizingThis =
@@ -439,40 +447,39 @@ export class ExamSliceCanvasElement extends BaseHTMLElement {
         const badgeWidth = Math.max(fontSize * 2.8, labelText.length * fontSize * 0.72 + fontSize);
         const badgeY = Math.max(0, y1 - badgeHeight);
 
-        const boxGroup = svgEl("g");
-        const rect = svgEl("rect", {
-          x: x1,
-          y: y1,
-          width: w,
-          height: h,
-          fill: palette.fill,
-          "fill-opacity": isSelected ? 0.24 : isHovered ? 0.18 : 0.1,
-          stroke: palette.stroke,
-          "stroke-width": isSelected ? strokeUnit * 1.8 : strokeUnit,
-          "stroke-dasharray":
-            node.nodeType === "section" ? `${strokeUnit * 4} ${strokeUnit * 2}` : undefined,
-        });
-        rect.style.cursor = this._editable && this._drawMode ? "crosshair" : "pointer";
-        rect.addEventListener("click", (event: MouseEvent) => {
-          if (this._editable && this._drawMode) return;
-          event.stopPropagation();
-          this.emit<ExamSliceSelectDetail>("examslice-select", {
-            nodeId: node.id,
-            multi: event.shiftKey || event.metaKey || event.ctrlKey,
-          });
-        });
-        rect.addEventListener("pointerenter", () => {
-          this.emit<ExamSliceHoverDetail>("examslice-hover", { nodeId: node.id });
-        });
-        rect.addEventListener("pointerleave", () => {
-          this.emit<ExamSliceHoverDetail>("examslice-hover", { nodeId: null });
-        });
-        boxGroup.append(rect);
+        const boxGroup = layer(nodeGroup.patch("g", `box-${boxIndex}`, {}));
+        boxGroup.patch(
+          "rect",
+          "hit",
+          {
+            x: x1,
+            y: y1,
+            width: w,
+            height: h,
+            fill: palette.fill,
+            "fill-opacity": isSelected ? 0.24 : isHovered ? 0.18 : 0.1,
+            stroke: palette.stroke,
+            "stroke-width": isSelected ? strokeUnit * 1.8 : strokeUnit,
+            "stroke-dasharray":
+              node.nodeType === "section" ? `${strokeUnit * 4} ${strokeUnit * 2}` : undefined,
+            cursor: this._editable && this._drawMode ? "crosshair" : "pointer",
+          },
+          (rect) => {
+            rect.addEventListener("click", (event) => {
+              if (!this._editable || !this._drawMode) select(event);
+            });
+            rect.addEventListener("pointerenter", () =>
+              this.emit<ExamSliceHoverDetail>("examslice-hover", { nodeId: id }),
+            );
+            rect.addEventListener("pointerleave", () =>
+              this.emit<ExamSliceHoverDetail>("examslice-hover", { nodeId: null }),
+            );
+          },
+        );
 
         if (this._showLabels && labelText) {
-          const labelGroup = svgEl("g");
-          labelGroup.style.pointerEvents = "none";
-          const bg = svgEl("rect", {
+          const labelGroup = layer(boxGroup.patch("g", "label", { "pointer-events": "none" }));
+          labelGroup.patch("rect", "badge", {
             x: x1,
             y: badgeY,
             width: badgeWidth,
@@ -480,7 +487,7 @@ export class ExamSliceCanvasElement extends BaseHTMLElement {
             rx: strokeUnit * 1.5,
             fill: palette.badge,
           });
-          const text = svgEl("text", {
+          const text = labelGroup.patch("text", "text", {
             x: x1 + fontSize * 0.45,
             y: badgeY + badgeHeight * 0.74,
             fill: "#ffffff",
@@ -488,9 +495,8 @@ export class ExamSliceCanvasElement extends BaseHTMLElement {
             "font-weight": 600,
             "font-family": "system-ui, -apple-system, sans-serif",
           });
-          text.textContent = labelText;
-          labelGroup.append(bg, text);
-          boxGroup.append(labelGroup);
+          if (text.textContent !== labelText) text.textContent = labelText;
+          labelGroup.finish();
         }
 
         if (this._editable && isSelected) {
@@ -498,7 +504,8 @@ export class ExamSliceCanvasElement extends BaseHTMLElement {
             const cx = corner === "nw" || corner === "sw" ? x1 : x2;
             const cy = corner === "nw" || corner === "ne" ? y1 : y2;
             const cursor = corner === "nw" || corner === "se" ? "nwse-resize" : "nesw-resize";
-            const handle = svgEl("circle", {
+            const handle = handles.patch("circle", `${id}-${boxIndex}-${corner}`, {
+              cursor,
               "data-handle": `${node.id}-${boxIndex}-${corner}`,
               cx,
               cy,
@@ -507,29 +514,25 @@ export class ExamSliceCanvasElement extends BaseHTMLElement {
               stroke: palette.stroke,
               "stroke-width": strokeUnit * 1.2,
             });
-            handle.style.cursor = cursor;
-            handle.addEventListener("pointerdown", (event: PointerEvent) => {
+            handle.onpointerdown = (event) => {
               event.stopPropagation();
-              this.svgEl.setPointerCapture?.(event.pointerId);
-              this.drag = {
+              this.session.start(this.svgEl, event, {
                 kind: "resize",
-                nodeId: node.id,
+                nodeId: id,
                 boxIndex,
                 corner,
-                origin: box,
-                current: box,
-              };
-            });
-            boxGroup.append(handle);
+                origin: rawBox,
+              });
+            };
           }
         }
-
-        nodeGroup.append(boxGroup);
+        boxGroup.finish();
       });
 
       if (this._showFigures) {
         node.figureBboxes.forEach((figBox, figIndex) => {
-          const figRect = svgEl("rect", {
+          nodeGroup.patch("rect", `fig-${figIndex}`, {
+            "pointer-events": "none",
             "data-figure-box": `${node.id}-${figIndex}`,
             x: figBox[0],
             y: figBox[1],
@@ -540,16 +543,15 @@ export class ExamSliceCanvasElement extends BaseHTMLElement {
             "stroke-width": strokeUnit,
             "stroke-dasharray": `${strokeUnit * 3} ${strokeUnit * 2}`,
           });
-          figRect.style.pointerEvents = "none";
-          nodeGroup.append(figRect);
         });
       }
 
-      this.svgEl.append(nodeGroup);
+      nodeGroup.finish();
     }
 
     if (this.drag?.kind === "draw") {
-      const preview = svgEl("rect", {
+      draft.patch("rect", "preview", {
+        "pointer-events": "none",
         "data-draw-preview": "true",
         x: this.drag.current[0],
         y: this.drag.current[1],
@@ -560,9 +562,11 @@ export class ExamSliceCanvasElement extends BaseHTMLElement {
         "stroke-width": strokeUnit * 1.5,
         "stroke-dasharray": `${strokeUnit * 4} ${strokeUnit * 2}`,
       });
-      preview.style.pointerEvents = "none";
-      this.svgEl.append(preview);
     }
+    shapes.finish();
+    draft.finish();
+    handles.finish();
+    root.finish();
   }
 }
 
@@ -573,6 +577,11 @@ export class ExamSliceCanvasElement extends BaseHTMLElement {
 export function defineExamSliceElements(tagName = ExamSliceCanvasElement.tagName): void {
   if (typeof customElements === "undefined") return;
   if (!customElements.get(tagName)) {
-    customElements.define(tagName, ExamSliceCanvasElement);
+    customElements.define(
+      tagName,
+      tagName === ExamSliceCanvasElement.tagName
+        ? ExamSliceCanvasElement
+        : class extends ExamSliceCanvasElement {},
+    );
   }
 }

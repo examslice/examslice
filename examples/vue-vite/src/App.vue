@@ -8,7 +8,7 @@ const {
   progress,
   result,
   nodes,
-  error,
+  reset,
   slice,
   updateNodeBox,
   mergeNodes,
@@ -27,13 +27,31 @@ const selectedIds = ref<string[]>([]);
 const drawMode = ref(false);
 const questionCount = computed(() => countQuestions(nodes.value));
 
+let generation = 0;
+const failure = ref("");
+
+function releasePreview() {
+  generation++;
+  if (imageUrl.value) URL.revokeObjectURL(imageUrl.value);
+  imageUrl.value = null;
+}
+
 async function onFileChange(event: Event) {
   const file = (event.target as HTMLInputElement).files?.[0];
   if (!file) return;
-  if (imageUrl.value) URL.revokeObjectURL(imageUrl.value);
-  imageUrl.value = URL.createObjectURL(file);
+  releasePreview();
+  const page = generation;
+  reset();
+  failure.value = "";
   selectedIds.value = [];
-  await slice(file, { enableAntiMergeSplit: true, enableNeuralGrouper: true });
+  drawMode.value = false;
+  try {
+    await slice(file, { enableAntiMergeSplit: true, enableNeuralGrouper: true });
+    if (page === generation) imageUrl.value = URL.createObjectURL(file);
+  } catch (reason) {
+    if (page !== generation || (reason instanceof Error && reason.name === "AbortError")) return;
+    failure.value = reason instanceof Error ? reason.message : String(reason);
+  }
 }
 
 function onSelect(id: string, { multi }: { multi: boolean }) {
@@ -58,9 +76,7 @@ function onDeleteSelected() {
   }
 }
 
-onUnmounted(() => {
-  if (imageUrl.value) URL.revokeObjectURL(imageUrl.value);
-});
+onUnmounted(releasePreview);
 </script>
 
 <template>
@@ -69,7 +85,7 @@ onUnmounted(() => {
     <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap">
       <input type="file" accept="image/*" @change="onFileChange" />
       <label style="display: inline-flex; gap: 6px; align-items: center">
-        <input v-model="drawMode" type="checkbox" />
+        <input v-model="drawMode" :disabled="!imageUrl" type="checkbox" />
         Draw manual box
       </label>
       <button v-if="selectedIds.length >= 2" type="button" @click="onMergeSelected">
@@ -86,13 +102,14 @@ onUnmounted(() => {
       <span v-if="progress"> · {{ progress.message }}</span>
       <span v-if="result"> · Questions: {{ questionCount }}</span>
     </p>
-    <p v-if="error" style="color: #dc2626">{{ error.message }}</p>
+    <p v-if="failure" role="alert">{{ failure }}</p>
 
     <div
       v-if="imageUrl && result"
       style="border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden"
     >
       <ExamSliceCanvas
+        :key="imageUrl"
         :image-src="imageUrl"
         :image-width="result.imageWidth"
         :image-height="result.imageHeight"

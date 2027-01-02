@@ -1,5 +1,5 @@
 import { countQuestions, ExamSliceCanvas, useExamSlicer } from "@examslice/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export function App() {
   const {
@@ -8,7 +8,7 @@ export function App() {
     progress,
     result,
     nodes,
-    error,
+    reset,
     slice,
     updateNodeBox,
     mergeNodes,
@@ -26,19 +26,35 @@ export function App() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [drawMode, setDrawMode] = useState(false);
 
-  useEffect(() => {
-    return () => {
-      if (imageUrl) URL.revokeObjectURL(imageUrl);
-    };
-  }, [imageUrl]);
+  const generation = useRef(0);
+  const ownedUrl = useRef<string | null>(null);
+  const [failure, setFailure] = useState("");
+
+  function releasePreview() {
+    generation.current++;
+    if (ownedUrl.current) URL.revokeObjectURL(ownedUrl.current);
+    ownedUrl.current = null;
+  }
+
+  useEffect(() => releasePreview, []);
 
   async function handleFileChange(file: File) {
-    setImageUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return URL.createObjectURL(file);
-    });
+    releasePreview();
+    const page = generation.current;
+    reset();
+    setFailure("");
+    setImageUrl(null);
     setSelectedIds([]);
-    await slice(file, { enableAntiMergeSplit: true, enableNeuralGrouper: true });
+    setDrawMode(false);
+    try {
+      await slice(file, { enableAntiMergeSplit: true, enableNeuralGrouper: true });
+      if (page !== generation.current) return;
+      ownedUrl.current = URL.createObjectURL(file);
+      setImageUrl(ownedUrl.current);
+    } catch (reason) {
+      if (page !== generation.current || (reason instanceof Error && reason.name === "AbortError")) return;
+      setFailure(reason instanceof Error ? reason.message : String(reason));
+    }
   }
 
   return (
@@ -56,6 +72,7 @@ export function App() {
         <label style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
           <input
             type="checkbox"
+            disabled={!imageUrl}
             checked={drawMode}
             onChange={(e) => setDrawMode(e.target.checked)}
           />
@@ -91,11 +108,12 @@ export function App() {
         {progress ? ` · ${progress.message}` : ""}
         {result ? ` · Questions: ${countQuestions(nodes)}` : ""}
       </p>
-      {error && <p style={{ color: "#dc2626" }}>{error.message}</p>}
 
+      {failure && <p role="alert">{failure}</p>}
       {imageUrl && result && (
         <div style={{ border: "1px solid #cbd5e1", borderRadius: 8, overflow: "hidden" }}>
           <ExamSliceCanvas
+            key={imageUrl}
             imageSrc={imageUrl}
             imageWidth={result.imageWidth}
             imageHeight={result.imageHeight}

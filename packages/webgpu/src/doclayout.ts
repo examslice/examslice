@@ -1,4 +1,11 @@
-import { bboxIou, clampBbox, validatePageSize, type AtomicBlock, type BBox, type BlockType } from "@examslice/core";
+import {
+  type AtomicBlock,
+  type BBox,
+  type BlockType,
+  bboxIou,
+  clampBbox,
+  validatePageSize,
+} from "@examslice/core";
 
 /**
  * Exact 20-class label table from `PP-DocLayout_plus-L/inference.yml`.

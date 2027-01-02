@@ -10,6 +10,14 @@ export interface ModelCache {
 export class MemoryModelCache implements ModelCache {
   private readonly store = new Map<string, Uint8Array>();
 
+  private usedBytes = 0;
+
+  constructor(private readonly maxBytes = Infinity) {
+    if (maxBytes !== Infinity && (!Number.isSafeInteger(maxBytes) || maxBytes <= 0)) {
+      throw new RangeError("Invalid model cache size");
+    }
+  }
+
   async get(key: string): Promise<Uint8Array | null> {
     const stored = this.store.get(key);
     // Hand out a copy so a caller mutating the returned bytes (or the array
@@ -18,10 +26,21 @@ export class MemoryModelCache implements ModelCache {
   }
 
   async set(key: string, data: Uint8Array): Promise<void> {
+    this.remove(key);
+    if (data.byteLength > this.maxBytes || data.byteLength === 0) return;
+    while (this.usedBytes + data.byteLength > this.maxBytes) {
+      this.remove(this.store.keys().next().value!);
+    }
     this.store.set(key, new Uint8Array(data));
+    this.usedBytes += data.byteLength;
   }
 
   async delete(key: string): Promise<void> {
+    this.remove(key);
+  }
+
+  private remove(key: string) {
+    this.usedBytes -= this.store.get(key)?.byteLength ?? 0;
     this.store.delete(key);
   }
 }
@@ -32,62 +51,77 @@ export class MemoryModelCache implements ModelCache {
 export class OpfsModelCache implements ModelCache {
   private readonly dirName: string;
   private unavailable = false;
+  private readonly memory = new MemoryModelCache(256 * 1024 * 1024);
+
+  private disableStorage(): void {
+    if (!this.unavailable) console.warn("ExamSlice OPFS unavailable, using in-memory cache");
+    this.unavailable = true;
+  }
 
   constructor(dirName = "examslice-models") {
     this.dirName = dirName;
   }
 
   private async getDir(): Promise<FileSystemDirectoryHandle | null> {
-    if (this.unavailable || typeof navigator === "undefined" || !navigator.storage?.getDirectory) {
-      return null;
-    }
+    if (this.unavailable || typeof navigator === "undefined") return null;
     try {
+      if (!navigator.storage?.getDirectory) return null;
       const root = await navigator.storage.getDirectory();
       return await root.getDirectoryHandle(this.dirName, { create: true });
     } catch {
-      if (!this.unavailable) console.warn("ExamSlice OPFS unavailable, continuing without persistence");
-      this.unavailable = true;
+      this.disableStorage();
       return null;
     }
   }
 
   async get(key: string): Promise<Uint8Array | null> {
     const dir = await this.getDir();
-    if (!dir) return null;
+    if (!dir) return this.memory.get(key);
     try {
       const handle = await dir.getFileHandle(key);
       const file = await handle.getFile();
       return new Uint8Array(await file.arrayBuffer());
-    } catch {
-      return null;
+    } catch (error) {
+      if (error instanceof Error && ["SecurityError", "NotAllowedError"].includes(error.name)) {
+        this.disableStorage();
+      }
+      return this.memory.get(key);
     }
   }
 
   async set(key: string, data: Uint8Array): Promise<void> {
     const dir = await this.getDir();
-    if (!dir) return;
-    const handle = await dir.getFileHandle(key, { create: true });
-    const writable = await handle.createWritable();
-    const copy = new Uint8Array(data.byteLength);
-    copy.set(data);
+    if (!dir) return this.memory.set(key, data);
     try {
-      await writable.write(copy);
-      await writable.close();
-    } catch (error) {
-      // Abort so a failed or interrupted write does not commit a truncated
-      // file under the final cache key.
-      await writable.abort().catch(() => undefined);
-      throw error;
+      const handle = await dir.getFileHandle(key, { create: true });
+      const writable = await handle.createWritable();
+      const copy = new Uint8Array(data.byteLength);
+      copy.set(data);
+      try {
+        await writable.write(copy);
+        await writable.close();
+      } catch (error) {
+        // Abort so a failed or interrupted write does not commit a truncated
+        // file under the final cache key.
+        await writable.abort().catch(() => undefined);
+        throw error;
+      }
+    } catch {
+      this.disableStorage();
+      await this.memory.set(key, data);
     }
   }
 
   async delete(key: string): Promise<void> {
     const dir = await this.getDir();
+    await this.memory.delete(key);
     if (!dir) return;
     try {
       await dir.removeEntry(key);
-    } catch {
-      // Ignore missing entry
+    } catch (error) {
+      if (error instanceof Error && ["SecurityError", "NotAllowedError"].includes(error.name)) {
+        this.disableStorage();
+      }
     }
   }
 }

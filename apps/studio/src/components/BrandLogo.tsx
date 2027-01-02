@@ -72,15 +72,7 @@ export function BrandLogo({ size = 28, className }: BrandLogoProps) {
         fill="#ffffff"
         fillOpacity="0.88"
       />
-      <rect
-        x="21.4"
-        y="19.2"
-        width="5.6"
-        height="8.6"
-        rx="1.8"
-        fill="#5eead4"
-        fillOpacity="0.95"
-      />
+      <rect x="21.4" y="19.2" width="5.6" height="8.6" rx="1.8" fill="#5eead4" fillOpacity="0.95" />
       {/* Tiny corner nesting bracket */}
       <circle cx="24.2" cy="23.5" r="1.2" fill="#0f172a" fillOpacity="0.55" />
     </svg>

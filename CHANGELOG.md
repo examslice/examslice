@@ -5,6 +5,32 @@ All notable changes to **ExamSlice** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2027-01-02
+
+### Milestone Summary
+Major stability, security, and framework-SDK hardening release resolving **58 findings (1 P0, 21 P1, 36 P2)** from a full-repository dual-track adversarial audit, expanding automated test coverage from 105 to **310 passing tests** with strict TypeScript checking across both `src/` and `test/` in all 7 workspace packages.
+
+### Fixed & Hardened
+- **Framework SDK Lifecycle & Security (`@examslice/react`, `@examslice/vue`, `@examslice/elements`)**:
+  - **P0 Data Boundary Fix**: Bound React `useExamSlicer` operations to committed config & runtime generation so switching from `pro`/VLM to `local` immediately retires the stale runtime and never dispatches pages to the old cloud endpoint.
+  - **Cancellation, Reset & Disposal Integrity**: Added centralized operation admission, cooperative `AbortSignal` forwarding into `sliceImage()`/`sliceBlocks()`, post-cancel/dispose `onProgress` gating, generation-guarded `dispose()`, and synchronous abort on `reset()` so stale pages can never resurrect.
+  - **React & Vue SSR / Reactivity Safety**: Separated React `autoInit` effect from unmount cleanup (toggling `autoInit` no longer disposes a live runtime); deferred Vue `autoInit` to `onMounted` for safe SSR (`renderToString`); consolidated Vue reactive state into an atomic `shallowRef` snapshot to prevent sync-watcher tearing.
+  - **Safe Tree Editing**: Replaced throwing edit updaters with pure non-throwing validation so invalid `boxIndex`, bbox coordinates, or invalid merges never crash React reconciliation, and kept `result.nodes` synchronized atomically alongside `nodes` (plus optional dimensions on `setNodes`).
+  - **Canvas Interaction, Accessibility & Elements Shadow DOM**: Added initiating `pointerId` tracking, primary-button filtering, `lostpointercapture`/mode/page/disconnect cleanup, final `pointerup` coordinate commit, top-most resize handle SVG layer, and keyboard focus/selection (`Enter`/`Space`/`Escape`). Fixed `<exam-slice-canvas>` in-place keyed SVG patching (no DOM wipe on controlled hover), pre-upgrade own-property replay (`_upgradeProperty`), scalar attribute reflection, and alias registration subclassing.
+  - **Hardened `decodeImageToRgba()`**: Added strict dimension/byteLength/detached-buffer validation, rejected non-8-bit `ImageData` (`rgba-float16`), added realm-safe checks, raced `createImageBitmap` against `AbortSignal` with single-close cleanup, handled detached lazy images, and added scratch-2D rasterization fallback for non-2D `HTMLCanvasElement` inputs.
+  - **Examples & READMEs**: Fixed A→B page/box overlay mismatch, eliminated unhandled promise rejections, fixed React StrictMode `URL.createObjectURL` leaks, and made the zero-build Elements HTML starter directly runnable.
+- **Core Engine & WebGPU Runtime (`@examslice/core`, `@examslice/webgpu`, `examslice`)**:
+  - **Shared Cold-Start Cancellation Isolation**: Gave shared `initModels()` its own internal `AbortController` with independent per-caller subscribers so aborting caller A never cancels caller B; underlying download aborts only when the final subscriber cancels or `dispose()` runs.
+  - **Browser Compatibility**: Added `combineAbortSignals()` fallback when `AbortSignal.any` is unavailable, transparent RGBA white-background compositing in `image.ts`, and automatic `MemoryModelCache` fallback when OPFS `getDirectory()` is denied.
+  - **Multi-Column Merge & Hierarchy Validation**: Updated `mergeNodes()` to preserve multi-column fragments instead of collapsing into a single giant union box, deduplicate by source block identity instead of raw text string, and reject invalid cross-depth/parent-child merges (plus new exported `canMergeNodes()` helper).
+  - **Remote & Loader Hardening**: Added pre-headers abortable timeout racing and non-OK body cancellation for Pro/VLM `fetchFn`, non-secret query revision hashing in `ModelLoader` cache keys, page-level Pro bounds/`sharedRefIds`/duplicate-block validation, and observable `enableHeuristicGuardrails` propagation + local `enableDeskew` warning.
+- **Studio Web App, GEO/SEO & Release Engineering (`apps/studio`, `.github/workflows`)**:
+  - Persisted visible header/footer locale switches to `examslice_locale` without breaking native new-tab link behavior, tightened crawler token matching & query precedence, and normalized active route highlights for `/en` and `/zh-CN/*` aliases.
+  - Switched PDF rendering to paired `pdfjs-dist/legacy` main + worker builds for broad Chrome 119+/Safari/Firefox compatibility.
+  - Shared one pure `seo-schema.ts` `@graph` builder (`SoftwareApplication` + `SoftwareSourceCode` + `WebPage` + Docs-only `FAQPage`) with safe JSON-LD `\u003c` escaping across static build and client navigation so the browser never erases structured data.
+  - Hardened Playground with white canvas compositing, edge-clamped move deltas (zero box shrinking), Pointer Events touch dragging, Ctrl-deselect guard, abortable image decoding, distinct empty-result vs never-run UI, visible warnings, deep-link hash sync (`/docs#faq`, `/compare#contact`), 320px Docs responsiveness, and localized accessible labels.
+  - Added `.github/workflows/verify-release.mjs` for 6-package lockstep/metadata/archive verification and explicit `--tag` (`latest` vs `next`) npm channel handling in `release.yml`.
+
 ## [0.1.10] - 2027-01-02
 
 ### Fixed

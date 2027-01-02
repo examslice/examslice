@@ -1,8 +1,14 @@
 import {
-  isValidBbox, validatePageSize, type AtomicBlock, type BBox, type PageSliceResult, type QuestionNode,
+  type AtomicBlock,
+  type BBox,
+  flattenNodes,
+  isValidBbox,
+  type PageSliceResult,
+  type QuestionNode,
+  validatePageSize,
 } from "@examslice/core";
 import { GROUPER_BLOCK_TYPES } from "./grouper.js";
-import { readBoundedJson } from "./response.js";
+import { postBoundedJson } from "./response.js";
 
 export interface ProCloudConfig {
   /**
@@ -40,25 +46,44 @@ function box(value: unknown): value is BBox {
 }
 
 function validBlock(value: unknown): value is AtomicBlock {
-  return record(value) && typeof value.id === "string" && !!value.id.trim() &&
+  return (
+    record(value) &&
+    typeof value.id === "string" &&
+    !!value.id.trim() &&
     GROUPER_BLOCK_TYPES.some((type) => type === value.blockType) &&
-    typeof value.text === "string" && Number.isFinite(value.confidence) && box(value.bbox) &&
+    typeof value.text === "string" &&
+    Number.isFinite(value.confidence) &&
+    box(value.bbox) &&
     (value.columnIndex === undefined || Number.isInteger(value.columnIndex)) &&
-    (value.readingOrder === undefined || Number.isInteger(value.readingOrder));
+    (value.readingOrder === undefined || Number.isInteger(value.readingOrder))
+  );
 }
 
 function validNodes(value: unknown, seen = new Set<string>(), depth = 0): value is QuestionNode[] {
-  return depth <= 32 && Array.isArray(value) && value.every((node: unknown) => {
-    if (!record(node) || typeof node.id !== "string" || !node.id.trim() || seen.has(node.id)) return false;
-    seen.add(node.id);
-    return (node.nodeType === "section" || node.nodeType === "material" ||
-            node.nodeType === "question" || node.nodeType === "sub_question") &&
-      typeof node.label === "string" && typeof node.text === "string" &&
-      strings(node.blockIds) && strings(node.sharedRefIds) &&
-      Array.isArray(node.bboxes) && node.bboxes.every(box) &&
-      Array.isArray(node.figureBboxes) && node.figureBboxes.every(box) &&
-      validNodes(node.children, seen, depth + 1);
-  });
+  return (
+    depth <= 32 &&
+    Array.isArray(value) &&
+    value.every((node: unknown) => {
+      if (!record(node) || typeof node.id !== "string" || !node.id.trim() || seen.has(node.id))
+        return false;
+      seen.add(node.id);
+      return (
+        (node.nodeType === "section" ||
+          node.nodeType === "material" ||
+          node.nodeType === "question" ||
+          node.nodeType === "sub_question") &&
+        typeof node.label === "string" &&
+        typeof node.text === "string" &&
+        strings(node.blockIds) &&
+        strings(node.sharedRefIds) &&
+        Array.isArray(node.bboxes) &&
+        node.bboxes.every(box) &&
+        Array.isArray(node.figureBboxes) &&
+        node.figureBboxes.every(box) &&
+        validNodes(node.children, seen, depth + 1)
+      );
+    })
+  );
 }
 
 /**
@@ -75,20 +100,17 @@ export class ProCloudClient {
     this.fetchFn = fetchFn ?? globalThis.fetch.bind(globalThis);
   }
 
-  async sliceImage(payload: ProSliceImagePayload): Promise<PageSliceResult> {
+  async sliceImage(payload: ProSliceImagePayload, signal?: AbortSignal): Promise<PageSliceResult> {
     if (!isProCloudConfigured(this.config)) {
       throw new Error("ExamSlice Pro Cloud mode requires a non-empty `pro.apiKey`");
     }
 
     const base = (this.config.endpointUrl ?? DEFAULT_PRO_ENDPOINT).replace(/\/+$/, "");
     const url = `${base}/api/v1/splits/slice-image`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.config.timeoutMs ?? 90000);
-
-    try {
-      const resp = await this.fetchFn(url, {
-        method: "POST",
-        signal: controller.signal,
+    const envelope = await postBoundedJson(
+      this.fetchFn,
+      url,
+      {
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${this.config.apiKey.trim()}`,
@@ -97,35 +119,80 @@ export class ProCloudClient {
           imageBase64: payload.imageBase64,
           mimeType: payload.mimeType,
         }),
-      });
-
-      if (!resp.ok) {
-        throw new Error(`ExamSlice Pro Cloud request failed (${resp.status} ${resp.statusText})`);
-      }
-
-      const envelope = await readBoundedJson(resp, controller.signal, this.config.maxResponseBytes);
-      if (!record(envelope) || envelope.code !== 0 || !record(envelope.data)) {
-        throw new Error("Invalid ExamSlice Pro Cloud response envelope");
-      }
-      const {
-        imageWidth = payload.imageWidth, imageHeight = payload.imageHeight,
-        nodes, atomicBlocks = [], ignoredBlockIds = [], stageTimings = [], warnings = [],
-      } = envelope.data;
-      if (typeof imageWidth !== "number" || typeof imageHeight !== "number" ||
-          !validNodes(nodes) || !Array.isArray(atomicBlocks) || !atomicBlocks.every(validBlock) ||
-          !strings(ignoredBlockIds) || !strings(warnings) || !Array.isArray(stageTimings) ||
-          !stageTimings.every((t) => record(t) && typeof t.stage === "string" &&
-            typeof t.durationMs === "number" && Number.isFinite(t.durationMs) && t.durationMs >= 0)) {
-        throw new Error("Invalid ExamSlice Pro Cloud page data");
-      }
-      validatePageSize(imageWidth, imageHeight);
-      return {
-        schemaVersion: "0.1.0",
-        imageWidth, imageHeight, backendUsed: "webgpu",
-        atomicBlocks, ignoredBlockIds, nodes, stageTimings, warnings,
-      };
-    } finally {
-      clearTimeout(timer);
+      },
+      {
+        service: "ExamSlice Pro Cloud",
+        signal,
+        timeoutMs: this.config.timeoutMs ?? 90_000,
+        maxResponseBytes: this.config.maxResponseBytes,
+      },
+    );
+    if (!record(envelope) || envelope.code !== 0 || !record(envelope.data)) {
+      throw new Error("Invalid ExamSlice Pro Cloud response envelope");
     }
+    const {
+      imageWidth = payload.imageWidth,
+      imageHeight = payload.imageHeight,
+      nodes,
+      atomicBlocks = [],
+      ignoredBlockIds = [],
+      stageTimings = [],
+      warnings = [],
+    } = envelope.data;
+    if (
+      typeof imageWidth !== "number" ||
+      typeof imageHeight !== "number" ||
+      !validNodes(nodes) ||
+      !Array.isArray(atomicBlocks) ||
+      !atomicBlocks.every(validBlock) ||
+      !strings(ignoredBlockIds) ||
+      !strings(warnings) ||
+      !Array.isArray(stageTimings) ||
+      !stageTimings.every(
+        (t) =>
+          record(t) &&
+          typeof t.stage === "string" &&
+          typeof t.durationMs === "number" &&
+          Number.isFinite(t.durationMs) &&
+          t.durationMs >= 0,
+      )
+    ) {
+      throw new Error("Invalid ExamSlice Pro Cloud page data");
+    }
+    validatePageSize(imageWidth, imageHeight);
+    const inBounds = ([x1, y1, x2, y2]: BBox) =>
+      x1 >= 0 && y1 >= 0 && x2 <= imageWidth && y2 <= imageHeight;
+    const blockIds = new Set(atomicBlocks.map((block) => block.id));
+    if (
+      blockIds.size !== atomicBlocks.length ||
+      atomicBlocks.some((block) => !inBounds(block.bbox))
+    ) {
+      throw new Error("Invalid ExamSlice Pro Cloud atomic block bounds or duplicate ID");
+    }
+    const all = flattenNodes(nodes);
+    const nodeIds = new Set(all.map((node) => node.id));
+    const ignored = new Set(ignoredBlockIds);
+    for (const node of all) {
+      if (!node.bboxes.every(inBounds) || !node.figureBboxes.every(inBounds)) {
+        throw new Error("ExamSlice Pro Cloud bounding box outside page");
+      }
+      if (node.sharedRefIds.some((id) => id === node.id || !nodeIds.has(id))) {
+        throw new Error("Invalid ExamSlice Pro Cloud shared reference");
+      }
+      if (envelope.data.atomicBlocks !== undefined && node.blockIds.some((id) => ignored.has(id))) {
+        throw new Error("ExamSlice Pro Cloud block is both ignored and assigned");
+      }
+    }
+    return {
+      schemaVersion: "0.1.0",
+      imageWidth,
+      imageHeight,
+      backendUsed: "webgpu",
+      atomicBlocks,
+      ignoredBlockIds,
+      nodes,
+      stageTimings,
+      warnings,
+    };
   }
 }

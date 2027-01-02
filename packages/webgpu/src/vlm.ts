@@ -1,12 +1,12 @@
-import { readBoundedJson } from "./response.js";
 import {
-  buildPerColumnBboxes,
-  flattenNodes,
   type AtomicBlock,
   type BBox,
+  buildPerColumnBboxes,
+  flattenNodes,
   type QuestionNode,
   type QuestionNodeType,
 } from "@examslice/core";
+import { postBoundedJson } from "./response.js";
 
 export interface ByokVlmConfig {
   baseUrl: string;
@@ -30,7 +30,7 @@ export interface VlmRefineResult {
 }
 
 export interface VlmRefiner {
-  refine(input: VlmRefineInput): Promise<VlmRefineResult>;
+  refine(input: VlmRefineInput, signal?: AbortSignal): Promise<VlmRefineResult>;
 }
 
 const GENERIC_BYOK_SYSTEM_PROMPT = [
@@ -56,8 +56,11 @@ function nodeType(raw: unknown): QuestionNodeType {
 }
 
 function ids(raw: unknown): string[] {
-  if (!Array.isArray(raw) || !raw.every((id) => typeof id === "string" && id.trim()) ||
-      new Set(raw).size !== raw.length) {
+  if (
+    !Array.isArray(raw) ||
+    !raw.every((id) => typeof id === "string" && id.trim()) ||
+    new Set(raw).size !== raw.length
+  ) {
     throw new Error("Invalid or repeated VLM IDs");
   }
   return raw;
@@ -99,18 +102,26 @@ export function materializeVlmNodes(
   const ignoredBlockIds = ids(payload.ignoredBlockIds === undefined ? [] : payload.ignoredBlockIds);
   for (const id of ignoredBlockIds) {
     const block = remaining.get(id);
-    if (!block || content.has(id) ||
-        (!allowedIgnored.has(id) && block.blockType !== "header" && block.blockType !== "footer")) {
+    if (
+      !block ||
+      content.has(id) ||
+      (!allowedIgnored.has(id) && block.blockType !== "header" && block.blockType !== "footer")
+    ) {
       throw new Error("Invalid ignored VLM block");
     }
     remaining.delete(id);
   }
   if (!Array.isArray(payload.nodes) || !payload.nodes.length) throw new Error("Missing VLM nodes");
   for (const raw of payload.nodes) {
-    if (!raw || typeof raw !== "object" || typeof raw.id !== "string" ||
-        !raw.id.trim() || nodeIds.has(raw.id.trim()) ||
-        (raw.label !== undefined && typeof raw.label !== "string") ||
-        (raw.children !== undefined && (!Array.isArray(raw.children) || raw.children.length))) {
+    if (
+      !raw ||
+      typeof raw !== "object" ||
+      typeof raw.id !== "string" ||
+      !raw.id.trim() ||
+      nodeIds.has(raw.id.trim()) ||
+      (raw.label !== undefined && typeof raw.label !== "string") ||
+      (raw.children !== undefined && (!Array.isArray(raw.children) || raw.children.length))
+    ) {
       throw new Error("Invalid or repeated VLM node");
     }
     const id = raw.id.trim();
@@ -132,7 +143,10 @@ export function materializeVlmNodes(
       sharedRefIds: ids(raw.sharedRefIds === undefined ? [] : raw.sharedRefIds),
       bboxes: buildPerColumnBboxes(blocks),
       figureBboxes,
-      text: blocks.map((b) => b.text.trim()).filter(Boolean).join("\n"),
+      text: blocks
+        .map((b) => b.text.trim())
+        .filter(Boolean)
+        .join("\n"),
       children: [],
     });
   }
@@ -158,7 +172,7 @@ export class OpenAiCompatibleVlmRefiner implements VlmRefiner {
     this.fetchFn = fetchFn ?? globalThis.fetch.bind(globalThis);
   }
 
-  async refine(input: VlmRefineInput): Promise<VlmRefineResult> {
+  async refine(input: VlmRefineInput, signal?: AbortSignal): Promise<VlmRefineResult> {
     const endpoint = `${this.config.baseUrl.replace(/\/+$/, "")}/chat/completions`;
     const blockSummary = input.atomicBlocks
       .map((b) => {
@@ -185,16 +199,14 @@ export class OpenAiCompatibleVlmRefiner implements VlmRefiner {
       "Content-Type": "application/json",
     };
     if (this.config.apiKey?.trim()) {
-      headers["Authorization"] = `Bearer ${this.config.apiKey.trim()}`;
+      headers.Authorization = `Bearer ${this.config.apiKey.trim()}`;
     }
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.config.timeoutMs ?? 60000);
-    try {
-      const resp = await this.fetchFn(endpoint, {
-        method: "POST",
+    const data = (await postBoundedJson(
+      this.fetchFn,
+      endpoint,
+      {
         headers,
-        signal: controller.signal,
         body: JSON.stringify({
           model: this.config.model,
           temperature: 0,
@@ -204,28 +216,31 @@ export class OpenAiCompatibleVlmRefiner implements VlmRefiner {
             { role: "user", content: userContent },
           ],
         }),
-      });
-      if (!resp.ok) {
-        throw new Error(`BYOK VLM request failed (${resp.status} ${resp.statusText})`);
-      }
-      const data = (await readBoundedJson(resp, controller.signal, this.config.maxResponseBytes)) as {
-        choices?: Array<{ message?: { content?: string } }>;
-      };
-      const content = data?.choices?.[0]?.message?.content;
-      if (typeof content !== "string" || !content) {
-        throw new Error("BYOK VLM returned an empty message content");
-      }
-      const parsed = extractJsonObjectFromText(content);
-      const { nodes, ignoredBlockIds } = materializeVlmNodes(
-        parsed, input.atomicBlocks, input.draftNodes, input.draftIgnoredBlockIds,
-      );
-      return {
-        nodes,
-        ignoredBlockIds,
-        modelUsed: this.config.model,
-      };
-    } finally {
-      clearTimeout(timer);
+      },
+      {
+        service: "BYOK VLM",
+        signal,
+        timeoutMs: this.config.timeoutMs ?? 60_000,
+        maxResponseBytes: this.config.maxResponseBytes,
+      },
+    )) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const content = data?.choices?.[0]?.message?.content;
+    if (typeof content !== "string" || !content) {
+      throw new Error("BYOK VLM returned an empty message content");
     }
+    const parsed = extractJsonObjectFromText(content);
+    const { nodes, ignoredBlockIds } = materializeVlmNodes(
+      parsed,
+      input.atomicBlocks,
+      input.draftNodes,
+      input.draftIgnoredBlockIds,
+    );
+    return {
+      nodes,
+      ignoredBlockIds,
+      modelUsed: this.config.model,
+    };
   }
 }

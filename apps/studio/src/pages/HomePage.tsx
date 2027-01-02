@@ -1,6 +1,6 @@
+import { ArrowRight, BookOpen, Cpu, GitBranch, Layers, Lock, Sparkles, Zap } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowRight, BookOpen, Cpu, GitBranch, Layers, Lock, Sparkles, Zap } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -187,7 +187,9 @@ export function HomePage() {
                     }
                   />
                 </Suspense>
-              ) : plainCode}
+              ) : (
+                plainCode
+              )}
             </div>
           </div>
         </div>

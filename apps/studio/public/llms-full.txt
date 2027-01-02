@@ -4,7 +4,7 @@
 
 - Official Website: https://examslice.cc/ (Chinese default with automatic browser-language routing to https://examslice.cc/en/ for non-Chinese visitors)
 - GitHub Repository: https://github.com/examslice/examslice
-- Latest Release: v0.1.10 (Apache-2.0)
+- Latest Release: v0.2.0 (Apache-2.0)
 - Model Weights (Hugging Face): https://huggingface.co/examslice/examslice-models
 - Model Weights (ModelScope CN): https://www.modelscope.cn/models/neatfold/examslice-models
 - Engineering Contact: ooxpage@gmail.com
@@ -13,7 +13,7 @@
 
 ## 1. Core Architecture & Model Pipeline
 
-ExamSlice executes a 4-stage on-device ONNX pipeline via `onnxruntime-web` inside a browser Web Worker. All weights are SHA-256 verified on download and cached persistently in local browser OPFS (Origin Private File System), with graceful fallback to in-memory caching when storage is restricted.
+Studio runs its local ONNX pipeline in a dedicated Web Worker. Direct calls to createExamSlicer run on the caller's thread. To move work off the main thread, explicitly create a module Worker that imports examslice/worker (https://examslice.cc/en/docs#worker). First use normally downloads ORT WASM and ONNX weights. Verified weights can persist in browser OPFS. In-memory fallback when storage is denied lasts only for the current session and reloads may require downloads.
 
 1. **Layout Detection**: `pp_doclayout_plus_l_fp16.onnx` (62.44 MB) detects text blocks, titles, formulas, tables, figures, headers, and footers.
 2. **Line Detection & Cue OCR**: `pp_ocr_v5_det_fp16.onnx` (42.13 MB) + `pp_ocr_v5_rec_fp16.onnx` (40.39 MB) + `pp_ocr_v5_dict.txt` (72 KB) extracts question-number cues and splits merged multi-question blocks (`enableAntiMergeSplit`).
@@ -21,7 +21,7 @@ ExamSlice executes a 4-stage on-device ONNX pipeline via `onnxruntime-web` insid
 4. **Structured Hierarchy Decoding**: Emits `QuestionNode[]` (`section -> material / question -> sub_question`) with multi-segment cross-column `bboxes` and linked `figureBboxes`.
 
 ### Runtime Backends
-- **WebGPU (default when available)**: ~1.1–1.6 seconds per page on desktop GPUs (Chrome/Edge 113+).
+- **WebGPU (default when available)**: ~1.1–1.6 seconds per page on desktop GPUs with WebGPU support.
 - **Pure CPU WebAssembly (`wasm`)**: automatic transparent fallback when WebGPU is unavailable or an operator fails; supports multi-threaded WASM SIMD (`wasmNumThreads`) when `COOP`/`COEP` headers are set.
 
 ---
@@ -30,12 +30,12 @@ ExamSlice executes a 4-stage on-device ONNX pipeline via `onnxruntime-web` insid
 
 | Package | Version | Purpose |
 | :--- | :--- | :--- |
-| `examslice` | 0.1.10 | Unified browser SDK (`createExamSlicer`, `examslice/worker`, re-exports `@examslice/core` & `@examslice/webgpu`) |
-| `@examslice/react` | 0.1.10 | React 18/19 `useExamSlicer()` hook + zero-CSS interactive `<ExamSliceCanvas />` |
-| `@examslice/vue` | 0.1.10 | Vue 3 `useExamSlicer()` composable + zero-CSS interactive `<ExamSliceCanvas />` |
-| `@examslice/elements` | 0.1.10 | Zero-framework Web Component (`<exam-slice-canvas>`) & `ExamSliceController` (Vanilla HTML / Svelte / Angular / Solid) |
-| `@examslice/core` | 0.1.10 | Zero-dependency geometry, Recursive XY-Cut, anti-merge & immutable tree editors |
-| `@examslice/webgpu` | 0.1.10 | `onnxruntime-web` WebGPU/WASM runtime, OPFS cache, SHA-256 loader & BYOK VLM adapter |
+| `examslice` | 0.2.0 | Unified browser SDK (`createExamSlicer`, `examslice/worker`, re-exports `@examslice/core` & `@examslice/webgpu`) |
+| `@examslice/react` | 0.2.0 | React 18/19 `useExamSlicer()` hook + zero-CSS interactive `<ExamSliceCanvas />` |
+| `@examslice/vue` | 0.2.0 | Vue 3 `useExamSlicer()` composable + zero-CSS interactive `<ExamSliceCanvas />` |
+| `@examslice/elements` | 0.2.0 | Zero-framework Web Component (`<exam-slice-canvas>`) & `ExamSliceController` (Vanilla HTML / Svelte / Angular / Solid) |
+| `@examslice/core` | 0.2.0 | Zero-dependency geometry, Recursive XY-Cut, anti-merge & immutable tree editors |
+| `@examslice/webgpu` | 0.2.0 | `onnxruntime-web` WebGPU/WASM runtime, OPFS cache, SHA-256 loader & BYOK VLM adapter |
 
 ### Quick Start — React (`@examslice/react`)
 
@@ -44,24 +44,49 @@ npm install @examslice/react
 ```
 
 ```tsx
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ExamSliceCanvas, useExamSlicer } from "@examslice/react";
 
 export function ExamSplitter() {
-  const { status, nodes, result, slice, updateNodeBox, mergeNodes, deleteNode } = useExamSlicer({
-    config: { mirror: "huggingface", preferredBackend: "auto" }, // use "modelscope" in China
+  const { status, nodes, result, slice, updateNodeBox } = useExamSlicer({
+    config: { mirror: "modelscope", preferredBackend: "auto" },
   });
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
+  const generation = useRef(0);
+  const url = useRef<string | null>(null);
+  useEffect(() => () => {
+    ++generation.current;
+    if (url.current) URL.revokeObjectURL(url.current);
+    url.current = null;
+  }, []);
+
   async function onUpload(file: File) {
-    setImageUrl(URL.createObjectURL(file));
-    await slice(file, { enableAntiMergeSplit: true, enableNeuralGrouper: true });
+    const id = ++generation.current;
+    if (url.current) URL.revokeObjectURL(url.current);
+    url.current = null;
+    setImageUrl(null);
+    setSelectedIds([]);
+    try {
+      await slice(file);
+      if (id !== generation.current) return;
+      url.current = URL.createObjectURL(file);
+      setImageUrl(url.current);
+    } catch (error) {
+      if (id === generation.current && !(error instanceof Error && error.name === "AbortError")) {
+        console.error(error);
+      }
+    }
   }
 
   return (
     <>
-      <input type="file" accept="image/*" onChange={(e) => e.target.files?.[0] && void onUpload(e.target.files[0])} />
+      <input type="file" accept="image/*" onChange={(e) => {
+        const file = e.target.files?.[0];
+        e.target.value = "";
+        if (file) void onUpload(file);
+      }} />
       <p>Status: {status}</p>
       {imageUrl && result && (
         <ExamSliceCanvas
@@ -71,11 +96,7 @@ export function ExamSplitter() {
           nodes={nodes}
           selectedIds={selectedIds}
           editable
-          onSelect={(id, { multi }) =>
-            setSelectedIds((prev) =>
-              multi ? (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]) : [id],
-            )
-          }
+          onSelect={(id) => setSelectedIds([id])}
           onUpdateBbox={updateNodeBox}
         />
       )}
@@ -92,25 +113,45 @@ npm install @examslice/vue
 
 ```vue
 <script setup lang="ts">
-import { ref } from "vue";
+import { onScopeDispose, ref } from "vue";
 import { ExamSliceCanvas, useExamSlicer } from "@examslice/vue";
 
 const { status, nodes, result, slice, updateNodeBox } = useExamSlicer({
-  config: { mirror: "huggingface", preferredBackend: "auto" },
+  config: { mirror: "modelscope", preferredBackend: "auto" },
 });
 const imageUrl = ref<string | null>(null);
 const selectedIds = ref<string[]>([]);
 
+let generation = 0;
+function clear() {
+  ++generation;
+  if (imageUrl.value) URL.revokeObjectURL(imageUrl.value);
+  imageUrl.value = null;
+  selectedIds.value = [];
+}
+onScopeDispose(clear);
+
 async function onUpload(e: Event) {
-  const file = (e.target as HTMLInputElement).files?.[0];
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
   if (!file) return;
-  imageUrl.value = URL.createObjectURL(file);
-  await slice(file);
+  input.value = "";
+  clear();
+  const id = generation;
+  try {
+    await slice(file);
+    if (id === generation) imageUrl.value = URL.createObjectURL(file);
+  } catch (error) {
+    if (id === generation && !(error instanceof Error && error.name === "AbortError")) {
+      console.error(error);
+    }
+  }
 }
 </script>
 
 <template>
   <input type="file" accept="image/*" @change="onUpload" />
+  <p>Status: {{ status }}</p>
   <ExamSliceCanvas
     v-if="imageUrl && result"
     :image-src="imageUrl"
@@ -125,7 +166,80 @@ async function onUpload(e: Event) {
 </template>
 ```
 
-### Quick Start — Vanilla TypeScript & Web Worker (`examslice`)
+### Zero-build HTML with ES modules
+
+Serve this index.html on localhost or HTTPS. The pinned CDN modules require network access.
+
+```html
+<!doctype html>
+<meta charset="utf-8">
+<title>ExamSlice</title>
+<input id="file" type="file" accept="image/*">
+<output id="status"></output>
+<exam-slice-canvas id="canvas" editable></exam-slice-canvas>
+
+<script type="module">
+  import "https://esm.sh/@examslice/elements@0.2.0/define";
+  import { ExamSliceController } from "https://esm.sh/@examslice/elements@0.2.0";
+
+  const slicer = new ExamSliceController({
+    config: { mirror: "huggingface", preferredBackend: "auto" },
+  });
+  const canvas = document.getElementById("canvas");
+  const picker = document.getElementById("file");
+  const status = document.getElementById("status");
+  let generation = 0;
+  let url = "";
+
+  function clear() {
+    canvas.nodes = [];
+    canvas.selectedIds = [];
+    canvas.imageSrc = "";
+    if (url) URL.revokeObjectURL(url);
+    url = "";
+  }
+
+  const unsubscribe = slicer.subscribe(({ nodes }) => {
+    if (url) canvas.nodes = nodes;
+  });
+  canvas.addEventListener("examslice-update-bbox", ({ detail }) => {
+    slicer.updateNodeBox(detail.nodeId, detail.bbox, detail.boxIndex);
+  });
+  picker.onchange = async () => {
+    const file = picker.files[0];
+    if (!file) return;
+    picker.value = "";
+    const id = ++generation;
+    clear();
+    status.textContent = "Processing…";
+    try {
+      const result = await slicer.slice(file);
+      if (id !== generation) return;
+      url = URL.createObjectURL(file);
+      canvas.imageWidth = result.imageWidth;
+      canvas.imageHeight = result.imageHeight;
+      canvas.imageSrc = url;
+      canvas.nodes = result.nodes;
+      status.textContent = "Ready";
+    } catch (error) {
+      if (id !== generation) return;
+      clear();
+      status.textContent = error.name === "AbortError" ? "Cancelled" : String(error);
+    }
+  };
+
+  window.addEventListener("pagehide", (event) => {
+    if (event.persisted) return;
+    ++generation;
+    picker.onchange = null;
+    unsubscribe();
+    clear();
+    slicer.dispose().catch(console.error);
+  });
+</script>
+```
+
+### Quick Start — Vanilla TypeScript on the calling thread (`examslice`)
 
 ```bash
 npm install examslice
@@ -134,16 +248,67 @@ npm install examslice
 ```ts
 import { createExamSlicer } from "examslice";
 
-const slicer = createExamSlicer({
-  mode: "local",
-  mirror: "huggingface", // or "modelscope" / custom `modelBaseUrl`
-  preferredBackend: "auto",
-});
+export async function splitPage(imageData: ImageData) {
+  const slicer = createExamSlicer({
+    mode: "local",
+    mirror: "huggingface", // or "modelscope"
+    preferredBackend: "auto",
+  });
+  try {
+    return await slicer.sliceImage(imageData, {
+      enableAntiMergeSplit: true,
+      enableNeuralGrouper: true,
+      onProgress: (ev) => console.log(ev.stage, ev.message),
+    });
+  } finally {
+    await slicer.dispose();
+  }
+}
+```
 
-const result = await slicer.sliceImage(imageData, {
-  enableAntiMergeSplit: true,
-  enableNeuralGrouper: true,
-});
+### Editing
+
+```ts
+import {
+  addManualQuestionNode,
+  deleteQuestionNode,
+  mergeQuestionNodes,
+  updateNodeBbox,
+  type QuestionNode,
+} from "examslice";
+
+// Q3 and Q4 are sibling questions on this page.
+export function edit(nodes: QuestionNode[], pageW: number, pageH: number) {
+  let next = updateNodeBbox(nodes, "Q3", [100, 200, 620, 480], pageW, pageH, 0);
+  next = mergeQuestionNodes(next, ["Q3", "Q4"]);
+  next = deleteQuestionNode(next, "Q9");
+  return addManualQuestionNode(next, [80, 120, 500, 320], pageW, pageH);
+}
+```
+
+### Self-hosting
+
+For air-gapped deployments, serve the application bundle, the full models/ directory and matching onnxruntime-web/dist/ WASM and module files internally. Set modelBaseUrl and wasmPaths to the corresponding directories. Enable CORS for cross-origin resources.
+
+```ts
+import { createExamSlicer } from "examslice";
+
+export async function splitLocal(imageData: ImageData) {
+  const slicer = createExamSlicer({
+    modelBaseUrl: "/models",
+    wasmPaths: "/ort-wasm/", // matching onnxruntime-web/dist/ .wasm and .mjs
+    verifySha256: true,
+  });
+  try {
+    return await slicer.sliceImage(imageData);
+  } finally {
+    await slicer.dispose();
+  }
+}
+
+// Optional headers for multi-threaded WASM SIMD fallback:
+// Cross-Origin-Opener-Policy: same-origin
+// Cross-Origin-Embedder-Policy: require-corp
 ```
 
 ---
@@ -199,7 +364,7 @@ Evaluated on the same 12-page multi-subject validation set (`ccace/chinese-exam-
 ## 5. Frequently Asked Questions
 
 **Q: Can ExamSlice split exam papers completely offline inside a browser without uploading images to a server?**
-A: Yes. ExamSlice runs layout detection, OCR cue extraction, and the 3.35 MB Pure-2D Layout-Graph grouper locally in a browser Web Worker via WebGPU or CPU WebAssembly. Model weights are SHA-256 verified and cached in local OPFS; exam images and PDFs never leave the user's device.
+A: Local mode processes images and PDFs on the device. Offline startup requires the app, ORT WASM and model weights to be locally available. Browser caches can be evicted.
 
 **Q: Does ExamSlice work on computers without a GPU or WebGPU support?**
 A: Yes. With `preferredBackend: "auto"` (default), ExamSlice automatically falls back to CPU WebAssembly (`wasm`) when WebGPU is unavailable or fails. You can also set `preferredBackend: "wasm"` explicitly and enable multi-threaded WASM SIMD via `COOP`/`COEP` headers.
@@ -211,7 +376,7 @@ A: Install `@examslice/react` for React 18/19 or `@examslice/vue` for Vue 3. Bot
 A: MinerU, Docling, and PaddleOCR are Python server-side general document/OCR engines outputting Markdown or flat blocks. ExamSlice is a browser-native TypeScript/ONNX engine purpose-built for exam papers, outputting nested `Section -> Material -> Question -> Sub-Question -> Linked Figure` trees with cross-column bounding boxes and interactive frontend box editors.
 
 **Q: Can I self-host the ONNX model weights on an internal network or private CDN?**
-A: Yes. Host the `models/` files on any static HTTP server with CORS headers and pass `modelBaseUrl: "https://cdn.example.com/examslice-models"` to `createExamSlicer()` or `useExamSlicer()`.
+A: Yes. See Self-hosting above for both modelBaseUrl and wasmPaths.
 
 **Q: What are the limitations of ExamSlice Open Source compared to Spilt Commercial Pro?**
 A: ExamSlice Open Source (0 VLM, Apache-2.0) is designed for clean single-page scans and multi-page PDFs. It does not include ultra-tall stitched screenshot auto-slicing, camera perspective deskew, heavy handwriting erasure, 8B SoM VLM semantic refinement, cross-page PDF continuation stitching, native OMML Word / Typst A3 sealed exam PDF export, or K-12 OMR grading — all of which are provided in Spilt Commercial Pro (https://examslice.cc/en/compare).

@@ -1,4 +1,4 @@
-import { clampBbox, validatePageSize, type BBox } from "@examslice/core";
+import { type BBox, clampBbox, validatePageSize } from "@examslice/core";
 
 export interface DbBoxCandidate {
   bbox: BBox;
@@ -114,7 +114,10 @@ export function decodeOcrDetHeatmap(
     // Approximate DBNet polygon unclip distance: d = area * unclipRatio / perimeter
     const area = bw * bh;
     const perimeter = 2 * (bw + bh);
-    const pad = Math.min(Math.max(1, (area * (unclipRatio - 1.0)) / Math.max(perimeter, 1)), bh * 0.65);
+    const pad = Math.min(
+      Math.max(1, (area * (unclipRatio - 1.0)) / Math.max(perimeter, 1)),
+      bh * 0.65,
+    );
 
     const x1 = (minX - pad) * scaleX;
     const y1 = (minY - pad) * scaleY;

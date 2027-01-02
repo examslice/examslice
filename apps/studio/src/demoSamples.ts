@@ -1,11 +1,7 @@
 import type { RenderedPageAsset } from "./pdfRenderer.js";
 
 export type DemoSampleId =
-  | "math-2col"
-  | "a3-three-col"
-  | "asymmetric-65-35"
-  | "mixed-1plus2"
-  | "comprehensive-nested";
+  "math-2col" | "a3-three-col" | "asymmetric-65-35" | "mixed-1plus2" | "comprehensive-nested";
 
 const FONT_SANS = '"Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif';
 const FONT_SERIF = '"Noto Serif SC", "Songti SC", "SimSun", Georgia, serif';
@@ -153,10 +149,7 @@ function drawLines(
   return y;
 }
 
-function finalizeCanvas(
-  canvas: HTMLCanvasElement,
-  filename: string,
-): RenderedPageAsset {
+function finalizeCanvas(canvas: HTMLCanvasElement, filename: string): RenderedPageAsset {
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Canvas 2D unavailable");
   const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
@@ -215,7 +208,15 @@ export function buildDemoSamplePage(sampleId: DemoSampleId): {
     // Column 1
     const c1 = 58;
     let y1 = 148;
-    y1 = drawLines(ctx, ["一、选择题（每题 4 分）"], c1, y1, 34, `bold 21px ${FONT_SANS}`, "#0f172a");
+    y1 = drawLines(
+      ctx,
+      ["一、选择题（每题 4 分）"],
+      c1,
+      y1,
+      34,
+      `bold 21px ${FONT_SANS}`,
+      "#0f172a",
+    );
     y1 += 10;
     y1 = drawLines(
       ctx,
@@ -283,10 +284,7 @@ export function buildDemoSamplePage(sampleId: DemoSampleId): {
     y2 += 234;
     y2 = drawLines(
       ctx,
-      [
-        "(1) 求物块沿斜面下滑的加速度大小；",
-        "(2) 求物块滑至斜面底端时的速度。",
-      ],
+      ["(1) 求物块沿斜面下滑的加速度大小；", "(2) 求物块滑至斜面底端时的速度。"],
       c2,
       y2,
       36,
@@ -311,11 +309,7 @@ export function buildDemoSamplePage(sampleId: DemoSampleId): {
     let y3 = 148;
     y3 = drawLines(
       ctx,
-      [
-        "(2) 求小球落地时的水平位移 x；",
-        "(3) 求小球落地瞬间速度与水平方向",
-        "夹角的正切值。",
-      ],
+      ["(2) 求小球落地时的水平位移 x；", "(3) 求小球落地瞬间速度与水平方向", "夹角的正切值。"],
       c3,
       y3,
       36,
@@ -338,10 +332,7 @@ export function buildDemoSamplePage(sampleId: DemoSampleId): {
     y3 += 242;
     drawLines(
       ctx,
-      [
-        "(1) 求 0~4 s 内的加速度大小；",
-        "(2) 求质点在 0~8 s 内的总位移。",
-      ],
+      ["(1) 求 0~4 s 内的加速度大小；", "(2) 求质点在 0~8 s 内的总位移。"],
       c3,
       y3,
       36,
@@ -443,10 +434,7 @@ export function buildDemoSamplePage(sampleId: DemoSampleId): {
     let ry = bandY + 62;
     ry = drawLines(
       ctx,
-      [
-        "3. 下图为该小组绘制的光照强度与",
-        "氧气释放速率关系曲线示意图：",
-      ],
+      ["3. 下图为该小组绘制的光照强度与", "氧气释放速率关系曲线示意图："],
       rx,
       ry,
       40,
@@ -504,7 +492,15 @@ export function buildDemoSamplePage(sampleId: DemoSampleId): {
     // Left Column
     const lx = 68;
     let ly = 195;
-    ly = drawLines(ctx, ["一、选择题（本大题共 2 小题，每小题 4 分）"], lx, ly, 36, `bold 23px ${FONT_SANS}`, "#0f172a");
+    ly = drawLines(
+      ctx,
+      ["一、选择题（本大题共 2 小题，每小题 4 分）"],
+      lx,
+      ly,
+      36,
+      `bold 23px ${FONT_SANS}`,
+      "#0f172a",
+    );
     ly += 14;
     ly = drawLines(
       ctx,
@@ -533,7 +529,15 @@ export function buildDemoSamplePage(sampleId: DemoSampleId): {
     drawTriangleFigure(ctx, lx + 90, ly + 8, 320, 185);
     ly += 235;
 
-    ly = drawLines(ctx, ["二、解答题（含多级嵌套小问）"], lx, ly, 36, `bold 23px ${FONT_SANS}`, "#0f172a");
+    ly = drawLines(
+      ctx,
+      ["二、解答题（含多级嵌套小问）"],
+      lx,
+      ly,
+      36,
+      `bold 23px ${FONT_SANS}`,
+      "#0f172a",
+    );
     ly += 14;
     ly = drawLines(
       ctx,
@@ -569,10 +573,7 @@ export function buildDemoSamplePage(sampleId: DemoSampleId): {
     let ry = 195;
     ry = drawLines(
       ctx,
-      [
-        "(2) 直接写出点 A'，B'，C' 的坐标；",
-        "(3) 求线段 AC 在平移过程中扫过的图形面积。",
-      ],
+      ["(2) 直接写出点 A'，B'，C' 的坐标；", "(3) 求线段 AC 在平移过程中扫过的图形面积。"],
       rx,
       ry,
       38,
@@ -651,7 +652,15 @@ export function buildDemoSamplePage(sampleId: DemoSampleId): {
     // Left 65% wide main lecture column (x: 64..740)
     const lx = 68;
     let ly = 182;
-    ly = drawLines(ctx, ["典例精讲 · 根据点的坐标变化描述图形平移"], lx, ly, 36, `bold 24px ${FONT_SANS}`, "#1e3a8a");
+    ly = drawLines(
+      ctx,
+      ["典例精讲 · 根据点的坐标变化描述图形平移"],
+      lx,
+      ly,
+      36,
+      `bold 24px ${FONT_SANS}`,
+      "#1e3a8a",
+    );
     ly += 16;
     ly = drawLines(
       ctx,
@@ -684,7 +693,15 @@ export function buildDemoSamplePage(sampleId: DemoSampleId): {
     );
     ly += 44;
 
-    ly = drawLines(ctx, ["能力提升 · 坐标系中的动点与面积"], lx, ly, 36, `bold 24px ${FONT_SANS}`, "#1e3a8a");
+    ly = drawLines(
+      ctx,
+      ["能力提升 · 坐标系中的动点与面积"],
+      lx,
+      ly,
+      36,
+      `bold 24px ${FONT_SANS}`,
+      "#1e3a8a",
+    );
     ly += 16;
     ly = drawLines(
       ctx,

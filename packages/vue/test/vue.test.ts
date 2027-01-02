@@ -5,14 +5,24 @@ import type {
   QuestionNode,
   RgbaImage,
   SliceProgressEvent,
+  WebGpuCapability,
 } from "examslice";
-import { createApp, effectScope, h, nextTick } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createApp, createSSRApp, effectScope, h, nextTick, proxyRefs, reactive, watch } from "vue";
+import { renderToString } from "vue/server-renderer";
+import {
+  decoder,
+  interactions,
+  lifecycle,
+  pixels,
+  result,
+  runtime,
+} from "../../elements/test/contracts.js";
 import {
   decodeImageToRgba,
   ExamSliceCanvas,
-  useExamSlicer,
   type ExamSliceRuntimeLike,
+  useExamSlicer,
 } from "../src/index.js";
 
 function makeSampleNodes(): QuestionNode[] {
@@ -99,13 +109,15 @@ function createMockRuntime(overrides: Partial<ExamSliceRuntimeLike> = {}): {
   );
 
   const runtime: ExamSliceRuntimeLike = {
-    probeCapability: vi.fn(async () => ({
-      webgpuSupported: true,
-      wasmSupported: true,
-      sharedArrayBufferSupported: false,
-      recommendedBackend: "webgpu" as const,
-      adapterSummary: "Mock GPU",
-    })),
+    probeCapability: vi.fn(
+      async () =>
+        ({
+          webgpuSupported: true,
+          recommendedBackend: "webgpu",
+          adapterName: "Mock GPU",
+          reason: null,
+        }) satisfies WebGpuCapability,
+    ),
     initModels: initSpy,
     sliceImage: sliceImageSpy,
     sliceBlocks: vi.fn(async () => makeFakeResult()),
@@ -192,13 +204,13 @@ describe("@examslice/vue", () => {
     const scope = effectScope();
     const slicer = scope.run(() => useExamSlicer({ runtimeFactory: () => runtime }))!;
 
-    const first = slicer.slice(makeRgba()).catch(() => makeFakeResult([]));
+    const first = slicer.slice(makeRgba()).catch((reason: unknown) => reason);
     await Promise.resolve();
     await slicer.slice(makeRgba());
     expect(slicer.nodes.value[0]?.id).toBe("Q_NEWEST");
 
     resolveFirst(makeFakeResult());
-    await first;
+    expect(await first).toMatchObject({ name: "AbortError" });
     expect(slicer.nodes.value[0]?.id).toBe("Q_NEWEST");
 
     scope.stop();
@@ -256,7 +268,9 @@ describe("@examslice/vue", () => {
       new PointerEvent("pointermove", { bubbles: true, pointerId: 1, clientX: 300, clientY: 250 }),
     );
     await nextTick();
-    svg.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1 }));
+    svg.dispatchEvent(
+      new PointerEvent("pointerup", { bubbles: true, pointerId: 1, clientX: 300, clientY: 250 }),
+    );
     await nextTick();
 
     const expectedBbox: BBox = [40, 110, 600, 500];
@@ -297,14 +311,22 @@ describe("@examslice/vue", () => {
     });
 
     svg.dispatchEvent(
-      new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 2, clientX: 50, clientY: 60 }),
+      new PointerEvent("pointerdown", {
+        bubbles: true,
+        button: 0,
+        pointerId: 2,
+        clientX: 50,
+        clientY: 60,
+      }),
     );
     await nextTick();
     svg.dispatchEvent(
       new PointerEvent("pointermove", { bubbles: true, pointerId: 2, clientX: 200, clientY: 210 }),
     );
     await nextTick();
-    svg.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 2 }));
+    svg.dispatchEvent(
+      new PointerEvent("pointerup", { bubbles: true, pointerId: 2, clientX: 200, clientY: 210 }),
+    );
     await nextTick();
     expect(onAddBox).toHaveBeenCalledWith([100, 120, 400, 420]);
     app.unmount();
@@ -343,4 +365,93 @@ describe("@examslice/vue", () => {
     ac.abort();
     await expect(decodePromise).rejects.toMatchObject({ name: "AbortError" });
   });
+});
+
+decoder(decodeImageToRgba);
+
+lifecycle(async (runtimeFactory, config) => {
+  const options = reactive({ config, runtimeFactory });
+  const scope = effectScope();
+  const api = scope.run(() => useExamSlicer(options))!;
+  return {
+    api,
+    snapshot: () => proxyRefs(api),
+    configure: async (config) => {
+      options.config = config;
+    },
+    update: async (change) => {
+      await change();
+    },
+    close: async () => scope.stop(),
+  };
+}, true);
+
+interactions(async (props, onSelect, onUpdateBbox, onAddBox) => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const state = reactive(props);
+  const app = createApp({
+    render: () =>
+      h(ExamSliceCanvas, { ...state, onSelect, "onUpdate:bbox": onUpdateBbox, onAddBox }),
+  });
+  app.mount(host);
+  return {
+    svg: host.querySelector("svg")!,
+    render: async (changes) => {
+      Object.assign(state, changes);
+      await nextTick();
+    },
+    flush: async (fn) => {
+      fn();
+      await nextTick();
+    },
+    close: async () => {
+      app.unmount();
+      host.remove();
+    },
+  };
+});
+
+it("defers auto-init until client mount and cleans up after hydration", async () => {
+  const rt = runtime();
+  const runtimeFactory = vi.fn(() => rt);
+  const component = {
+    setup() {
+      const api = useExamSlicer({ runtimeFactory, autoInit: true });
+      return () => h("div", api.status.value);
+    },
+  };
+  const host = document.createElement("div");
+  host.innerHTML = await renderToString(createSSRApp(component));
+  expect(host.innerHTML).toBe("<div>idle</div>");
+  expect(runtimeFactory).not.toHaveBeenCalled();
+  const app = createSSRApp(component);
+  app.mount(host);
+  await nextTick();
+  expect(runtimeFactory).toHaveBeenCalledTimes(1);
+  app.unmount();
+  expect(rt.dispose).toHaveBeenCalledTimes(1);
+});
+
+it("publishes one coherent snapshot even when a synchronous watcher immediately resets", async () => {
+  const scope = effectScope();
+  const api = scope.run(() => useExamSlicer({ runtimeFactory: () => runtime() }))!;
+  const changes = vi.fn();
+  const stop = watch(
+    api.result,
+    (value) => {
+      if (value) {
+        changes(api.status.value, api.nodes.value, api.pageWidth.value, api.isLoading.value);
+        api.reset();
+      }
+    },
+    { flush: "sync" },
+  );
+  await api.slice(pixels);
+  expect(changes).toHaveBeenCalledWith("ready", result().nodes, 100, false);
+  expect(api.result.value).toBeNull();
+  expect(api.nodes.value).toEqual([]);
+  expect(api.pageWidth.value).toBe(0);
+  stop();
+  scope.stop();
 });

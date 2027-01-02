@@ -5,7 +5,7 @@ import type { AtomicBlock, BBox, QuestionNode } from "./types.js";
  * Matches top-level Arabic question starts including workbook style `6（综合与实践）`.
  */
 const TOP_LEVEL_ARABIC_Q_RE =
-  /^\s*(?:[（(]\s*[A-Za-z]?\s*[)）]?\s*)?(\d{1,3})\s*(?:([、.．)）])|(?=[（(【\[]))(?!\d)/;
+  /^\s*(?:[（(]\s*[A-Za-z]?\s*[)）]?\s*)?(\d{1,3})\s*(?:([、.．)）])|(?=[（(【[]))(?!\d)/;
 
 /**
  * Matches standard top-level exam section headers (`一、选择题`, `第Ⅰ卷`) for the
@@ -14,8 +14,10 @@ const TOP_LEVEL_ARABIC_Q_RE =
 export const SECTION_HEADER_RE =
   /^\s*(?:[一二三四五六七八九十]+\s*[、.．]|第\s*[一二三四五六七八九十\dⅠ-ⅫIVX]+\s*(?:部分|大题|节|卷)|Part\s+[IVX\dⅠ-Ⅻ]+(?![a-z\d])|Section\s+(?:[A-Z]|\d+)\b)/i;
 
-const NOTICE_INSTRUCTION_RE = /答题卡|填涂|不得|字迹|试卷共|答题前|考生务必|准考证|考试结束|请将答案/;
-const QUESTION_CUE_RE = /计算|已知|求解|求证|求值|解答|解方程|下列|如图|证明|[?？=＋+×÷]|\b(?:solve|calculate|find|what|which)\b/i;
+const NOTICE_INSTRUCTION_RE =
+  /答题卡|填涂|不得|字迹|试卷共|答题前|考生务必|准考证|考试结束|请将答案/;
+const QUESTION_CUE_RE =
+  /计算|已知|求解|求证|求值|解答|解方程|下列|如图|证明|[?？=＋+×÷]|\b(?:solve|calculate|find|what|which)\b/i;
 
 const CHOICE_OPTION_RE = /^\s*[A-H]\s*[.、．)）](?!\s*\d{1,2}\s*[.、．])/;
 const SUBQUESTION_RE = /^\s*(?:[（(]\s*(\d{1,3})\s*[)）]|([①②③④⑤⑥⑦⑧⑨⑩]))/;
@@ -63,9 +65,7 @@ function buildNodeFromBlocks(
   children: QuestionNode[] = [],
 ): QuestionNode {
   const bboxes = buildPerColumnBboxes(blocks);
-  const figureBboxes: BBox[] = blocks
-    .filter((b) => b.blockType === "figure")
-    .map((b) => b.bbox);
+  const figureBboxes: BBox[] = blocks.filter((b) => b.blockType === "figure").map((b) => b.bbox);
 
   return {
     id,
@@ -124,7 +124,9 @@ export function groupBlocksDeterministic(
   orderedBlocks: readonly AtomicBlock[],
   options: { enableOcr?: boolean } = {},
 ): DeterministicGroupResult {
-  if (orderedBlocks.some((block) => !isValidBbox(block.bbox) || !Number.isFinite(block.confidence))) {
+  if (
+    orderedBlocks.some((block) => !isValidBbox(block.bbox) || !Number.isFinite(block.confidence))
+  ) {
     throw new RangeError("Invalid block geometry or confidence");
   }
   const topNodes: QuestionNode[] = [];
@@ -192,7 +194,11 @@ export function groupBlocksDeterministic(
     }
 
     const text = blk.text.trim();
-    if (options.enableOcr === false && !text && (blk.blockType === "title" || blk.blockType === "text")) {
+    if (
+      options.enableOcr === false &&
+      !text &&
+      (blk.blockType === "title" || blk.blockType === "text")
+    ) {
       flushQuestion();
       seenSectionOrQuestion = true;
     }
@@ -220,10 +226,10 @@ export function groupBlocksDeterministic(
           blk.columnIndex === firstSecBlock.columnIndex);
       // Only a short run of ambiguous prose belongs to a notice. Numbered
       // items start questions unless they explicitly describe exam rules.
-      const noticeLine = noticeLinesLeft > 0 && (
-        NOTICE_INSTRUCTION_RE.test(text) ||
-        (text.length < 180 && !TOP_LEVEL_ARABIC_Q_RE.test(text) && !QUESTION_CUE_RE.test(text))
-      );
+      const noticeLine =
+        noticeLinesLeft > 0 &&
+        (NOTICE_INSTRUCTION_RE.test(text) ||
+          (text.length < 180 && !TOP_LEVEL_ARABIC_Q_RE.test(text) && !QUESTION_CUE_RE.test(text)));
       if (isSection) {
         seenSectionOrQuestion = true;
         noticeLinesLeft = 0;
@@ -250,10 +256,11 @@ export function groupBlocksDeterministic(
       seenSectionOrQuestion = true;
       noticeLinesLeft = 0;
       secCounter += 1;
-      const cleanLabel = text
-        .replace(/^[^\u4e00-\u9fa5A-Za-z0-9]+/, "")
-        .split("\n")[0]
-        ?.slice(0, 32) ?? `Section ${secCounter}`;
+      const cleanLabel =
+        text
+          .replace(/^[^\u4e00-\u9fa5A-Za-z0-9]+/, "")
+          .split("\n")[0]
+          ?.slice(0, 32) ?? `Section ${secCounter}`;
       const secNode = buildNodeFromBlocks(`S${secCounter}`, "section", cleanLabel, [blk]);
       topNodes.push(secNode);
       currentSection = secNode;
