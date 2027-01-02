@@ -118,6 +118,22 @@ importers:
         specifier: ^3.1.4
         version: 3.2.7(@types/node@26.6.12)(happy-dom@17.6.3)(jiti@2.7.0)(lightningcss@1.33.0)
 
+  packages/elements:
+    dependencies:
+      examslice:
+        specifier: workspace:*
+        version: link:../examslice
+    devDependencies:
+      happy-dom:
+        specifier: ^17.4.4
+        version: 17.6.3
+      typescript:
+        specifier: ^5.8.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.1.4
+        version: 3.2.7(@types/node@26.6.12)(happy-dom@17.6.3)(jiti@2.7.0)(lightningcss@1.33.0)
+
   packages/examslice:
     dependencies:
       '@examslice/core':

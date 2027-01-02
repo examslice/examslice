@@ -4,7 +4,7 @@
 
 - Official Website: https://examslice.cc/ (Chinese default with automatic browser-language routing to https://examslice.cc/en/ for non-Chinese visitors)
 - GitHub Repository: https://github.com/examslice/examslice
-- Latest Release: v0.1.8 (Apache-2.0)
+- Latest Release: v0.1.9 (Apache-2.0)
 - Model Weights (Hugging Face): https://huggingface.co/examslice/examslice-models
 - Model Weights (ModelScope CN): https://www.modelscope.cn/models/neatfold/examslice-models
 - Engineering Contact: ooxpage@gmail.com
@@ -30,11 +30,12 @@ ExamSlice executes a 4-stage on-device ONNX pipeline via `onnxruntime-web` insid
 
 | Package | Version | Purpose |
 | :--- | :--- | :--- |
-| `examslice` | 0.1.8 | Unified browser SDK (`createExamSlicer`, `examslice/worker`, re-exports `@examslice/core` & `@examslice/webgpu`) |
-| `@examslice/react` | 0.1.8 | React 18/19 `useExamSlicer()` hook + zero-CSS interactive `<ExamSliceCanvas />` |
-| `@examslice/vue` | 0.1.8 | Vue 3 `useExamSlicer()` composable + zero-CSS interactive `<ExamSliceCanvas />` |
-| `@examslice/core` | 0.1.8 | Zero-dependency geometry, Recursive XY-Cut, anti-merge & immutable tree editors |
-| `@examslice/webgpu` | 0.1.8 | `onnxruntime-web` WebGPU/WASM runtime, OPFS cache, SHA-256 loader & BYOK VLM adapter |
+| `examslice` | 0.1.9 | Unified browser SDK (`createExamSlicer`, `examslice/worker`, re-exports `@examslice/core` & `@examslice/webgpu`) |
+| `@examslice/react` | 0.1.9 | React 18/19 `useExamSlicer()` hook + zero-CSS interactive `<ExamSliceCanvas />` |
+| `@examslice/vue` | 0.1.9 | Vue 3 `useExamSlicer()` composable + zero-CSS interactive `<ExamSliceCanvas />` |
+| `@examslice/elements` | 0.1.9 | Zero-framework Web Component (`<exam-slice-canvas>`) & `ExamSliceController` (Vanilla HTML / Svelte / Angular / Solid) |
+| `@examslice/core` | 0.1.9 | Zero-dependency geometry, Recursive XY-Cut, anti-merge & immutable tree editors |
+| `@examslice/webgpu` | 0.1.9 | `onnxruntime-web` WebGPU/WASM runtime, OPFS cache, SHA-256 loader & BYOK VLM adapter |
 
 ### Quick Start — React (`@examslice/react`)
 

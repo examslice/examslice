@@ -5,6 +5,17 @@ All notable changes to **ExamSlice** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.9] - 2027-01-02
+
+### Added
+- **Zero-Framework Web Component SDK (`@examslice/elements`)**:
+  - Standard Custom Element `<exam-slice-canvas>` (`ExamSliceCanvasElement`) using encapsulated Shadow DOM with multi-column boxes, figure highlights, single/multi selection, corner drag-resize handles, manual box drawing, and bubbling/composed `CustomEvent`s (`examslice-select`, `examslice-hover`, `examslice-update-bbox`, `examslice-add-box`).
+  - Framework-agnostic `ExamSliceController` (`EventTarget` + `subscribe()`) for Vanilla HTML, Svelte, Angular, Solid, Astro, and CDN ESM (`@examslice/elements/define`).
+  - Added runnable zero-build starter in `examples/html-cdn/index.html` and full Vitest DOM test suite.
+- **Studio Auto-Locale Routing & GEO Infrastructure (`apps/studio`)**:
+  - Automatic first-visit browser-language routing (`zh*` on `/`, non-`zh*` to `/en/*`) with crawler exemption, saved preference priority, and smart default model mirror alignment (`modelscope` vs `huggingface`).
+  - Added `/llms-full.txt`, AI-crawler-friendly `robots.txt`, `SoftwareApplication + FAQPage` JSON-LD `@graph` across all 12 pre-rendered HTML pages, and a tool-selection matrix comparing ExamSlice against PaddleOCR, MinerU, and Docling.
+
 ## [0.1.8] - 2027-01-02
 
 ### Added

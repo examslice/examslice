@@ -1,6 +1,6 @@
 {
   "name": "@examslice/vue",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "Vue 3 composables and interactive bounding-box canvas component for ExamSlice local-first WebGPU exam splitting",
   "license": "Apache-2.0",
   "type": "module",

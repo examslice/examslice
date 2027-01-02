@@ -91,9 +91,9 @@ const result = await slicer.sliceImage(imageData, {
 console.log(result.nodes); // Section -> Question -> Sub-Question -> Figure
 ```
 
-### React & Vue 3 SDKs
+### React, Vue 3 & Web Component SDKs
 
-Official lightweight framework adapters include auto-disposing runtime hooks/composables (`useExamSlicer`) and a zero-CSS interactive SVG bounding-box editor (`<ExamSliceCanvas />`):
+Official lightweight framework adapters include auto-disposing hooks/composables (`useExamSlicer`), a zero-framework Custom Element (`<exam-slice-canvas>` for Vanilla HTML / Svelte / Angular / Solid), and interactive SVG bounding-box editing:
 
 ```bash
 # React 18 / 19
@@ -101,6 +101,9 @@ pnpm add @examslice/react
 
 # Vue 3
 pnpm add @examslice/vue
+
+# Zero-framework Web Component (Vanilla HTML / Svelte / Angular / Solid)
+pnpm add @examslice/elements
 ```
 
 <details>
@@ -191,6 +194,7 @@ Evaluated on the identical 12-page multi-subject validation set (`ccace/chinese-
 | [`examslice`](./packages/examslice) | Unified browser SDK (`examslice` + `examslice/worker`) |
 | [`@examslice/react`](./packages/react) | React 18/19 `useExamSlicer` hook & interactive `<ExamSliceCanvas />` |
 | [`@examslice/vue`](./packages/vue) | Vue 3 `useExamSlicer` composable & interactive `<ExamSliceCanvas />` |
+| [`@examslice/elements`](./packages/elements) | Zero-framework Web Component (`<exam-slice-canvas>`) & `ExamSliceController` (Vanilla HTML / Svelte / Angular / Solid) |
 | [`@examslice/core`](./packages/core) | Zero-dependency TS geometry, Recursive XY-Cut, anti-merge & tree editors |
 | [`@examslice/webgpu`](./packages/webgpu) | `onnxruntime-web` WebGPU/WASM runtime, OPFS cache & SHA-256 loader |
 | [`@examslice/studio`](./apps/studio) | Multi-page React + shadcn/ui Studio (`/`, `/playground`, `/docs`, `/compare`) |

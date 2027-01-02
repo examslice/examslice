@@ -1,0 +1,62 @@
+{
+  "name": "@examslice/elements",
+  "version": "0.1.9",
+  "description": "Zero-framework Web Component (<exam-slice-canvas>) and browser controller for ExamSlice — works in Vanilla HTML, Svelte, Angular, Solid, Astro, and CDN ESM",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./define": {
+      "types": "./dist/define.d.ts",
+      "import": "./dist/define.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "keywords": [
+    "examslice",
+    "web-components",
+    "custom-elements",
+    "svelte",
+    "angular",
+    "solid",
+    "webgpu",
+    "onnx",
+    "ocr",
+    "exam",
+    "question-splitting",
+    "document-layout"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/examslice/examslice.git",
+    "directory": "packages/elements"
+  },
+  "homepage": "https://examslice.cc",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check-types": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "lint": "tsc -p tsconfig.json --noEmit",
+    "clean": "rm -rf dist coverage"
+  },
+  "dependencies": {
+    "examslice": "workspace:*"
+  },
+  "devDependencies": {
+    "happy-dom": "^17.4.4",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.4"
+  }
+}

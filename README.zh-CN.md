@@ -91,9 +91,9 @@ const result = await slicer.sliceImage(imageData, {
 console.log(result.nodes); // 大题 -> 主试题 -> 小问 -> 附图
 ```
 
-### React 与 Vue 3 框架 SDK
+### React、Vue 3 与 Web Component 框架 SDK
 
-官方提供轻量 React / Vue 3 适配包，内置自动释放 WebGPU/ONNX 显存的 Hook / Composable（`useExamSlicer`）与零样式依赖的交互式切框画布组件（`<ExamSliceCanvas />`）：
+官方提供轻量框架适配包，覆盖 React、Vue 3 以及零框架依赖的标准 Web Component（`<exam-slice-canvas>`，适用于原生 HTML / Svelte / Angular / Solid）：
 
 ```bash
 # React 18 / 19
@@ -101,6 +101,9 @@ pnpm add @examslice/react
 
 # Vue 3
 pnpm add @examslice/vue
+
+# 零框架 Web Component（原生 HTML / Svelte / Angular / Solid）
+pnpm add @examslice/elements
 ```
 
 <details>
@@ -191,6 +194,7 @@ const cpuSlicer = createExamSlicer({
 | [`examslice`](./packages/examslice) | 统一浏览器 SDK 入口（`examslice` + `examslice/worker`） |
 | [`@examslice/react`](./packages/react) | React 18/19 `useExamSlicer` Hook 与交互式切框画布 `<ExamSliceCanvas />` |
 | [`@examslice/vue`](./packages/vue) | Vue 3 `useExamSlicer` Composable 与交互式切框画布 `<ExamSliceCanvas />` |
+| [`@examslice/elements`](./packages/elements) | 零框架标准 Web Component（`<exam-slice-canvas>`）与 `ExamSliceController`（原生 HTML / Svelte / Angular / Solid） |
 | [`@examslice/core`](./packages/core) | 零依赖 TS 几何、递归 XY-Cut、防黏连与交互改框树编辑器 |
 | [`@examslice/webgpu`](./packages/webgpu) | `onnxruntime-web` WebGPU/CPU WASM 运行时、OPFS 缓存与 SHA-256 校验 |
 | [`@examslice/studio`](./apps/studio) | 多页面 React + shadcn/ui 演示站（`/` · `/playground` · `/docs` · `/compare`） |

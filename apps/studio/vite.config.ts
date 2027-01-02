@@ -216,6 +216,7 @@ function generateMultilingualSeoHtmlPlugin(): Plugin {
                   "https://www.npmjs.com/package/examslice",
                   "https://www.npmjs.com/package/@examslice/react",
                   "https://www.npmjs.com/package/@examslice/vue",
+                  "https://www.npmjs.com/package/@examslice/elements",
                   "https://huggingface.co/examslice/examslice-models",
                   "https://www.modelscope.cn/models/neatfold/examslice-models",
                 ],

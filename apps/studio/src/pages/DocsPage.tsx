@@ -139,6 +139,33 @@ async function onUpload(e: Event) {
   />
 </template>`;
 
+const CODE_ELEMENTS = `<!-- Zero-build HTML / Svelte / Angular / Solid -->
+<exam-slice-canvas id="canvas" editable></exam-slice-canvas>
+
+<script type="module">
+  import "@examslice/elements/define";
+  import { ExamSliceController } from "@examslice/elements";
+
+  const slicer = new ExamSliceController({
+    config: { mirror: "modelscope", preferredBackend: "auto" },
+  });
+  const canvas = document.getElementById("canvas");
+
+  slicer.subscribe(({ result, nodes }) => {
+    if (!result) return;
+    canvas.imageWidth = result.imageWidth;
+    canvas.imageHeight = result.imageHeight;
+    canvas.nodes = nodes;
+  });
+
+  canvas.addEventListener("examslice-update-bbox", (e) => {
+    slicer.updateNodeBox(e.detail.nodeId, e.detail.bbox, e.detail.boxIndex);
+  });
+
+  // Pass a File, Blob, HTMLImageElement, Canvas, or ImageData
+  await slicer.slice(file);
+</script>`;
+
 const CODE_WORKER = `import "examslice/worker";`;
 
 const CODE_MAIN = `import type { WorkerRequest, WorkerResponse } from "examslice/worker";
@@ -251,7 +278,7 @@ export function DocsPage() {
     icon: typeof Terminal;
   }> = [
     { id: "quickstart", labelZh: "快速开始", labelEn: "Quick Start", icon: Terminal },
-    { id: "frameworks", labelZh: "React 与 Vue SDK", labelEn: "React & Vue SDK", icon: Boxes },
+    { id: "frameworks", labelZh: "React / Vue / Web Component", labelEn: "React / Vue / Web Component", icon: Boxes },
     { id: "runtime", labelZh: "GPU 与 CPU (WASM)", labelEn: "GPU & CPU (WASM)", icon: Gauge },
     { id: "worker", labelZh: "Web Worker", labelEn: "Web Worker", icon: Layers },
     { id: "schema", labelZh: "数据结构", labelEn: "Schema", icon: GitBranch },
@@ -384,20 +411,22 @@ export function DocsPage() {
             <>
               <div className="space-y-1.5">
                 <Badge variant="blue" className="font-mono text-[11px]">
-                  @examslice/react · @examslice/vue
+                  @examslice/react · @examslice/vue · @examslice/elements
                 </Badge>
                 <h1 className="text-2xl font-bold tracking-tight">
-                  {locale === "zh" ? "React 与 Vue 3 官方 SDK" : "Official React & Vue 3 SDKs"}
+                  {locale === "zh"
+                    ? "React、Vue 3 与 Web Component SDK"
+                    : "React, Vue 3 & Web Component SDKs"}
                 </h1>
                 <p className="text-sm text-muted-foreground">
                   {locale === "zh"
-                    ? "自动管理 ONNX / WebGPU 会话生命周期与显存释放，直接支持 File / Blob / Canvas 输入，并内置零样式依赖的交互式切框画布组件。"
-                    : "Automatic ONNX/WebGPU lifecycle disposal, direct File/Blob/Canvas decoding, and a zero-CSS interactive SVG bounding-box canvas."}
+                    ? "自动管理 ONNX / WebGPU 会话生命周期与显存释放，直接支持 File / Blob / Canvas 输入，并提供 React、Vue 3 及零框架依赖的 <exam-slice-canvas> 交互式切框画布。"
+                    : "Automatic ONNX/WebGPU lifecycle disposal, direct File/Blob/Canvas decoding, and zero-CSS interactive bounding-box editors for React, Vue 3, and any framework via <exam-slice-canvas>."}
                 </p>
               </div>
 
               <CodeBlock
-                code={`# React 18 / 19\npnpm add @examslice/react\n\n# Vue 3\npnpm add @examslice/vue`}
+                code={`# React 18 / 19\npnpm add @examslice/react\n\n# Vue 3\npnpm add @examslice/vue\n\n# Web Component (Vanilla HTML / Svelte / Angular / Solid)\npnpm add @examslice/elements`}
                 language="bash"
                 filename="Terminal"
                 showLineNumbers={false}
@@ -405,6 +434,7 @@ export function DocsPage() {
 
               <CodeBlock code={CODE_REACT} language="tsx" filename="ExamSplitter.tsx" />
               <CodeBlock code={CODE_VUE} language="html" filename="ExamSplitter.vue" />
+              <CodeBlock code={CODE_ELEMENTS} language="html" filename="index.html" />
             </>
           ) : null}
 

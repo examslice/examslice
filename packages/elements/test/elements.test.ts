@@ -1,0 +1,259 @@
+import type {
+  BBox,
+  ExecutionBackend,
+  PageSliceResult,
+  QuestionNode,
+  RgbaImage,
+  SliceProgressEvent,
+} from "examslice";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  defineExamSliceElements,
+  ExamSliceCanvasElement,
+  ExamSliceController,
+  type ExamSliceAddBoxDetail,
+  type ExamSliceRuntimeLike,
+  type ExamSliceSelectDetail,
+  type ExamSliceUpdateBboxDetail,
+} from "../src/index.js";
+
+function makeSampleNodes(): QuestionNode[] {
+  return [
+    {
+      id: "S1",
+      nodeType: "section",
+      label: "一、选择题",
+      blockIds: ["b0"],
+      sharedRefIds: [],
+      bboxes: [[20, 20, 980, 90]],
+      figureBboxes: [],
+      text: "一、选择题",
+      children: [
+        {
+          id: "Q1",
+          nodeType: "question",
+          label: "第 1 题",
+          blockIds: ["b1"],
+          sharedRefIds: [],
+          bboxes: [[40, 110, 480, 340]],
+          figureBboxes: [[280, 150, 460, 310]],
+          text: "1. 已知...",
+          children: [],
+        },
+        {
+          id: "Q2",
+          nodeType: "question",
+          label: "第 2 题",
+          blockIds: ["b2"],
+          sharedRefIds: [],
+          bboxes: [
+            [40, 360, 480, 520],
+            [520, 110, 960, 260],
+          ],
+          figureBboxes: [],
+          text: "2. 如图...",
+          children: [],
+        },
+      ],
+    },
+  ];
+}
+
+function makeFakeResult(nodes: QuestionNode[] = makeSampleNodes()): PageSliceResult {
+  return {
+    schemaVersion: "0.1.0",
+    imageWidth: 1000,
+    imageHeight: 1400,
+    backendUsed: "webgpu",
+    atomicBlocks: [],
+    ignoredBlockIds: [],
+    nodes,
+    stageTimings: [{ stage: "layout", durationMs: 30 }],
+    warnings: [],
+  };
+}
+
+function makeRgba(width = 16, height = 16): RgbaImage {
+  return { width, height, data: new Uint8ClampedArray(width * height * 4) };
+}
+
+function createMockRuntime(overrides: Partial<ExamSliceRuntimeLike> = {}): {
+  runtime: ExamSliceRuntimeLike;
+  disposeSpy: ReturnType<typeof vi.fn>;
+  initSpy: ReturnType<typeof vi.fn>;
+} {
+  const disposeSpy = vi.fn(async () => {});
+  const initSpy = vi.fn(
+    async (opts?: { onProgress?: (ev: SliceProgressEvent) => void }): Promise<ExecutionBackend> => {
+      opts?.onProgress?.({ stage: "load_models", message: "Loading...", progress: 0.5 });
+      return "webgpu";
+    },
+  );
+  const runtime: ExamSliceRuntimeLike = {
+    probeCapability: vi.fn(async () => ({
+      webgpuSupported: true,
+      wasmSupported: true,
+      sharedArrayBufferSupported: false,
+      recommendedBackend: "webgpu" as const,
+      adapterSummary: "Mock GPU",
+    })),
+    initModels: initSpy,
+    sliceImage: vi.fn(async () => makeFakeResult()),
+    sliceBlocks: vi.fn(async () => makeFakeResult()),
+    dispose: disposeSpy,
+    ...overrides,
+  };
+  return { runtime, disposeSpy, initSpy };
+}
+
+describe("@examslice/elements", () => {
+  let host: HTMLDivElement;
+
+  beforeEach(() => {
+    defineExamSliceElements();
+    host = document.createElement("div");
+    document.body.appendChild(host);
+  });
+
+  afterEach(() => {
+    host.remove();
+  });
+
+  it("manages runtime lifecycle, tree edits, staleness protection, and disposal in ExamSliceController", async () => {
+    const { runtime, disposeSpy, initSpy } = createMockRuntime();
+    const controller = new ExamSliceController({ runtimeFactory: () => runtime });
+    const changes = vi.fn();
+    const unsubscribe = controller.subscribe(changes);
+
+    const backend = await controller.init();
+    expect(backend).toBe("webgpu");
+    expect(initSpy).toHaveBeenCalledTimes(1);
+    expect(controller.status).toBe("ready");
+
+    await controller.slice(makeRgba());
+    expect(controller.nodes[0]?.children).toHaveLength(2);
+
+    controller.updateNodeBox("Q1", [50, 120, 490, 350], 0);
+    expect(controller.nodes[0]?.children[0]?.bboxes[0]).toEqual([50, 120, 490, 350]);
+
+    controller.mergeNodes(["Q1", "Q2"]);
+    expect(controller.nodes[0]?.children).toHaveLength(1);
+
+    controller.addManualNode([100, 600, 400, 800]);
+    expect(controller.nodes).toHaveLength(2);
+    const manualId = controller.nodes[1]!.id;
+    controller.deleteNode(manualId);
+    expect(controller.nodes).toHaveLength(1);
+
+    unsubscribe();
+    await controller.dispose();
+    expect(disposeSpy).toHaveBeenCalledTimes(1);
+    expect(controller.status).toBe("idle");
+    expect(changes).toHaveBeenCalled();
+  });
+
+  it("discards stale overlapping slice calls in ExamSliceController", async () => {
+    let resolveFirst!: (res: PageSliceResult) => void;
+    let calls = 0;
+    const { runtime } = createMockRuntime({
+      sliceImage: vi.fn(async () => {
+        calls += 1;
+        if (calls === 1) {
+          return new Promise<PageSliceResult>((resolve) => {
+            resolveFirst = resolve;
+          });
+        }
+        return makeFakeResult([
+          {
+            id: "Q_LATEST",
+            nodeType: "question",
+            label: "Latest",
+            blockIds: [],
+            sharedRefIds: [],
+            bboxes: [[10, 10, 150, 150]],
+            figureBboxes: [],
+            text: "latest",
+            children: [],
+          },
+        ]);
+      }),
+    });
+
+    const controller = new ExamSliceController({ runtimeFactory: () => runtime });
+    const first = controller.slice(makeRgba()).catch(() => makeFakeResult([]));
+    await Promise.resolve();
+    await controller.slice(makeRgba());
+    expect(controller.nodes[0]?.id).toBe("Q_LATEST");
+
+    resolveFirst(makeFakeResult());
+    await first;
+    expect(controller.nodes[0]?.id).toBe("Q_LATEST");
+  });
+
+  it("renders <exam-slice-canvas> Shadow DOM boxes, selection, corner resize, and draw-mode events", () => {
+    const el = document.createElement("exam-slice-canvas") as ExamSliceCanvasElement;
+    el.imageSrc = "data:image/png;base64,iVBORw0KGgo=";
+    el.imageWidth = 1000;
+    el.imageHeight = 1400;
+    el.nodes = makeSampleNodes();
+    el.selectedIds = ["Q1"];
+    el.editable = true;
+    host.appendChild(el);
+
+    const shadow = el.shadowRoot!;
+    expect(shadow.querySelectorAll("[data-node-id]").length).toBe(3);
+    expect(shadow.querySelectorAll("[data-figure-box]").length).toBe(1);
+    expect(shadow.querySelectorAll('[data-handle^="Q1-0-"]').length).toBe(4);
+
+    const selectEvents: ExamSliceSelectDetail[] = [];
+    const resizeEvents: ExamSliceUpdateBboxDetail[] = [];
+    const addEvents: ExamSliceAddBoxDetail[] = [];
+    el.addEventListener("examslice-select", (ev) => {
+      selectEvents.push((ev as CustomEvent<ExamSliceSelectDetail>).detail);
+    });
+    el.addEventListener("examslice-update-bbox", (ev) => {
+      resizeEvents.push((ev as CustomEvent<ExamSliceUpdateBboxDetail>).detail);
+    });
+    el.addEventListener("examslice-add-box", (ev) => {
+      addEvents.push((ev as CustomEvent<ExamSliceAddBoxDetail>).detail);
+    });
+
+    // Click Q2 with shiftKey
+    const q2Rect = shadow.querySelector('[data-node-id="Q2"] rect')!;
+    q2Rect.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true }));
+    expect(selectEvents).toEqual([{ nodeId: "Q2", multi: true }]);
+
+    // Resize Q1 se corner
+    const svg = shadow.querySelector("svg")!;
+    vi.spyOn(svg, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 500,
+      height: 700,
+      right: 500,
+      bottom: 700,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    const seHandle = shadow.querySelector('[data-handle="Q1-0-se"]')!;
+    seHandle.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 1 }));
+    svg.dispatchEvent(
+      new PointerEvent("pointermove", { bubbles: true, pointerId: 1, clientX: 300, clientY: 250 }),
+    );
+    svg.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1 }));
+    const expectedBbox: BBox = [40, 110, 600, 500];
+    expect(resizeEvents).toEqual([{ nodeId: "Q1", bbox: expectedBbox, boxIndex: 0 }]);
+
+    // Draw manual box in drawMode
+    el.drawMode = true;
+    svg.dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 2, clientX: 50, clientY: 70 }),
+    );
+    svg.dispatchEvent(
+      new PointerEvent("pointermove", { bubbles: true, pointerId: 2, clientX: 200, clientY: 210 }),
+    );
+    svg.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 2 }));
+    expect(addEvents).toEqual([{ bbox: [100, 140, 400, 420] }]);
+  });
+});

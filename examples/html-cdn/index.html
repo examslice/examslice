@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ExamSlice Web Component (&lt;exam-slice-canvas&gt;) Zero-Build Example</title>
+    <style>
+      body {
+        max-width: 960px;
+        margin: 24px auto;
+        padding: 0 16px;
+        font-family: system-ui, -apple-system, sans-serif;
+      }
+      .toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        align-items: center;
+      }
+      .stage {
+        margin-top: 12px;
+        border: 1px solid #cbd5e1;
+        border-radius: 8px;
+        overflow: hidden;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>ExamSlice Web Component (&lt;exam-slice-canvas&gt;)</h1>
+    <div class="toolbar">
+      <input id="file" type="file" accept="image/*" />
+      <label><input id="draw" type="checkbox" /> Draw manual box</label>
+      <button id="merge" type="button" hidden>Merge Selected</button>
+      <button id="del" type="button" hidden>Delete Selected</button>
+    </div>
+    <p id="status" style="color: #475569; font-size: 14px">
+      Upload an exam page image to split locally in your browser (zero upload).
+    </p>
+    <div class="stage" id="stage" hidden>
+      <exam-slice-canvas id="canvas" editable></exam-slice-canvas>
+    </div>
+
+    <script type="module">
+      import "https://esm.sh/@examslice/elements@0.1.9/define";
+      import { countQuestions, ExamSliceController } from "https://esm.sh/@examslice/elements@0.1.9";
+
+      const slicer = new ExamSliceController({
+        config: {
+          mode: "local",
+          mirror: "modelscope", // switch to "huggingface" outside China
+          preferredBackend: "auto",
+        },
+      });
+
+      const stage = document.getElementById("stage");
+      const canvas = document.getElementById("canvas");
+      const statusEl = document.getElementById("status");
+      const drawInput = document.getElementById("draw");
+      const mergeBtn = document.getElementById("merge");
+      const delBtn = document.getElementById("del");
+
+      let selectedIds = [];
+      let activeObjectUrl = null;
+
+      function syncSelectionUI() {
+        canvas.selectedIds = selectedIds;
+        mergeBtn.hidden = selectedIds.length < 2;
+        delBtn.hidden = selectedIds.length !== 1;
+      }
+
+      slicer.subscribe((snap) => {
+        const extra = snap.progress ? ` · ${snap.progress.message}` : "";
+        const count = snap.result ? ` · Questions: ${countQuestions(snap.nodes)}` : "";
+        statusEl.textContent = snap.error
+          ? `Error: ${snap.error.message}`
+          : `Status: ${snap.status}${snap.backend ? ` (${snap.backend})` : ""}${extra}${count}`;
+        if (snap.result) {
+          stage.hidden = false;
+          canvas.imageWidth = snap.result.imageWidth;
+          canvas.imageHeight = snap.result.imageHeight;
+          canvas.nodes = snap.nodes;
+        }
+      });
+
+      canvas.addEventListener("examslice-select", (e) => {
+        const { nodeId, multi } = e.detail;
+        selectedIds = multi
+          ? selectedIds.includes(nodeId)
+            ? selectedIds.filter((x) => x !== nodeId)
+            : [...selectedIds, nodeId]
+          : [nodeId];
+        syncSelectionUI();
+      });
+
+      canvas.addEventListener("examslice-update-bbox", (e) => {
+        slicer.updateNodeBox(e.detail.nodeId, e.detail.bbox, e.detail.boxIndex);
+      });
+
+      canvas.addEventListener("examslice-add-box", (e) => {
+        slicer.addManualNode(e.detail.bbox);
+        drawInput.checked = false;
+        canvas.drawMode = false;
+      });
+
+      drawInput.addEventListener("change", () => {
+        canvas.drawMode = drawInput.checked;
+      });
+
+      mergeBtn.addEventListener("click", () => {
+        slicer.mergeNodes(selectedIds);
+        selectedIds = [];
+        syncSelectionUI();
+      });
+
+      delBtn.addEventListener("click", () => {
+        if (selectedIds[0]) {
+          slicer.deleteNode(selectedIds[0]);
+          selectedIds = [];
+          syncSelectionUI();
+        }
+      });
+
+      document.getElementById("file").addEventListener("change", async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        if (activeObjectUrl) URL.revokeObjectURL(activeObjectUrl);
+        activeObjectUrl = URL.createObjectURL(file);
+        canvas.imageSrc = activeObjectUrl;
+        selectedIds = [];
+        syncSelectionUI();
+        await slicer.slice(file, { enableAntiMergeSplit: true, enableNeuralGrouper: true });
+      });
+
+      window.addEventListener("beforeunload", () => {
+        void slicer.dispose();
+      });
+    </script>
+  </body>
+</html>
