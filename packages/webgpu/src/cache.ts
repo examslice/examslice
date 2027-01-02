@@ -11,11 +11,14 @@ export class MemoryModelCache implements ModelCache {
   private readonly store = new Map<string, Uint8Array>();
 
   async get(key: string): Promise<Uint8Array | null> {
-    return this.store.get(key) ?? null;
+    const stored = this.store.get(key);
+    // Hand out a copy so a caller mutating the returned bytes (or the array
+    // it originally passed to set) cannot corrupt the cached artifact.
+    return stored ? new Uint8Array(stored) : null;
   }
 
   async set(key: string, data: Uint8Array): Promise<void> {
-    this.store.set(key, data);
+    this.store.set(key, new Uint8Array(data));
   }
 
   async delete(key: string): Promise<void> {
@@ -60,8 +63,15 @@ export class OpfsModelCache implements ModelCache {
     const writable = await handle.createWritable();
     const copy = new Uint8Array(data.byteLength);
     copy.set(data);
-    await writable.write(copy);
-    await writable.close();
+    try {
+      await writable.write(copy);
+      await writable.close();
+    } catch (error) {
+      // Abort so a failed or interrupted write does not commit a truncated
+      // file under the final cache key.
+      await writable.abort().catch(() => undefined);
+      throw error;
+    }
   }
 
   async delete(key: string): Promise<void> {
