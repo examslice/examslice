@@ -4,7 +4,13 @@ import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
-import { buildSeoGraph, getRouteSeo, seoRouteKeys, serializeJsonLd } from "./src/seo-schema.js";
+import {
+  buildSeoGraph,
+  buildStaticPrerenderHtml,
+  getRouteSeo,
+  seoRouteKeys,
+  serializeJsonLd,
+} from "./src/seo-schema.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const LOCAL_MODELS_DIR = path.resolve(__dirname, "../../models");
@@ -124,6 +130,7 @@ function generateMultilingualSeoHtmlPlugin(): Plugin {
         const ogLocaleAlt = locale === "zh" ? "en_US" : "zh_CN";
 
         const jsonLd = serializeJsonLd(buildSeoGraph(routeKey, locale, version));
+        const prerenderHtml = buildStaticPrerenderHtml(routeKey, locale);
 
         return templateHtml
           .replace(/<html\s+lang="[^"]*"/i, () => `<html lang="${htmlLang}"`)
@@ -183,6 +190,10 @@ function generateMultilingualSeoHtmlPlugin(): Plugin {
           .replace(
             /<script\s+id="examslice-jsonld"\s+type="application\/ld\+json">[\s\S]*?<\/script>/i,
             () => `<script id="examslice-jsonld" type="application/ld+json">\n${jsonLd}\n    </script>`,
+          )
+          .replace(
+            /<div\s+id="root">[\s\S]*?<\/div>/i,
+            () => `<div id="root">${prerenderHtml}</div>`,
           );
       };
 

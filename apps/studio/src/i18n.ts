@@ -90,8 +90,9 @@ export const COPY: Record<Locale, Copy> = {
     wasmReady: "CPU (WASM)",
     probingGpu: "检测中",
     heroBadge: "WebGPU + CPU (WASM) · 零上传",
-    heroTitle: "浏览器本地试卷切题与嵌套引擎",
-    heroSubtitle: "大题 → 主题 → 小问 → 附图多级分割，适配双栏、三栏与 65/35 教辅。",
+    heroTitle: "浏览器本地试题分割与试卷切题引擎",
+    heroSubtitle:
+      "面向试卷拆录、自动切题与错题切图，输出大题 → 主题 → 小问 → 附图多级嵌套，适配双栏、A3 三栏与 65/35 教辅。",
     heroCtaPrimary: "打开工作台",
     heroCtaDocs: "开发文档",
     openLocalFile: "打开文件",

@@ -27,6 +27,12 @@
   <a href="./docs/editions-comparison.md">开源版 vs 商用版</a>
 </p>
 
+<h1 align="center">ExamSlice — 开源浏览器本地试题分割、试卷切题与试卷拆录引擎</h1>
+
+<p align="center">
+  零后端、100% 运行在浏览器本地（WebGPU / CPU WASM）的开源 <strong>试题分割</strong>、<strong>试卷切题</strong>、<strong>试卷拆录</strong> 与 <strong>错题切图</strong> 引擎，直接输出 <code>大题 → 材料/主题 → 小问 → 附图</code> 多级嵌套结构树。
+</p>
+
 ---
 
 ## ✨ 核心亮点

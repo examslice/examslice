@@ -81,6 +81,13 @@ for (const route of Object.keys(routes) as Array<keyof typeof routes>) {
             SITE_ORIGIN + (lang === "en" ? "/en" : "") + route,
           );
         }
+        expect(html).toContain('<main data-prerender="examslice"');
+        expect(html).toContain("<h1>");
+        if (locale === "zh") {
+          expect(html).toContain("试题分割");
+          expect(html).toContain("试卷切题");
+          expect(html).toContain("试卷拆录");
+        }
       }
       applyDocumentSeo("/compare", "zh");
       applyDocumentSeo(path, locale);
