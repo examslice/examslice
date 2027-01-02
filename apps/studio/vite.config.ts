@@ -140,24 +140,122 @@ function generateMultilingualSeoHtmlPlugin(): Plugin {
         const ogLocale = locale === "zh" ? "zh_CN" : "en_US";
         const ogLocaleAlt = locale === "zh" ? "en_US" : "zh_CN";
 
+        const faqItems =
+          locale === "zh"
+            ? [
+                {
+                  q: "ExamSlice 可以在浏览器纯本地离线切分试卷而不上传服务器吗？",
+                  a: "可以。ExamSlice 通过 WebGPU 与 CPU WebAssembly 在浏览器 Web Worker 内完成版面检测、题号 OCR 与 3.35 MB 纯 2D 版面图分组，权重经 SHA-256 校验后缓存在本地 OPFS，试卷图片与 PDF 零上传。",
+                },
+                {
+                  q: "没有独立显卡或不支持 WebGPU 的电脑能运行 ExamSlice 吗？",
+                  a: "可以。默认 preferredBackend: 'auto' 会在 WebGPU 不可用时自动无感降级至 CPU WebAssembly（WASM），配置 COOP/COEP 响应头后可开启多线程 SIMD 加速。",
+                },
+                {
+                  q: "如何在 React 或 Vue 3 项目中集成 ExamSlice？",
+                  a: "安装官方 @examslice/react（React 18/19）或 @examslice/vue（Vue 3），内置自动释放 ONNX/WebGPU 显存的 useExamSlicer()、直接解析 File/Blob/Canvas，以及零样式依赖的交互式切框组件 <ExamSliceCanvas />。",
+                },
+                {
+                  q: "ExamSlice 与 PaddleOCR、MinerU、Docling 有什么区别？",
+                  a: "PaddleOCR、MinerU、Docling 是 Python 服务端通用 OCR 与文档转 Markdown 工具；ExamSlice 是专为试卷打造的浏览器端原生引擎，直接输出大题 -> 主题 -> 小问 -> 附图多级嵌套树与跨栏多段框，并提供前端交互改框 SDK。",
+                },
+                {
+                  q: "支持内网或自有 CDN 托管 ONNX 模型权重吗？",
+                  a: "支持。将 models/ 权重托管到任意带 CORS 头的静态文件服务，并在 createExamSlicer() 或 useExamSlicer() 中传入 modelBaseUrl 即可。",
+                },
+                {
+                  q: "ExamSlice 开源版和 Spilt 商用高精度版有什么区别？",
+                  a: "开源版（Apache-2.0，零 VLM，88.2% F1@50）适合清晰单页扫描件与多页 PDF 的前端本地切题；Spilt 商用版（97.7% F1@50）提供超长图自动拆页、拍照展平、手写擦除、8B SoM VLM 复核、跨页续题拼接、Word/Typst 排版、OMR 阅卷及 K-12 私有化套件。",
+                },
+              ]
+            : [
+                {
+                  q: "Can ExamSlice split exam papers offline in the browser without uploading images?",
+                  a: "Yes. ExamSlice runs layout detection, cue OCR, and its 3.35 MB Pure-2D Layout-Graph grouper inside a browser Web Worker via WebGPU or CPU WebAssembly. Weights are SHA-256 verified and cached in local OPFS so exam images and PDFs never leave the device.",
+                },
+                {
+                  q: "Does ExamSlice work on machines without a GPU or WebGPU?",
+                  a: "Yes. With preferredBackend set to 'auto', ExamSlice automatically falls back to CPU WebAssembly (WASM) whenever WebGPU is unavailable, with optional multi-threaded WASM SIMD via COOP/COEP headers.",
+                },
+                {
+                  q: "How do I integrate ExamSlice into a React or Vue 3 app?",
+                  a: "Install @examslice/react for React 18/19 or @examslice/vue for Vue 3. Both provide useExamSlicer() with automatic ONNX/WebGPU disposal, direct File/Blob/Canvas decoding, and the zero-CSS interactive <ExamSliceCanvas /> editor.",
+                },
+                {
+                  q: "How is ExamSlice different from PaddleOCR, MinerU, or Docling?",
+                  a: "PaddleOCR, MinerU, and Docling are Python server-side general OCR and PDF-to-Markdown tools. ExamSlice is a browser-native TypeScript/ONNX engine built specifically for exam papers, outputting nested Section -> Material -> Question -> Sub-Question -> Linked Figure trees with cross-column bboxes and interactive React/Vue box editors.",
+                },
+                {
+                  q: "Can I self-host the ONNX model weights on a private CDN or intranet?",
+                  a: "Yes. Host the models/ directory on any static server with CORS enabled and pass modelBaseUrl to createExamSlicer() or useExamSlicer().",
+                },
+                {
+                  q: "When should I choose ExamSlice Open Source vs. Spilt Commercial Pro?",
+                  a: "Choose ExamSlice Open Source (Apache-2.0, 0 VLM, 88.2% F1@50) for zero-upload browser splitting of clean scans and PDFs; choose Spilt Commercial Pro (97.7% F1@50) for ultra-tall stitched screenshots, perspective deskew, handwriting erasure, 8B SoM VLM refinement, cross-page stitching, OMML Word/Typst export, and K-12 OMR grading.",
+                },
+              ];
+
         const jsonLd = JSON.stringify(
           {
             "@context": "https://schema.org",
-            "@type": "SoftwareApplication",
-            name: "ExamSlice",
-            applicationCategory: "DeveloperApplication",
-            operatingSystem: "Web Browser (WebGPU, WebAssembly CPU)",
-            softwareVersion: version,
-            license: "https://www.apache.org/licenses/LICENSE-2.0",
-            url: canonicalUrl,
-            codeRepository: "https://github.com/examslice/examslice",
-            inLanguage: locale === "zh" ? ["zh-CN", "en"] : ["en", "zh-CN"],
-            offers: {
-              "@type": "Offer",
-              price: "0",
-              priceCurrency: locale === "zh" ? "CNY" : "USD",
-            },
-            description: meta.description,
+            "@graph": [
+              {
+                "@type": "SoftwareApplication",
+                "@id": `${SITE_ORIGIN}/#software`,
+                name: "ExamSlice",
+                applicationCategory: "DeveloperApplication",
+                operatingSystem: "Web Browser (WebGPU, WebAssembly CPU)",
+                softwareVersion: version,
+                license: "https://www.apache.org/licenses/LICENSE-2.0",
+                url: canonicalUrl,
+                codeRepository: "https://github.com/examslice/examslice",
+                programmingLanguage: ["TypeScript", "JavaScript"],
+                inLanguage: locale === "zh" ? ["zh-CN", "en"] : ["en", "zh-CN"],
+                sameAs: [
+                  "https://github.com/examslice/examslice",
+                  "https://www.npmjs.com/package/examslice",
+                  "https://www.npmjs.com/package/@examslice/react",
+                  "https://www.npmjs.com/package/@examslice/vue",
+                  "https://huggingface.co/examslice/examslice-models",
+                  "https://www.modelscope.cn/models/neatfold/examslice-models",
+                ],
+                featureList:
+                  locale === "zh"
+                    ? [
+                        "浏览器本地 WebGPU 与纯 CPU (WASM) 零上传推理",
+                        "3.35 MB 纯 2D 版面图网络与递归 XY-Cut 多栏切分",
+                        "大题 -> 材料/主试题 -> 小问 -> 关联附图多级嵌套树",
+                        "官方 TypeScript、React (@examslice/react) 与 Vue 3 (@examslice/vue) SDK",
+                        "交互式切框画布与独立题图/附图 PNG 导出",
+                      ]
+                    : [
+                        "100% in-browser WebGPU & CPU (WASM) inference with zero uploads",
+                        "3.35 MB Pure-2D Layout-Graph Transformer + Recursive XY-Cut multi-column splitting",
+                        "Nested Section -> Material/Question -> Sub-Question -> Linked Figure hierarchy",
+                        "Official TypeScript, React (@examslice/react), and Vue 3 (@examslice/vue) SDKs",
+                        "Interactive SVG bounding-box editor and standalone PNG/JSON export",
+                      ],
+                offers: {
+                  "@type": "Offer",
+                  price: "0",
+                  priceCurrency: locale === "zh" ? "CNY" : "USD",
+                },
+                description: meta.description,
+              },
+              {
+                "@type": "FAQPage",
+                "@id": `${canonicalUrl}#faq`,
+                inLanguage: htmlLang,
+                mainEntity: faqItems.map((item) => ({
+                  "@type": "Question",
+                  name: item.q,
+                  acceptedAnswer: {
+                    "@type": "Answer",
+                    text: item.a,
+                  },
+                })),
+              },
+            ],
           },
           null,
           2,

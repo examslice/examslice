@@ -1,0 +1,216 @@
+# ExamSlice — Complete Technical Reference for AI Search & Coding Agents
+
+> ExamSlice is an Apache-2.0 open-source, local-first browser WebGPU & CPU (WebAssembly) exam-paper question splitting and multi-level hierarchy nesting SDK. It runs 100% client-side with zero backend uploads and ships official TypeScript (`examslice`), React (`@examslice/react`), and Vue 3 (`@examslice/vue`) packages.
+
+- Official Website: https://examslice.cc/ (Chinese default with automatic browser-language routing to https://examslice.cc/en/ for non-Chinese visitors)
+- GitHub Repository: https://github.com/examslice/examslice
+- Latest Release: v0.1.8 (Apache-2.0)
+- Model Weights (Hugging Face): https://huggingface.co/examslice/examslice-models
+- Model Weights (ModelScope CN): https://www.modelscope.cn/models/neatfold/examslice-models
+- Engineering Contact: ooxpage@gmail.com
+
+---
+
+## 1. Core Architecture & Model Pipeline
+
+ExamSlice executes a 4-stage on-device ONNX pipeline via `onnxruntime-web` inside a browser Web Worker. All weights are SHA-256 verified on download and cached persistently in local browser OPFS (Origin Private File System), with graceful fallback to in-memory caching when storage is restricted.
+
+1. **Layout Detection**: `pp_doclayout_plus_l_fp16.onnx` (62.44 MB) detects text blocks, titles, formulas, tables, figures, headers, and footers.
+2. **Line Detection & Cue OCR**: `pp_ocr_v5_det_fp16.onnx` (42.13 MB) + `pp_ocr_v5_rec_fp16.onnx` (40.39 MB) + `pp_ocr_v5_dict.txt` (72 KB) extracts question-number cues and splits merged multi-question blocks (`enableAntiMergeSplit`).
+3. **Recursive XY-Cut & Pure-2D Layout-Graph Transformer**: `examslice_grouper_fp16.onnx` (3.35 MB) + `grouper_vocab.json` (25 KB) builds a permutation-invariant 2D spatial graph with zero hardcoded 1/2-column assumptions, supporting 1-column, 2-column cross-stitch, A3 3-column, 65/35 asymmetric workbooks, and 1+2 mixed exam layouts.
+4. **Structured Hierarchy Decoding**: Emits `QuestionNode[]` (`section -> material / question -> sub_question`) with multi-segment cross-column `bboxes` and linked `figureBboxes`.
+
+### Runtime Backends
+- **WebGPU (default when available)**: ~1.1–1.6 seconds per page on desktop GPUs (Chrome/Edge 113+).
+- **Pure CPU WebAssembly (`wasm`)**: automatic transparent fallback when WebGPU is unavailable or an operator fails; supports multi-threaded WASM SIMD (`wasmNumThreads`) when `COOP`/`COEP` headers are set.
+
+---
+
+## 2. Official Packages & Installation
+
+| Package | Version | Purpose |
+| :--- | :--- | :--- |
+| `examslice` | 0.1.8 | Unified browser SDK (`createExamSlicer`, `examslice/worker`, re-exports `@examslice/core` & `@examslice/webgpu`) |
+| `@examslice/react` | 0.1.8 | React 18/19 `useExamSlicer()` hook + zero-CSS interactive `<ExamSliceCanvas />` |
+| `@examslice/vue` | 0.1.8 | Vue 3 `useExamSlicer()` composable + zero-CSS interactive `<ExamSliceCanvas />` |
+| `@examslice/core` | 0.1.8 | Zero-dependency geometry, Recursive XY-Cut, anti-merge & immutable tree editors |
+| `@examslice/webgpu` | 0.1.8 | `onnxruntime-web` WebGPU/WASM runtime, OPFS cache, SHA-256 loader & BYOK VLM adapter |
+
+### Quick Start — React (`@examslice/react`)
+
+```bash
+npm install @examslice/react
+```
+
+```tsx
+import { useState } from "react";
+import { ExamSliceCanvas, useExamSlicer } from "@examslice/react";
+
+export function ExamSplitter() {
+  const { status, nodes, result, slice, updateNodeBox, mergeNodes, deleteNode } = useExamSlicer({
+    config: { mirror: "huggingface", preferredBackend: "auto" }, // use "modelscope" in China
+  });
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+
+  async function onUpload(file: File) {
+    setImageUrl(URL.createObjectURL(file));
+    await slice(file, { enableAntiMergeSplit: true, enableNeuralGrouper: true });
+  }
+
+  return (
+    <>
+      <input type="file" accept="image/*" onChange={(e) => e.target.files?.[0] && void onUpload(e.target.files[0])} />
+      <p>Status: {status}</p>
+      {imageUrl && result && (
+        <ExamSliceCanvas
+          imageSrc={imageUrl}
+          imageWidth={result.imageWidth}
+          imageHeight={result.imageHeight}
+          nodes={nodes}
+          selectedIds={selectedIds}
+          editable
+          onSelect={(id, { multi }) =>
+            setSelectedIds((prev) =>
+              multi ? (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]) : [id],
+            )
+          }
+          onUpdateBbox={updateNodeBox}
+        />
+      )}
+    </>
+  );
+}
+```
+
+### Quick Start — Vue 3 (`@examslice/vue`)
+
+```bash
+npm install @examslice/vue
+```
+
+```vue
+<script setup lang="ts">
+import { ref } from "vue";
+import { ExamSliceCanvas, useExamSlicer } from "@examslice/vue";
+
+const { status, nodes, result, slice, updateNodeBox } = useExamSlicer({
+  config: { mirror: "huggingface", preferredBackend: "auto" },
+});
+const imageUrl = ref<string | null>(null);
+const selectedIds = ref<string[]>([]);
+
+async function onUpload(e: Event) {
+  const file = (e.target as HTMLInputElement).files?.[0];
+  if (!file) return;
+  imageUrl.value = URL.createObjectURL(file);
+  await slice(file);
+}
+</script>
+
+<template>
+  <input type="file" accept="image/*" @change="onUpload" />
+  <ExamSliceCanvas
+    v-if="imageUrl && result"
+    :image-src="imageUrl"
+    :image-width="result.imageWidth"
+    :image-height="result.imageHeight"
+    :nodes="nodes"
+    :selected-ids="selectedIds"
+    editable
+    @select="(id) => (selectedIds = [id])"
+    @update:bbox="updateNodeBox"
+  />
+</template>
+```
+
+### Quick Start — Vanilla TypeScript & Web Worker (`examslice`)
+
+```bash
+npm install examslice
+```
+
+```ts
+import { createExamSlicer } from "examslice";
+
+const slicer = createExamSlicer({
+  mode: "local",
+  mirror: "huggingface", // or "modelscope" / custom `modelBaseUrl`
+  preferredBackend: "auto",
+});
+
+const result = await slicer.sliceImage(imageData, {
+  enableAntiMergeSplit: true,
+  enableNeuralGrouper: true,
+});
+```
+
+---
+
+## 3. Output Data Schema (`QuestionNode`)
+
+```ts
+export type BBox = readonly [x1: number, y1: number, x2: number, y2: number];
+export type QuestionNodeType = "section" | "material" | "question" | "sub_question";
+
+export interface QuestionNode {
+  id: string;
+  nodeType: QuestionNodeType;
+  label: string;
+  bboxes: BBox[];        // per-column segments for cross-column questions
+  figureBboxes: BBox[];  // linked diagram regions for standalone PNG export
+  children: QuestionNode[];
+  blockIds: string[];
+  sharedRefIds: string[];
+  text: string;
+}
+```
+
+---
+
+## 4. Benchmarks & Tool Comparison
+
+### ExamSlice Open Source vs. Spilt Commercial Pro
+Evaluated on the same 12-page multi-subject validation set (`ccace/chinese-exam-question-regions`, 64 ground-truth questions):
+
+| Metric | ExamSlice Open Source (0 VLM, In-Browser) | Spilt Commercial Pro (Server / On-Prem) |
+| :--- | :---: | :---: |
+| F1@50 | 88.2% | 97.7% |
+| Strict F1@70 | 77.9% | 96.2% |
+| Precision@50 | 83.3% | 95.5% |
+| Recall@50 | 93.8% | 100.0% |
+| Box mIoU | 0.870 | 0.930 |
+| Miss Rate | 6.2% | 0.0% |
+
+### ExamSlice vs. General Document Parsers (PaddleOCR / MinerU / Docling)
+
+| Dimension | ExamSlice Open Source | PaddleOCR / PP-Structure | MinerU | Docling |
+| :--- | :--- | :--- | :--- | :--- |
+| Execution Environment | 100% in-browser (WebGPU / CPU WASM), zero server | Python / C++ server | Python + GPU server | Python server |
+| Primary Output | Exam `Section -> Question -> Sub-Q -> Figure` tree | Flat OCR lines / layout regions | General PDF-to-Markdown | General PDF/Office JSON & Markdown |
+| Cross-Column Question Stitching | Native multi-segment `bboxes` per question | Not built-in | Reading order only | Reading order only |
+| Linked Figure Extraction | Native `figureBboxes` bound to each question | Standalone figures (unlinked to questions) | Standalone images | Standalone images |
+| Frontend SDK & Box Editor | Official `@examslice/react` & `@examslice/vue` + SVG editor | None | None | None |
+| Best Fit | Browser-local exam splitting, EdTech web apps, zero-upload privacy | General OCR & table extraction | Research papers / generic PDF to Markdown | Enterprise document ingestion for RAG |
+
+---
+
+## 5. Frequently Asked Questions
+
+**Q: Can ExamSlice split exam papers completely offline inside a browser without uploading images to a server?**
+A: Yes. ExamSlice runs layout detection, OCR cue extraction, and the 3.35 MB Pure-2D Layout-Graph grouper locally in a browser Web Worker via WebGPU or CPU WebAssembly. Model weights are SHA-256 verified and cached in local OPFS; exam images and PDFs never leave the user's device.
+
+**Q: Does ExamSlice work on computers without a GPU or WebGPU support?**
+A: Yes. With `preferredBackend: "auto"` (default), ExamSlice automatically falls back to CPU WebAssembly (`wasm`) when WebGPU is unavailable or fails. You can also set `preferredBackend: "wasm"` explicitly and enable multi-threaded WASM SIMD via `COOP`/`COEP` headers.
+
+**Q: How do I integrate ExamSlice into a React or Vue 3 application?**
+A: Install `@examslice/react` for React 18/19 or `@examslice/vue` for Vue 3. Both packages provide `useExamSlicer()` (automatic ONNX/WebGPU disposal on unmount, cancellation, direct `File`/`Blob`/`Canvas` decoding, and box-editing helpers) plus the zero-CSS `<ExamSliceCanvas />` interactive overlay component.
+
+**Q: How is ExamSlice different from MinerU, Docling, or PaddleOCR?**
+A: MinerU, Docling, and PaddleOCR are Python server-side general document/OCR engines outputting Markdown or flat blocks. ExamSlice is a browser-native TypeScript/ONNX engine purpose-built for exam papers, outputting nested `Section -> Material -> Question -> Sub-Question -> Linked Figure` trees with cross-column bounding boxes and interactive frontend box editors.
+
+**Q: Can I self-host the ONNX model weights on an internal network or private CDN?**
+A: Yes. Host the `models/` files on any static HTTP server with CORS headers and pass `modelBaseUrl: "https://cdn.example.com/examslice-models"` to `createExamSlicer()` or `useExamSlicer()`.
+
+**Q: What are the limitations of ExamSlice Open Source compared to Spilt Commercial Pro?**
+A: ExamSlice Open Source (0 VLM, Apache-2.0) is designed for clean single-page scans and multi-page PDFs. It does not include ultra-tall stitched screenshot auto-slicing, camera perspective deskew, heavy handwriting erasure, 8B SoM VLM semantic refinement, cross-page PDF continuation stitching, native OMML Word / Typst A3 sealed exam PDF export, or K-12 OMR grading — all of which are provided in Spilt Commercial Pro (https://examslice.cc/en/compare).

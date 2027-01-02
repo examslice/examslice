@@ -624,22 +624,40 @@ export function DocsPage() {
                 {(
                   [
                     {
-                      qZh: "浏览器支持情况？",
-                      qEn: "Browser compatibility?",
-                      aZh: "Chrome / Edge 113+ 及启用 WebGPU 的现代浏览器可获 GPU 加速；不支持时自动降级至 WASM。PDF 渲染需 Chrome / Edge 119+ 或支持 Promise.withResolvers 的浏览器。",
-                      aEn: "Chrome / Edge 113+ and WebGPU browsers use GPU acceleration; others fall back to WASM automatically. PDF rendering requires Chrome / Edge 119+ or another browser with Promise.withResolvers.",
+                      qZh: "ExamSlice 可以在浏览器纯本地离线切分试卷而不上传服务器吗？",
+                      qEn: "Can ExamSlice split exam papers offline in the browser without uploading?",
+                      aZh: "可以。ExamSlice 通过 WebGPU 与 CPU WebAssembly 在浏览器 Web Worker 内完成版面检测、题号 OCR 与 3.35 MB 纯 2D 版面图分组，模型权重经 SHA-256 校验后缓存在本地 OPFS，试卷图片与 PDF 零上传。",
+                      aEn: "Yes. Layout detection, cue OCR, and the 3.35 MB Pure-2D Layout-Graph grouper run inside a browser Web Worker via WebGPU or CPU WASM. Weights are SHA-256 verified and cached in local OPFS so exam files never leave the device.",
                     },
                     {
-                      qZh: "试卷数据会上传吗？",
-                      qEn: "Are files uploaded?",
-                      aZh: "不会。全部推理在本地浏览器完成，模型权重首次下载后缓存在本机 OPFS。",
-                      aEn: "No. Inference runs locally in the browser; weights are cached in local OPFS.",
+                      qZh: "没有独立显卡或不支持 WebGPU 的电脑能运行吗？",
+                      qEn: "Does ExamSlice work on machines without a GPU or WebGPU?",
+                      aZh: "可以。默认 preferredBackend: \"auto\" 在 WebGPU 不可用或算子异常时会自动无感降级至 CPU WebAssembly（WASM），开启 COOP/COEP 响应头可启用多线程 SIMD 加速；PDF 渲染需支持 Promise.withResolvers 的现代浏览器（Chrome / Edge 119+）。",
+                      aEn: "Yes. With preferredBackend: \"auto\", ExamSlice falls back transparently to CPU WebAssembly (WASM) when WebGPU is unavailable, with optional multi-threaded SIMD via COOP/COEP headers. PDF rendering requires Chrome / Edge 119+ or a browser supporting Promise.withResolvers.",
                     },
                     {
-                      qZh: "支持内网或自有 CDN 托管权重吗？",
-                      qEn: "Can I self-host model weights?",
-                      aZh: "支持。将 models/ 放置于任意静态服务并在初始化时传入 modelBaseUrl 即可。",
-                      aEn: "Yes. Host models/ on any static server with CORS and pass modelBaseUrl.",
+                      qZh: "如何在 React 或 Vue 3 项目中快速集成？",
+                      qEn: "How do I integrate ExamSlice into a React or Vue 3 app?",
+                      aZh: "安装官方 @examslice/react（React 18/19）或 @examslice/vue（Vue 3），直接使用 useExamSlicer() 管理显存生命周期、直接传入 File/Blob/Canvas，并配合零样式依赖的 <ExamSliceCanvas /> 实现交互式改框与画框。",
+                      aEn: "Install @examslice/react (React 18/19) or @examslice/vue (Vue 3). Both ship useExamSlicer() with automatic ONNX/WebGPU disposal, direct File/Blob/Canvas decoding, and the zero-CSS <ExamSliceCanvas /> interactive overlay.",
+                    },
+                    {
+                      qZh: "ExamSlice 与 PaddleOCR、MinerU、Docling 有什么区别？",
+                      qEn: "How is ExamSlice different from PaddleOCR, MinerU, or Docling?",
+                      aZh: "PaddleOCR、MinerU、Docling 是 Python 服务端通用 OCR 与 PDF 转 Markdown 工具；ExamSlice 是专为试卷打造的浏览器原生引擎，直接输出大题 -> 主题 -> 小问 -> 附图多级嵌套树、跨栏多段框与前端交互改框 SDK。",
+                      aEn: "PaddleOCR, MinerU, and Docling are Python server-side general OCR and PDF-to-Markdown tools. ExamSlice is a browser-native TypeScript/ONNX engine purpose-built for exam papers, outputting nested Section -> Material -> Question -> Sub-Question -> Linked Figure trees with cross-column bboxes.",
+                    },
+                    {
+                      qZh: "支持内网或自有 CDN 托管模型权重吗？",
+                      qEn: "Can I self-host model weights on a private CDN or intranet?",
+                      aZh: "支持。将 models/ 目录放置于任意开启 CORS 的静态文件服务，并在 createExamSlicer() 或 useExamSlicer() 初始化时传入 modelBaseUrl 即可。",
+                      aEn: "Yes. Host models/ on any static HTTP server with CORS enabled and pass modelBaseUrl to createExamSlicer() or useExamSlicer().",
+                    },
+                    {
+                      qZh: "开源版和 Spilt 商用高精度版怎么选？",
+                      qEn: "When should I choose ExamSlice Open Source vs. Spilt Commercial Pro?",
+                      aZh: "开源版（Apache-2.0，零 VLM，88.2% F1@50）适合清晰单页扫描件与多页 PDF 的前端本地切题；若需 97.7% F1 精度、超长拼接长图拆页、拍照展平、手写擦除、跨页续题拼接、Word/Typst 排版与 OMR 阅卷，请选择 Spilt 商用高精度版。",
+                      aEn: "Choose ExamSlice Open Source (Apache-2.0, 0 VLM, 88.2% F1@50) for zero-upload browser splitting of clean scans and PDFs; choose Spilt Commercial Pro (97.7% F1@50) for ultra-tall screenshots, perspective deskew, handwriting erasure, cross-page stitching, OMML Word/Typst export, and OMR grading.",
                     },
                   ] as const
                 ).map((item) => (

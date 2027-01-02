@@ -201,6 +201,81 @@ const OSS_LIMITATIONS = [
   },
 ] as const;
 
+const PARSER_COMPARISON_ROWS = [
+  {
+    dimZh: "运行环境",
+    dimEn: "Runtime",
+    examsliceZh: "100% 浏览器本地（WebGPU / CPU WASM）",
+    examsliceEn: "100% In-Browser (WebGPU / CPU WASM)",
+    paddleZh: "Python / C++ 服务端",
+    paddleEn: "Python / C++ Server",
+    mineruZh: "Python + GPU 服务端",
+    mineruEn: "Python + GPU Server",
+    doclingZh: "Python 服务端",
+    doclingEn: "Python Server",
+  },
+  {
+    dimZh: "核心输出结构",
+    dimEn: "Primary Output",
+    examsliceZh: "大题 → 主题 → 小问 → 附图嵌套树",
+    examsliceEn: "Section → Question → Sub-Q → Figure tree",
+    paddleZh: "扁平 OCR 行 / 版面区域",
+    paddleEn: "Flat OCR lines / layout regions",
+    mineruZh: "通用文档 Markdown / JSON",
+    mineruEn: "Generic PDF-to-Markdown / JSON",
+    doclingZh: "通用文档结构化 JSON / Markdown",
+    doclingEn: "Generic PDF/Office JSON / Markdown",
+  },
+  {
+    dimZh: "跨栏试题分框",
+    dimEn: "Cross-Column Question BBoxes",
+    examsliceZh: "原生多段 bboxes 归并",
+    examsliceEn: "Native multi-segment bboxes",
+    paddleZh: "不支持",
+    paddleEn: "Not built-in",
+    mineruZh: "仅阅读顺序拼接",
+    mineruEn: "Reading order only",
+    doclingZh: "仅阅读顺序拼接",
+    doclingEn: "Reading order only",
+  },
+  {
+    dimZh: "试题与附图关联",
+    dimEn: "Question-to-Figure Linking",
+    examsliceZh: "原生 figureBboxes 绑定到具体题号",
+    examsliceEn: "Native figureBboxes linked per question",
+    paddleZh: "独立图片框，不归属题号",
+    paddleEn: "Standalone figures (unlinked)",
+    mineruZh: "独立插图引用",
+    mineruEn: "Standalone images",
+    doclingZh: "独立插图元素",
+    doclingEn: "Standalone images",
+  },
+  {
+    dimZh: "前端框架 SDK 与改框",
+    dimEn: "Frontend SDK & Box Editor",
+    examsliceZh: "官方 @examslice/react & @examslice/vue + 交互画布",
+    examsliceEn: "Official @examslice/react & @examslice/vue + SVG editor",
+    paddleZh: "无",
+    paddleEn: "None",
+    mineruZh: "无",
+    mineruEn: "None",
+    doclingZh: "无",
+    doclingEn: "None",
+  },
+  {
+    dimZh: "最适合场景",
+    dimEn: "Best Fit",
+    examsliceZh: "试卷切题、教研题库前端、零上传隐私场景",
+    examsliceEn: "Exam splitting, EdTech web apps, zero-upload privacy",
+    paddleZh: "通用图文 OCR 与表格提取",
+    paddleEn: "General OCR & table extraction",
+    mineruZh: "论文 / 财报等通用 PDF 转 Markdown",
+    mineruEn: "Papers / reports PDF-to-Markdown",
+    doclingZh: "企业文档入库与 RAG 预处理",
+    doclingEn: "Enterprise document ingestion & RAG",
+  },
+] as const;
+
 function MatrixCell({
   value,
   locale,
@@ -471,6 +546,67 @@ export function ComparePage() {
               </TableRow>
             ))}
           </TableBody>
+          </Table>
+        </div>
+      </Card>
+
+      {/* Tool Selection Comparison: ExamSlice vs General Document Parsers */}
+      <Card id="parsers" className="scroll-mt-20 overflow-hidden">
+        <CardHeader className="border-b border-border/70 pb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <CardTitle className="text-base sm:text-lg">
+                {locale === "zh"
+                  ? "技术选型：ExamSlice vs. 通用文档解析库"
+                  : "Tool Comparison: ExamSlice vs. General Document Parsers"}
+              </CardTitle>
+              <CardDescription className="mt-1 text-xs">
+                {locale === "zh"
+                  ? "PaddleOCR、MinerU、Docling 擅长服务端通用文档解析；ExamSlice 专为浏览器端零上传「试卷切题与多级嵌套」设计。"
+                  : "PaddleOCR, MinerU, and Docling excel at server-side general documents; ExamSlice is purpose-built for zero-upload in-browser exam question trees."}
+              </CardDescription>
+            </div>
+            <Badge variant="secondary" className="font-mono text-[11px]">
+              PaddleOCR · MinerU · Docling
+            </Badge>
+          </div>
+        </CardHeader>
+        <div className="overflow-x-auto">
+          <Table className="min-w-[680px]">
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-[150px] whitespace-nowrap">
+                  {locale === "zh" ? "对比维度" : "Dimension"}
+                </TableHead>
+                <TableHead className="bg-primary/[0.04] font-semibold text-primary">
+                  ExamSlice (OSS)
+                </TableHead>
+                <TableHead>PaddleOCR / PP-Structure</TableHead>
+                <TableHead>MinerU</TableHead>
+                <TableHead>Docling</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {PARSER_COMPARISON_ROWS.map((row) => (
+                <TableRow key={row.dimEn}>
+                  <TableCell className="whitespace-nowrap text-xs font-medium text-foreground">
+                    {locale === "zh" ? row.dimZh : row.dimEn}
+                  </TableCell>
+                  <TableCell className="bg-primary/[0.03] text-xs font-medium text-foreground">
+                    {locale === "zh" ? row.examsliceZh : row.examsliceEn}
+                  </TableCell>
+                  <TableCell className="text-xs text-muted-foreground">
+                    {locale === "zh" ? row.paddleZh : row.paddleEn}
+                  </TableCell>
+                  <TableCell className="text-xs text-muted-foreground">
+                    {locale === "zh" ? row.mineruZh : row.mineruEn}
+                  </TableCell>
+                  <TableCell className="text-xs text-muted-foreground">
+                    {locale === "zh" ? row.doclingZh : row.doclingEn}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
           </Table>
         </div>
       </Card>

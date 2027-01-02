@@ -1,4 +1,36 @@
+# ExamSlice robots.txt — Search engines and AI retrieval crawlers are welcome.
+# Machine-readable LLM summaries:
+#   https://examslice.cc/llms.txt
+#   https://examslice.cc/llms-full.txt
+
 User-agent: *
+Allow: /
+
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: GPTBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+User-agent: Bytespider
+Allow: /
+
+User-agent: Baiduspider
+Allow: /
+
+User-agent: Applebot-Extended
 Allow: /
 
 Sitemap: https://examslice.cc/sitemap.xml
