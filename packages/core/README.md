@@ -17,12 +17,13 @@ pnpm add examslice
 - `assignColumnsAndOrder()` — Recursive XY-Cut for arbitrary K-column & mixed layouts
 - `attachOcrAndSplitMergedBlocks()` — 1-to-1 line matching and anti-merge splitting
 - `groupBlocksDeterministic()` — Fast fallback hierarchical tree builder
-- `updateNodeBbox()`, `mergeQuestionNodes()`, `deleteQuestionNode()`, `addManualQuestionNode()` — Immutable UI box editors
+- `updateNodeBbox()`, `canMergeNodes()`, `mergeQuestionNodes()`, `deleteQuestionNode()`, `addManualQuestionNode()` — Immutable UI box editors with multi-column & hierarchy merge guards
 
 ## Links
 
-- Live Demo: [https://examslice.cc](https://examslice.cc)
+- Live Demo: [https://examslice.cc/en/](https://examslice.cc/en/)
 - Repository: [https://github.com/examslice/examslice](https://github.com/examslice/examslice)
+- Framework SDKs: [`@examslice/react`](https://www.npmjs.com/package/@examslice/react) · [`@examslice/vue`](https://www.npmjs.com/package/@examslice/vue) · [`@examslice/elements`](https://www.npmjs.com/package/@examslice/elements)
 
 ## License
 

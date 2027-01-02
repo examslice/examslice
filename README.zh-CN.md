@@ -18,7 +18,7 @@
 
 <p align="center">
   <a href="https://examslice.cc/zh-CN/"><strong>在线演示站 (中文)</strong></a> ·
-  <a href="https://examslice.cc/"><strong>Live Studio (EN)</strong></a> ·
+  <a href="https://examslice.cc/en/"><strong>Live Studio (EN)</strong></a> ·
   <a href="https://examslice.cc/zh-CN/playground"><strong>在线工作台</strong></a> ·
   <a href="./README.md"><strong>English</strong></a> ·
   <a href="https://www.modelscope.cn/models/neatfold/examslice-models">魔搭 ModelScope</a> ·
@@ -31,11 +31,11 @@
 
 ## ✨ 核心亮点
 
-- **纯 2D 版面图网络（`3.35 MB`）** — 置换不变 2D 空间图网络 + **递归 XY-Cut**，内置装订/弥封线外残片过滤、卷头区锚定与题号单调一致性校验（`v0.1.5`），无固定 1/2 栏假设，原生适配单栏、双栏、A3 三栏、65/35 教辅与上单下双混排。
+- **纯 2D 版面图网络（`3.35 MB`）** — 置换不变 2D 空间图网络 + **递归 XY-Cut**，内置装订/弥封线外残片过滤、卷头区锚定与题号单调一致性校验，无固定 1/2 栏假设，原生适配单栏、双栏、A3 三栏、65/35 教辅与上单下双混排。
 - **多级嵌套结构树** — 直接输出 `大题 → 材料/主试题 → 嵌套小问 → 关联附图`（`QuestionNode[]`），跨栏自动分框，附图独立裁切。
 - **支持 WebGPU 与纯 CPU（WASM）** — 有显卡走 WebGPU 加速（`~1.1–1.6s/页`），无独显设备自动降级多线程 CPU WASM SIMD，开箱即用。
-- **100% 本地离线隐私** — 全程运行在浏览器 Web Worker 中；权重经 SHA-256 校验后缓存在本地 **OPFS**，试卷与 PDF 零上传。
-- **多页面 Studio 工作台（`apps/studio`）** — 基于 React + shadcn/ui 构建（`/` · `/playground` · `/docs` · `/compare`），内置 5 套演示卷、多页 PDF 渲染、交互改框及 PNG/JSON 导出。
+- **100% 本地离线隐私** — 全程运行在浏览器 Web Worker 中，支持 `AbortSignal` 协作式取消；权重经 SHA-256 校验后缓存在本地 **OPFS**（受限环境自动降级内存缓存），试卷与 PDF 零上传。
+- **官方框架 SDK 与双语 Studio 工作台** — 提供 `@examslice/react`、`@examslice/vue` 与零框架 `@examslice/elements` Web Component 适配包，配套中英双语多页面 shadcn/ui 工作台（`/zh-CN/` · `/en/` · `/playground` · `/docs` · `/compare`），内置 5 套演示卷、兼容旧版浏览器的多页 PDF 渲染、触控/指针交互改框及 PNG/JSON 导出。
 
 ---
 
@@ -107,7 +107,7 @@ pnpm add @examslice/elements
 ```
 
 <details>
-<summary><strong>⚛️ React 接入（<code>@examslice/react</code>）与 💚 Vue 3 接入（<code>@examslice/vue</code>）</strong></summary>
+<summary><strong>⚛️ React（<code>@examslice/react</code>）、💚 Vue 3（<code>@examslice/vue</code>）与 🧩 Web Component（<code>@examslice/elements</code>）</strong></summary>
 
 ```tsx
 // React（完整示例见 examples/react-vite）
@@ -127,6 +127,25 @@ import { ExamSliceCanvas, useExamSlicer } from "@examslice/vue";
 const { status, nodes, result, slice, updateNodeBox } = useExamSlicer({
   config: { mirror: "modelscope", preferredBackend: "auto" },
 });
+</script>
+```
+
+```html
+<!-- 零构建 CDN Web Component（完整示例见 examples/html-cdn） -->
+<exam-slice-canvas id="canvas" editable></exam-slice-canvas>
+<script type="module">
+  import "https://esm.sh/@examslice/elements@0.2.0/define";
+  import { ExamSliceController } from "https://esm.sh/@examslice/elements@0.2.0";
+
+  const slicer = new ExamSliceController({
+    config: { mirror: "modelscope", preferredBackend: "auto" },
+  });
+  const canvas = document.getElementById("canvas");
+  const result = await slicer.slice(file);
+  canvas.src = URL.createObjectURL(file);
+  canvas.imageWidth = result.width;
+  canvas.imageHeight = result.height;
+  canvas.nodes = result.nodes;
 </script>
 ```
 
@@ -152,7 +171,22 @@ const cpuSlicer = createExamSlicer({
 
 ---
 
-## 📊 实测精度与版本对比
+## 📊 实测精度、横向对比与版本选型
+
+### ExamSlice vs. 通用开源文档解析器
+
+| 对比维度 | ExamSlice（`v0.2.0`） | PaddleOCR | MinerU | Docling |
+| :--- | :--- | :--- | :--- | :--- |
+| **运行环境** | **100% 浏览器本地（WebGPU / CPU WASM）** | Python / C++ 服务端 | Python + GPU 服务端 | Python 服务端 |
+| **核心输出结构** | **大题 → 主题 → 小问 → 附图嵌套树** | 扁平 OCR 行 / 版面区域 | 通用文档 Markdown / JSON | 通用文档结构化 JSON / Markdown |
+| **跨栏试题分框** | **原生多段 `bboxes` 归并** | 不支持 | 仅阅读顺序拼接 | 仅阅读顺序拼接 |
+| **试题与附图关联** | **原生 `figureBboxes` 绑定题号** | 独立图片框（不归属题号） | 独立插图引用 | 独立插图元素 |
+| **前端 SDK 与改框** | **官方 React / Vue 3 / Web Component + 画布** | 无 | 无 | 无 |
+| **最适合场景** | **试卷切题、教研题库前端、零上传隐私场景** | 通用图文 OCR 与表格提取 | 论文 / 财报 PDF 转 Markdown | 企业文档入库与 RAG 预处理 |
+
+完整在线选型对比页见 [examslice.cc/zh-CN/compare](https://examslice.cc/zh-CN/compare)。
+
+### 开源版 vs. Spilt 商用高精度版
 
 基于同一 12 页多学科真值验证集（`ccace/chinese-exam-question-regions`，64 道真值题）：
 
@@ -205,11 +239,12 @@ const cpuSlicer = createExamSlicer({
 
 - [x] 纯 2D 置换不变版面图神经网络（`3.35 MB` FP16 ONNX）
 - [x] 递归 XY-Cut 任意多栏与混排版面支持
-- [x] 浏览器 WebGPU + 纯 CPU（WASM）运行时、OPFS 缓存与 Web Worker
-- [x] 多页面 shadcn/ui 演示站与 5 套内置多版式样例
-- [ ] 极速轻量权重包（`~50 MB` 总下载体积，进一步加快首次加载）
-- [ ] Studio 浏览器端多页跨页续题辅助预览
-- [ ] Node.js ONNX Runtime 服务端适配与 CLI 工具
+- [x] 浏览器 WebGPU + 纯 CPU（WASM）运行时、OPFS 缓存（含内存自动降级）、Web Worker 与协作式取消
+- [x] 官方前端框架 SDK：`@examslice/react`、`@examslice/vue`、`@examslice/elements`（Web Component / CDN）
+- [x] 中英双语多页面 Studio 演示站、多页 PDF 解析与触控/指针交互式改框工作台
+- [ ] 极速轻量权重包（`~50 MB` 级移动端预设，进一步缩短首次冷启动）
+- [ ] Studio 多页 PDF 一键批量切题与单题切片 ZIP 打包导出
+- [ ] Node.js ONNX Runtime 服务端适配与可选 CLI 工具
 
 ---
 
@@ -217,6 +252,7 @@ const cpuSlicer = createExamSlicer({
 
 ```bash
 pnpm install
+pnpm lint
 pnpm check-types
 pnpm test
 pnpm build

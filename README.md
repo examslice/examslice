@@ -17,9 +17,9 @@
 </p>
 
 <p align="center">
-  <a href="https://examslice.cc/"><strong>Live Studio (EN)</strong></a> ·
+  <a href="https://examslice.cc/en/"><strong>Live Studio (EN)</strong></a> ·
   <a href="https://examslice.cc/zh-CN/"><strong>在线演示站 (中文)</strong></a> ·
-  <a href="https://examslice.cc/playground"><strong>Playground</strong></a> ·
+  <a href="https://examslice.cc/en/playground"><strong>Playground</strong></a> ·
   <a href="./README.zh-CN.md"><strong>简体中文</strong></a> ·
   <a href="https://huggingface.co/examslice/examslice-models">Hugging Face</a> ·
   <a href="https://www.modelscope.cn/models/neatfold/examslice-models">ModelScope</a> ·
@@ -31,11 +31,11 @@
 
 ## ✨ Highlights
 
-- **Pure-2D Layout-Graph Transformer (`3.35 MB`)** — Permutation-invariant 2D spatial graph network + **Recursive XY-Cut** with binding-margin bleed guards, masthead preamble anchoring, and monotonic question-number consistency (`v0.1.5`). Zero hardcoded 1/2-column heuristics; handles 1/2/3+ columns, `65/35` workbooks, and `1+2` mixed layouts.
+- **Pure-2D Layout-Graph Transformer (`3.35 MB`)** — Permutation-invariant 2D spatial graph network + **Recursive XY-Cut** with binding-margin bleed guards, masthead preamble anchoring, and monotonic question-number consistency. Zero hardcoded 1/2-column heuristics; handles 1/2/3+ columns, `65/35` workbooks, and `1+2` mixed layouts.
 - **Multi-Level Nesting Tree** — Outputs structured `Section → Material / Question → Sub-Question → Linked Figures` (`QuestionNode[]`) with per-column cross-stitch `bboxes` and standalone figure crops.
 - **WebGPU & Pure CPU (WASM)** — Hardware-accelerated via WebGPU (`~1.1–1.6s/page`) with transparent fallback to multi-threaded CPU WASM SIMD on machines without a GPU.
-- **100% Local & Private** — Runs inside a browser Web Worker. Weights are SHA-256 verified and cached in local **OPFS**; exam images and PDFs never leave the device.
-- **Interactive Studio (`apps/studio`)** — Multi-page React + shadcn/ui workbench (`/`, `/playground`, `/docs`, `/compare`) with 5 built-in sample layouts, multi-page PDF support, drag/resize/merge box editors, and PNG/JSON export.
+- **100% Local & Private** — Runs inside a browser Web Worker with cooperative `AbortSignal` cancellation. Weights are SHA-256 verified and cached in local **OPFS** (with automatic in-memory fallback when OPFS is unavailable); exam images and PDFs never leave the device.
+- **Framework SDKs & Interactive Studio** — Official `@examslice/react`, `@examslice/vue`, and zero-framework `@examslice/elements` Web Component packages, plus a bilingual shadcn/ui Studio (`/en/`, `/zh-CN/`, `/playground`, `/docs`, `/compare`) with 5 built-in layouts, legacy-compatible multi-page PDF parsing, touch/pointer box editors, and PNG/JSON export.
 
 ---
 
@@ -107,7 +107,7 @@ pnpm add @examslice/elements
 ```
 
 <details>
-<summary><strong>⚛️ React Example (<code>@examslice/react</code>) &amp; 💚 Vue 3 Example (<code>@examslice/vue</code>)</strong></summary>
+<summary><strong>⚛️ React (<code>@examslice/react</code>), 💚 Vue 3 (<code>@examslice/vue</code>) &amp; 🧩 Web Component (<code>@examslice/elements</code>)</strong></summary>
 
 ```tsx
 // React (see examples/react-vite)
@@ -127,6 +127,25 @@ import { ExamSliceCanvas, useExamSlicer } from "@examslice/vue";
 const { status, nodes, result, slice, updateNodeBox } = useExamSlicer({
   config: { mirror: "huggingface", preferredBackend: "auto" },
 });
+</script>
+```
+
+```html
+<!-- Zero-build CDN Web Component (see examples/html-cdn) -->
+<exam-slice-canvas id="canvas" editable></exam-slice-canvas>
+<script type="module">
+  import "https://esm.sh/@examslice/elements@0.2.0/define";
+  import { ExamSliceController } from "https://esm.sh/@examslice/elements@0.2.0";
+
+  const slicer = new ExamSliceController({
+    config: { mirror: "huggingface", preferredBackend: "auto" },
+  });
+  const canvas = document.getElementById("canvas");
+  const result = await slicer.slice(file);
+  canvas.src = URL.createObjectURL(file);
+  canvas.imageWidth = result.width;
+  canvas.imageHeight = result.height;
+  canvas.nodes = result.nodes;
 </script>
 ```
 
@@ -152,7 +171,22 @@ See [docs/sdk-guide.md](./docs/sdk-guide.md) for the complete Worker protocol, `
 
 ---
 
-## 📊 Benchmarks & Editions
+## 📊 Benchmarks, Comparisons & Editions
+
+### ExamSlice vs. General Document Parsers
+
+| Dimension | ExamSlice (`v0.2.0`) | PaddleOCR | MinerU | Docling |
+| :--- | :--- | :--- | :--- | :--- |
+| **Runtime** | **100% In-Browser (WebGPU / CPU WASM)** | Python / C++ Server | Python + GPU Server | Python Server |
+| **Primary Output** | **Section → Question → Sub-Q → Figure tree** | Flat OCR lines / layout regions | Generic PDF-to-Markdown / JSON | Generic PDF/Office JSON / Markdown |
+| **Cross-Column BBoxes** | **Native multi-segment `bboxes`** | Not built-in | Reading order only | Reading order only |
+| **Question-Figure Linking** | **Native `figureBboxes` per question** | Standalone figures | Standalone images | Standalone images |
+| **Frontend SDK & Editor** | **React, Vue 3, Web Component + SVG editor** | None | None | None |
+| **Best Fit** | **Exam splitting, EdTech web apps, zero-upload** | General OCR & tables | Papers / reports to Markdown | Enterprise doc ingestion & RAG |
+
+See the full interactive comparison matrix at [examslice.cc/en/compare](https://examslice.cc/en/compare).
+
+### Open Source vs. Spilt Commercial Pro
 
 Evaluated on the identical 12-page multi-subject validation set (`ccace/chinese-exam-question-regions`, 64 ground-truth questions):
 
@@ -205,10 +239,11 @@ Evaluated on the identical 12-page multi-subject validation set (`ccace/chinese-
 
 - [x] Pure-2D permutation-invariant Layout-Graph Transformer (`3.35 MB` FP16 ONNX)
 - [x] Recursive XY-Cut arbitrary multi-column & mixed-region partitioning
-- [x] Browser WebGPU + CPU (WASM) runtime with OPFS SHA-256 cache & Web Worker
-- [x] Multi-page shadcn/ui Studio with 5 built-in layouts & interactive box editors
+- [x] Browser WebGPU + CPU (WASM) runtime with OPFS SHA-256 cache (with in-memory fallback), Web Worker & cooperative cancellation
+- [x] Official framework SDKs: `@examslice/react`, `@examslice/vue`, and `@examslice/elements` (Web Component / CDN)
+- [x] Bilingual multi-page Studio with 5 built-in layouts, multi-page PDF support & interactive touch/pointer box editors
 - [ ] Lightweight mobile preset (`~50 MB` total download for instant cold start)
-- [ ] Client-side multi-page cross-page continuation preview in Studio
+- [ ] Batch multi-page PDF splitting and per-question ZIP export in Studio
 - [ ] Optional npm CLI & Node.js ONNX Runtime adapter
 
 ---
@@ -217,6 +252,7 @@ Evaluated on the identical 12-page multi-subject validation set (`ccace/chinese-
 
 ```bash
 pnpm install
+pnpm lint
 pnpm check-types
 pnpm test
 pnpm build
@@ -227,7 +263,7 @@ Open `http://localhost:4173` to launch **ExamSlice Studio**. Vite automatically 
 
 ## 🤝 Contact, Community & License
 
-- **Commercial Pro / Enterprise & Engineering Contact**: [`ooxpage@gmail.com`](mailto:ooxpage@gmail.com) · [Open Source vs Pro](https://examslice.cc/compare)
+- **Commercial Pro / Enterprise & Engineering Contact**: [`ooxpage@gmail.com`](mailto:ooxpage@gmail.com) · [Open Source vs Pro](https://examslice.cc/en/compare)
 - **WeChat Tech Support**: Scan below and note **`ExamSlice`**
 
 <p>
