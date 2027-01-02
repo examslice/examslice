@@ -6,9 +6,21 @@ import type {
   RgbaImage,
   SliceProgressEvent,
   WebGpuCapability,
+  WebGpuRuntimeConfig,
 } from "examslice";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createApp, createSSRApp, effectScope, h, nextTick, proxyRefs, reactive, watch } from "vue";
+import {
+  computed,
+  createApp,
+  createSSRApp,
+  effectScope,
+  h,
+  nextTick,
+  proxyRefs,
+  reactive,
+  ref,
+  watch,
+} from "vue";
 import { renderToString } from "vue/server-renderer";
 import {
   decoder,
@@ -454,4 +466,141 @@ it("publishes one coherent snapshot even when a synchronous watcher immediately 
   expect(api.pageWidth.value).toBe(0);
   stop();
   scope.stop();
+});
+
+it("unwraps ref() and computed() configs cleanly via MaybeRefOrGetter", async () => {
+  const seen: WebGpuRuntimeConfig[] = [];
+  const factory = vi.fn((cfg: WebGpuRuntimeConfig) => {
+    seen.push({ ...cfg });
+    return runtime();
+  });
+
+  const cfgRef = ref<WebGpuRuntimeConfig>({
+    mode: "local",
+    mirror: "modelscope",
+  });
+  const scope = effectScope();
+  const api = scope.run(() => useExamSlicer({ config: cfgRef, runtimeFactory: factory }))!;
+  await api.init();
+  expect(seen[0]).toMatchObject({ mode: "local", mirror: "modelscope" });
+  expect("__v_isRef" in (seen[0] as Record<string, unknown>)).toBe(false);
+
+  cfgRef.value = { mode: "local", mirror: "huggingface" };
+  await nextTick();
+  await api.init();
+  expect(seen[1]).toMatchObject({ mode: "local", mirror: "huggingface" });
+  scope.stop();
+
+  const mirror = ref<"modelscope" | "huggingface">("modelscope");
+  const computedCfg = computed<WebGpuRuntimeConfig>(() => ({
+    mode: "local",
+    mirror: mirror.value,
+  }));
+  const scope2 = effectScope();
+  const api2 = scope2.run(() => useExamSlicer({ config: computedCfg, runtimeFactory: factory }))!;
+  await api2.init();
+  expect(seen[2]).toMatchObject({ mode: "local", mirror: "modelscope" });
+  scope2.stop();
+});
+
+it("batches multi-field reactive config mutations atomically without half-mutated runtimes", async () => {
+  const factoryCalls: Array<{ mode?: string; apiKey?: string }> = [];
+  const factory = vi.fn((cfg: { mode?: string; pro?: { apiKey?: string } }) => {
+    factoryCalls.push({ mode: cfg.mode, apiKey: cfg.pro?.apiKey });
+    return runtime();
+  });
+  const cfg = reactive<{ mode: "local" | "pro"; pro?: { apiKey: string } }>({
+    mode: "local",
+  });
+  const scope = effectScope();
+  scope.run(() => useExamSlicer({ config: cfg, autoInit: true, runtimeFactory: factory }));
+  await nextTick();
+  expect(factoryCalls).toEqual([{ mode: "local", apiKey: undefined }]);
+
+  cfg.mode = "pro";
+  cfg.pro = { apiKey: "sk-live" };
+  await nextTick();
+  expect(factoryCalls).toEqual([
+    { mode: "local", apiKey: undefined },
+    { mode: "pro", apiKey: "sk-live" },
+  ]);
+  scope.stop();
+});
+
+it("does not trigger autoInit inside effectScope when window is undefined (Node SSR)", () => {
+  const origWindow = globalThis.window;
+  const factory = vi.fn(() => runtime());
+  vi.stubGlobal("window", undefined);
+  const scope = effectScope();
+  try {
+    scope.run(() => useExamSlicer({ autoInit: true, runtimeFactory: factory }));
+    expect(factory).not.toHaveBeenCalled();
+  } finally {
+    scope.stop();
+    vi.stubGlobal("window", origWindow);
+  }
+});
+
+it("watches reactive autoInit toggling from false to true after mount", async () => {
+  const factory = vi.fn(() => runtime());
+  const autoInit = ref(false);
+  const scope = effectScope();
+  const api = scope.run(() => useExamSlicer({ autoInit, runtimeFactory: factory }))!;
+  await nextTick();
+  expect(factory).not.toHaveBeenCalled();
+  expect(api.status.value).toBe("idle");
+
+  autoInit.value = true;
+  await vi.waitFor(() => {
+    expect(factory).toHaveBeenCalledTimes(1);
+    expect(api.status.value).toBe("ready");
+  });
+  scope.stop();
+});
+
+it("cancels an active resize when selectedIds is mutated in-place mid-drag", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const selectedIds = ref<string[]>(["Q1"]);
+  const onUpdateBbox = vi.fn();
+  const nodes = makeSampleNodes();
+  const app = createApp({
+    render() {
+      return h(ExamSliceCanvas, {
+        imageSrc: "data:,a",
+        imageWidth: 1000,
+        imageHeight: 1400,
+        nodes,
+        selectedIds: selectedIds.value,
+        editable: true,
+        "onUpdate:bbox": onUpdateBbox,
+      });
+    },
+  });
+  app.mount(host);
+  await nextTick();
+
+  const svg = host.querySelector("svg")!;
+  vi.spyOn(svg, "getBoundingClientRect").mockReturnValue({
+    left: 0,
+    top: 0,
+    width: 500,
+    height: 700,
+  } as DOMRect);
+  const handle = host.querySelector('[data-handle="Q1-0-se"]')!;
+  handle.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 1, button: 0 }));
+  await nextTick();
+
+  // In-place array mutation deselecting Q1 mid-drag
+  selectedIds.value.splice(0);
+  await nextTick();
+
+  svg.dispatchEvent(
+    new PointerEvent("pointerup", { bubbles: true, pointerId: 1, clientX: 300, clientY: 250 }),
+  );
+  await nextTick();
+  expect(onUpdateBbox).not.toHaveBeenCalled();
+
+  app.unmount();
+  host.remove();
 });

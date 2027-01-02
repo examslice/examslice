@@ -74,8 +74,14 @@ export function decodeDocLayoutDetections(
   options: DocLayoutDecodeOptions = {},
 ): AtomicBlock[] {
   validatePageSize(imageWidth, imageHeight);
-  const scoreThreshold = options.scoreThreshold ?? 0.42;
-  const nmsIouThreshold = options.nmsIouThreshold ?? 0.55;
+  const scoreThreshold =
+    typeof options.scoreThreshold === "number" && Number.isFinite(options.scoreThreshold)
+      ? Math.max(0, options.scoreThreshold)
+      : 0.42;
+  const nmsIouThreshold =
+    typeof options.nmsIouThreshold === "number" && Number.isFinite(options.nmsIouThreshold)
+      ? options.nmsIouThreshold
+      : 0.55;
   const rowCount = Math.floor(rawBoxes.length / 6);
 
   interface Candidate {
@@ -114,7 +120,10 @@ export function decodeDocLayoutDetections(
   candidates.sort((a, b) => b.score - a.score);
   const kept: Candidate[] = [];
   for (const cand of candidates) {
-    const duplicate = kept.some((existing) => bboxIou(existing.bbox, cand.bbox) >= nmsIouThreshold);
+    const duplicate = kept.some((existing) => {
+      const iou = bboxIou(existing.bbox, cand.bbox);
+      return iou > 0 && iou >= nmsIouThreshold;
+    });
     if (!duplicate) {
       kept.push(cand);
     }

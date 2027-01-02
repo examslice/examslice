@@ -18,6 +18,7 @@ export interface Copy {
   openLocalFile: string;
   sliceCurrent: string;
   slicing: string;
+  cancel: string;
   sliceAll: string;
   tabLive: string;
   tabJson: string;
@@ -39,6 +40,8 @@ export interface Copy {
   layerQuestions: string;
   layerSubQuestions: string;
   layerFigures: string;
+  multiSelect: string;
+  undo: string;
   addBox: string;
   mergeSelected: string;
   deleteSelected: string;
@@ -94,6 +97,7 @@ export const COPY: Record<Locale, Copy> = {
     openLocalFile: "打开文件",
     sliceCurrent: "开始切题",
     slicing: "切题中...",
+    cancel: "停止",
     sliceAll: "切全部页",
     tabLive: "画布",
     tabJson: "JSON",
@@ -115,6 +119,8 @@ export const COPY: Record<Locale, Copy> = {
     layerQuestions: "主题与材料",
     layerSubQuestions: "小问",
     layerFigures: "附图",
+    multiSelect: "多选",
+    undo: "撤销",
     addBox: "加框",
     mergeSelected: "合并",
     deleteSelected: "删除",
@@ -167,6 +173,7 @@ export const COPY: Record<Locale, Copy> = {
     openLocalFile: "Open File",
     sliceCurrent: "Slice",
     slicing: "Slicing...",
+    cancel: "Cancel",
     sliceAll: "Slice All",
     tabLive: "Canvas",
     tabJson: "JSON",
@@ -189,6 +196,8 @@ export const COPY: Record<Locale, Copy> = {
     layerQuestions: "Questions & materials",
     layerSubQuestions: "Sub-Q",
     layerFigures: "Figures",
+    multiSelect: "Multi-select",
+    undo: "Undo",
     addBox: "Add",
     mergeSelected: "Merge",
     deleteSelected: "Delete",

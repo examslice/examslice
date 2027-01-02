@@ -56,33 +56,140 @@ function nodeType(raw: unknown): QuestionNodeType {
 }
 
 function ids(raw: unknown): string[] {
-  if (
-    !Array.isArray(raw) ||
-    !raw.every((id) => typeof id === "string" && id.trim()) ||
-    new Set(raw).size !== raw.length
-  ) {
+  if (!Array.isArray(raw)) {
     throw new Error("Invalid or repeated VLM IDs");
   }
-  return raw;
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== "string") {
+      throw new Error("Invalid or repeated VLM IDs");
+    }
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) {
+      throw new Error("Invalid or repeated VLM IDs");
+    }
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+function extractBalancedJsonObjects(text: string): Record<string, unknown>[] {
+  const objects: Record<string, unknown>[] = [];
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] !== "{") {
+      i += 1;
+      continue;
+    }
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    let end = -1;
+    for (let j = i; j < text.length; j += 1) {
+      const ch = text[j];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === "\\") {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === "{") {
+        depth += 1;
+      } else if (ch === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          end = j;
+          break;
+        }
+      }
+    }
+    if (end > i) {
+      try {
+        const parsed: unknown = JSON.parse(text.slice(i, end + 1));
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          objects.push(parsed as Record<string, unknown>);
+          i = end + 1;
+          continue;
+        }
+      } catch {
+        // Ignore non-JSON brace expressions (e.g. prose `{B1, B2}` or LaTeX `\frac{1}{2}`).
+      }
+    }
+    i += 1;
+  }
+  return objects;
+}
+
+function extractFencedBlocks(text: string): string[] {
+  const blocks: string[] = [];
+  const lines = text.split(/\r?\n/);
+  let inFence = false;
+  let current: string[] = [];
+  for (const line of lines) {
+    if (!inFence) {
+      if (/^\s*```(?:[A-Za-z0-9_-]+)?\s*$/.test(line)) {
+        inFence = true;
+        current = [];
+      }
+    } else if (/^\s*```\s*$/.test(line)) {
+      blocks.push(current.join("\n"));
+      inFence = false;
+      current = [];
+    } else {
+      current.push(line);
+    }
+  }
+  return blocks;
+}
+
+function pickPreferredJsonObject(
+  candidates: readonly Record<string, unknown>[],
+): Record<string, unknown> | undefined {
+  for (let i = candidates.length - 1; i >= 0; i -= 1) {
+    const candidate = candidates[i];
+    if (candidate && Object.hasOwn(candidate, "nodes")) {
+      return candidate;
+    }
+  }
+  return candidates[candidates.length - 1];
 }
 
 /**
- * Extracts a JSON object from raw LLM/VLM text (handling optional ```json fences).
+ * Extracts a JSON object from raw LLM/VLM text (handling optional ```json fences,
+ * multiple fenced blocks, inline backticks inside JSON strings, and prose/LaTeX braces).
  */
 export function extractJsonObjectFromText(rawText: string): Record<string, unknown> {
   const trimmed = rawText.trim();
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
-  const candidate = fenced?.[1]?.trim() ?? trimmed;
-  const firstBrace = candidate.indexOf("{");
-  const lastBrace = candidate.lastIndexOf("}");
-  if (firstBrace < 0 || lastBrace <= firstBrace) {
+  const fencedCandidates: Record<string, unknown>[] = [];
+  for (const block of extractFencedBlocks(trimmed)) {
+    fencedCandidates.push(...extractBalancedJsonObjects(block));
+  }
+  const fromFence = pickPreferredJsonObject(fencedCandidates);
+  if (fromFence) return fromFence;
+
+  const fromFullText = pickPreferredJsonObject(extractBalancedJsonObjects(trimmed));
+  if (fromFullText) return fromFullText;
+
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+    throw new Error("VLM JSON root must be an object");
+  } catch (error) {
+    if (error instanceof Error && error.message === "VLM JSON root must be an object") {
+      throw error;
+    }
     throw new Error("VLM response did not contain a JSON object");
   }
-  const parsed: unknown = JSON.parse(candidate.slice(firstBrace, lastBrace + 1));
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("VLM JSON root must be an object");
-  }
-  return parsed as Record<string, unknown>;
 }
 
 /**
@@ -111,7 +218,9 @@ export function materializeVlmNodes(
     }
     remaining.delete(id);
   }
-  if (!Array.isArray(payload.nodes) || !payload.nodes.length) throw new Error("Missing VLM nodes");
+  if (!Array.isArray(payload.nodes) || (!payload.nodes.length && remaining.size > 0)) {
+    throw new Error("Missing VLM nodes");
+  }
   for (const raw of payload.nodes) {
     if (
       !raw ||
@@ -134,6 +243,8 @@ export function materializeVlmNodes(
       remaining.delete(blockId);
       return block;
     });
+    const bboxes = buildPerColumnBboxes(blocks);
+    if (bboxes.length === 0) throw new Error("Invalid VLM node bounding boxes");
     const figureBboxes: BBox[] = blocks.filter((b) => b.blockType === "figure").map((b) => b.bbox);
     nodes.push({
       id,
@@ -141,7 +252,7 @@ export function materializeVlmNodes(
       label: raw.label?.trim() || id,
       blockIds,
       sharedRefIds: ids(raw.sharedRefIds === undefined ? [] : raw.sharedRefIds),
-      bboxes: buildPerColumnBboxes(blocks),
+      bboxes,
       figureBboxes,
       text: blocks
         .map((b) => b.text.trim())

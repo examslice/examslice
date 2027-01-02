@@ -2,14 +2,21 @@ import {
   DEFAULT_MODEL_MANIFEST,
   ExamSliceRuntime,
   type ImageSliceRunOptions,
+  isValidBbox,
   MemoryModelCache,
   type PageSliceResult,
   type QuestionNode,
   type WebGpuRuntimeConfig,
 } from "examslice";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { decodeImageToRgba, ExamSliceRuntimeLike, RuntimeFactory } from "../src/internal.js";
-import type { SlicerActions, SlicerSnapshot } from "../src/slicer.js";
+import {
+  clampResizedBbox,
+  type decodeImageToRgba,
+  type ExamSliceRuntimeLike,
+  type RuntimeFactory,
+  safeDimension,
+} from "../src/internal.js";
+import { binding, type SlicerActions, type SlicerSnapshot } from "../src/slicer.js";
 
 export const pixels = { width: 1, height: 1, data: new Uint8ClampedArray(4) };
 const page = { imageWidth: 100, imageHeight: 100, blocks: [] };
@@ -544,6 +551,79 @@ export function lifecycle(mount: Mount, terminal: boolean) {
       });
       expect(snapshot().nodes[0]?.bboxes[0]).toEqual([1, 1, 240, 160]);
     });
+
+    it("returns false on no-op deleteNode/deleteNodes and rejects invalid bboxes in setNodes", async () => {
+      const { api, update, snapshot } = await setup(() => runtime());
+      await update(() => {
+        expect(api.deleteNode("MISSING")).toBe(false);
+        expect(api.deleteNodes([])).toBe(false);
+        expect(api.deleteNodes(["MISSING"])).toBe(false);
+      });
+
+      const badNanNode: QuestionNode = {
+        ...sample("BAD_NAN"),
+        bboxes: [[10, 10, Number.NaN, 40]],
+      };
+      const badInvertedNode: QuestionNode = {
+        ...sample("BAD_INV"),
+        bboxes: [[50, 50, 10, 10]],
+      };
+      const badChildNode: QuestionNode = {
+        ...sample("PARENT"),
+        children: [badNanNode],
+      };
+      const badFigureNode: QuestionNode = {
+        ...sample("BAD_FIG"),
+        figureBboxes: [[20, 20, 10, 10]],
+      };
+
+      await update(() => {
+        expect(api.setNodes([badNanNode])).toBe(false);
+        expect(api.setNodes([badInvertedNode])).toBe(false);
+        expect(api.setNodes([badChildNode])).toBe(false);
+        expect(api.setNodes([badFigureNode])).toBe(false);
+      });
+      expect(snapshot().nodes).toEqual([]);
+
+      await update(async () => {
+        await api.sliceBlocks(page);
+      });
+      const before = snapshot().nodes;
+      await update(() => {
+        expect(api.deleteNode("DOES_NOT_EXIST")).toBe(false);
+        expect(api.deleteNodes([])).toBe(false);
+        expect(api.deleteNodes(["DOES_NOT_EXIST"])).toBe(false);
+        expect(api.setNodes([badNanNode])).toBe(false);
+      });
+      expect(snapshot().nodes).toBe(before);
+
+      await update(() => {
+        expect(api.deleteNodes(["A", "DOES_NOT_EXIST"])).toBe(true);
+      });
+      expect(snapshot().nodes.map((n) => n.id)).toEqual(["B"]);
+    });
+
+    it("handles null config and strips non-finite numeric options in binding()", () => {
+      const fromNull = binding(null as unknown as WebGpuRuntimeConfig);
+      expect(fromNull.signature).toBe("{}");
+
+      const fromNonFinite = binding({
+        mode: "pro",
+        pro: {
+          apiKey: "k",
+          timeoutMs: Number.NaN,
+        },
+        vlm: {
+          baseUrl: "https://example.invalid",
+          model: "m",
+          timeoutMs: Number.POSITIVE_INFINITY,
+        },
+      });
+      expect(fromNonFinite.config.pro?.timeoutMs).toBeUndefined();
+      expect("timeoutMs" in (fromNonFinite.config.pro ?? {})).toBe(false);
+      expect(fromNonFinite.config.vlm?.timeoutMs).toBeUndefined();
+      expect("timeoutMs" in (fromNonFinite.config.vlm ?? {})).toBe(false);
+    });
   });
 }
 
@@ -631,6 +711,179 @@ export function decoder(decode: typeof decodeImageToRgba) {
       );
       expect(await decode(canvas)).toEqual(pixels);
       expect(drawImage).toHaveBeenCalledWith(canvas, 0, 0);
+    });
+
+    it("accepts cross-realm canvas, image, ImageBitmap, and Blob objects", async () => {
+      const drawImage = vi.fn();
+      vi.stubGlobal(
+        "OffscreenCanvas",
+        class {
+          getContext() {
+            return { drawImage, getImageData: () => pixels };
+          }
+        },
+      );
+
+      // Cross-realm canvas (not instanceof HTMLCanvasElement)
+      const foreignCanvas = {
+        [Symbol.toStringTag]: "HTMLCanvasElement",
+        tagName: "CANVAS",
+        width: 1,
+        height: 1,
+        getContext: () => ({ getImageData: () => pixels }),
+      };
+      expect(foreignCanvas instanceof HTMLCanvasElement).toBe(false);
+      expect(await decode(foreignCanvas as unknown as HTMLCanvasElement)).toEqual(pixels);
+
+      // Cross-realm ImageBitmap (not instanceof ImageBitmap)
+      const foreignBitmap = {
+        [Symbol.toStringTag]: "ImageBitmap",
+        width: 1,
+        height: 1,
+        close: vi.fn(),
+      };
+      expect(await decode(foreignBitmap as unknown as ImageBitmap)).toEqual(pixels);
+      expect(drawImage).toHaveBeenCalledWith(foreignBitmap, 0, 0);
+
+      // Cross-realm HTMLImageElement (not instanceof HTMLImageElement)
+      const foreignImg = {
+        [Symbol.toStringTag]: "HTMLImageElement",
+        tagName: "IMG",
+        src: "https://example.invalid/a.png",
+        srcset: "",
+        currentSrc: "https://example.invalid/a.png",
+        complete: true,
+        naturalWidth: 1,
+        naturalHeight: 1,
+      };
+      expect(foreignImg instanceof HTMLImageElement).toBe(false);
+      expect(await decode(foreignImg as unknown as HTMLImageElement)).toEqual(pixels);
+
+      // Cross-realm Blob (not instanceof Blob)
+      const close = vi.fn();
+      const createBitmap = vi.fn(async () => ({ width: 1, height: 1, close }));
+      vi.stubGlobal("createImageBitmap", createBitmap);
+      const foreignBlob = {
+        [Symbol.toStringTag]: "Blob",
+        size: 4,
+        type: "image/png",
+        arrayBuffer: async () => new ArrayBuffer(4),
+        slice: () => foreignBlob,
+      };
+      expect(foreignBlob instanceof Blob).toBe(false);
+      expect(await decode(foreignBlob as unknown as Blob)).toEqual(pixels);
+      expect(createBitmap).toHaveBeenCalledWith(foreignBlob);
+      expect(close).toHaveBeenCalledTimes(1);
+    });
+
+    it("supports <picture> elements when <source> resolves into img.currentSrc", async () => {
+      const drawImage = vi.fn();
+      vi.stubGlobal(
+        "OffscreenCanvas",
+        class {
+          getContext() {
+            return { drawImage, getImageData: () => pixels };
+          }
+        },
+      );
+      const picture = document.createElement("picture");
+      const source = document.createElement("source");
+      source.setAttribute("srcset", "https://example.invalid/slow.png");
+      const img = document.createElement("img");
+      let currentSrc = "";
+      Object.defineProperties(img, {
+        complete: { value: false, writable: true, configurable: true },
+        src: { value: "https://example.invalid/img1.png", writable: true, configurable: true },
+        srcset: { value: "", writable: true, configurable: true },
+        currentSrc: { get: () => currentSrc, configurable: true },
+        naturalWidth: { value: 1, configurable: true },
+        naturalHeight: { value: 1, configurable: true },
+      });
+      picture.append(source, img);
+
+      const pending = decode(img);
+      // Browser selects <source> URL into currentSrc when load completes
+      currentSrc = "https://example.invalid/slow.png";
+      img.dispatchEvent(new Event("load"));
+      await expect(pending).resolves.toEqual(pixels);
+    });
+
+    it("falls back to Image + ObjectURL for SVG blobs and when createImageBitmap fails, revoking URL", async () => {
+      const drawImage = vi.fn();
+      vi.stubGlobal(
+        "OffscreenCanvas",
+        class {
+          getContext() {
+            return { drawImage, getImageData: () => pixels };
+          }
+        },
+      );
+      const createObjectURL = vi.fn(() => "blob:mock-svg");
+      const revokeObjectURL = vi.fn();
+      vi.stubGlobal("URL", { createObjectURL, revokeObjectURL });
+      const createImageBitmapSpy = vi.fn(async () => {
+        throw new DOMException("The source image could not be decoded.", "InvalidStateError");
+      });
+      vi.stubGlobal("createImageBitmap", createImageBitmapSpy);
+
+      class MockImage extends EventTarget {
+        src = "";
+        srcset = "";
+        currentSrc = "";
+        complete = true;
+        naturalWidth = 1;
+        naturalHeight = 1;
+        loading = "auto";
+      }
+      vi.stubGlobal("Image", MockImage);
+
+      const svgBlob = new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'], {
+        type: "image/svg+xml",
+      });
+      expect(await decode(svgBlob)).toEqual(pixels);
+      expect(createImageBitmapSpy).not.toHaveBeenCalled();
+      expect(createObjectURL).toHaveBeenCalledWith(svgBlob);
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:mock-svg");
+
+      // Untyped SVG blob where createImageBitmap fails -> falls back to Image + ObjectURL
+      const untypedBlob = new Blob([
+        '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>',
+      ]);
+      expect(await decode(untypedBlob)).toEqual(pixels);
+      expect(createImageBitmapSpy).toHaveBeenCalledTimes(1);
+      expect(revokeObjectURL).toHaveBeenCalledTimes(2);
+
+      // Respects AbortSignal during fallback and still revokes ObjectURL
+      class PendingMockImage extends EventTarget {
+        src = "";
+        srcset = "";
+        currentSrc = "";
+        complete = false;
+        naturalWidth = 0;
+        naturalHeight = 0;
+        loading = "auto";
+      }
+      vi.stubGlobal("Image", PendingMockImage);
+      const ac = new AbortController();
+      const pending = decode(svgBlob, ac.signal);
+      ac.abort();
+      await expect(pending).rejects.toMatchObject(aborted);
+      expect(revokeObjectURL).toHaveBeenCalledTimes(3);
+    });
+
+    it("sanitizes dimensions and never emits inverted bboxes from clampResizedBbox", () => {
+      expect(safeDimension(0)).toBe(1);
+      expect(safeDimension(-50)).toBe(1);
+      expect(safeDimension(Number.NaN)).toBe(1);
+      expect(safeDimension(Number.POSITIVE_INFINITY)).toBe(1);
+      expect(safeDimension(640)).toBe(640);
+
+      for (const dim of [0, -10, Number.NaN, Number.POSITIVE_INFINITY, 1, 5]) {
+        for (const corner of ["nw", "ne", "sw", "se"] as const) {
+          const box = clampResizedBbox([10, 10, 50, 50], corner, 25, 25, dim, dim);
+          expect(isValidBbox(box)).toBe(true);
+        }
+      }
     });
   });
 }
@@ -790,5 +1043,78 @@ export function interactions(
         expect(resize).not.toHaveBeenCalled();
       },
     );
+
+    it("cancels an active resize when the target node bbox changes externally mid-drag", async () => {
+      const svg = await setup();
+      const handle = svg.querySelector('[data-handle="A-0-se"]')!;
+      await canvas.flush(() => {
+        pointer(handle, "pointerdown", 40);
+        pointer(svg, "pointermove", 55);
+      });
+      await canvas.render({
+        nodes: [
+          {
+            ...sample("A"),
+            bboxes: [
+              [20, 20, 60, 60],
+              [50, 10, 80, 40],
+            ],
+          },
+        ],
+      });
+      await canvas.flush(() => pointer(svg, "pointerup", 90));
+      expect(resize).not.toHaveBeenCalled();
+    });
+
+    it("updates live preview via window pointermove fallback without pointer capture and cleans up", async () => {
+      const svg = await setup();
+      const handle = svg.querySelector('[data-handle="A-0-se"]')!;
+      await canvas.flush(() => {
+        pointer(handle, "pointerdown", 40);
+        // Move pointer outside SVG by dispatching directly on window
+        window.dispatchEvent(
+          new PointerEvent("pointermove", {
+            pointerType: "mouse",
+            pointerId: 1,
+            button: 0,
+            clientX: 90,
+            clientY: 90,
+          }),
+        );
+      });
+      const updatedHandle = svg.querySelector('[data-handle="A-0-se"]')!;
+      expect(Number(updatedHandle.getAttribute("cx"))).toBe(90);
+      expect(Number(updatedHandle.getAttribute("cy"))).toBe(90);
+
+      await canvas.flush(() => {
+        window.dispatchEvent(
+          new PointerEvent("pointerup", {
+            pointerType: "mouse",
+            pointerId: 1,
+            button: 0,
+            clientX: 90,
+            clientY: 90,
+          }),
+        );
+      });
+      expect(resize).toHaveBeenCalledWith("A", [10, 10, 90, 90], 0);
+    });
+
+    it("sanitizes zero/NaN/Infinity dimensions in viewBox and never emits inverted bboxes", async () => {
+      const svg = await setup();
+      for (const badDim of [0, Number.NaN, Number.POSITIVE_INFINITY, -20]) {
+        await canvas.render({ imageWidth: badDim, imageHeight: badDim });
+        expect(svg.getAttribute("viewBox")).toBe("0 0 1 1");
+      }
+      const handle = svg.querySelector('[data-handle="A-0-se"]')!;
+      await canvas.flush(() => {
+        pointer(handle, "pointerdown", 40);
+        pointer(svg, "pointermove", 50);
+        pointer(svg, "pointerup", 50);
+      });
+      for (const call of resize.mock.calls) {
+        expect(isValidBbox(call[1] as [number, number, number, number])).toBe(true);
+      }
+    });
   });
 }

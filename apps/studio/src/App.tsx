@@ -3,8 +3,9 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-route
 import { Layout } from "./components/Layout.js";
 import {
   buildLocalizedPath,
-  getLocaleFromPath,
   parseLocaleQueryParam,
+  readStoredLocale,
+  resolveUnknownRouteLocale,
   StudioProvider,
   withoutLocaleQuery,
 } from "./context/StudioContext.js";
@@ -21,7 +22,12 @@ const ComparePage = lazy(async () => ({
 function UnknownRoute() {
   const { pathname, search, hash } = useLocation();
   const override = parseLocaleQueryParam(search);
-  const locale = override ?? getLocaleFromPath(pathname);
+  const locale = resolveUnknownRouteLocale({
+    pathname,
+    search,
+    storedLocale: typeof window !== "undefined" ? readStoredLocale() : null,
+    navigatorLike: typeof navigator !== "undefined" ? navigator : undefined,
+  });
   return (
     <Navigate
       replace

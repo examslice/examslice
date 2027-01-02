@@ -1,9 +1,44 @@
 import type { BBox, QuestionNode } from "examslice";
 import { type DragSession, overlayNodes, PointerSession } from "./drag.js";
-import { type BoxCornerHandle, NODE_STYLE_MAP } from "./internal.js";
+import { type BoxCornerHandle, NODE_STYLE_MAP, safeDimension } from "./internal.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const CORNERS: readonly BoxCornerHandle[] = ["nw", "ne", "sw", "se"];
+
+const UPGRADEABLE_PROPS = new Set<string>([
+  "imageSrc",
+  "src",
+  "alt",
+  "nodes",
+  "imageWidth",
+  "imageHeight",
+  "selectedIds",
+  "hoveredId",
+  "editable",
+  "drawMode",
+  "showSections",
+  "showFigures",
+  "showLabels",
+]);
+
+const ATTR_TO_PROPS: Record<string, readonly string[]> = {
+  src: ["src", "imageSrc"],
+  "image-src": ["src", "imageSrc"],
+  "image-width": ["imageWidth"],
+  "image-height": ["imageHeight"],
+  alt: ["alt"],
+  "show-sections": ["showSections"],
+  "show-figures": ["showFigures"],
+  "show-labels": ["showLabels"],
+  editable: ["editable"],
+  "draw-mode": ["drawMode"],
+  "hovered-id": ["hoveredId"],
+};
+
+function parseDimensionAttr(value: string | null): number {
+  if (value === null || value.trim() === "") return 1;
+  return safeDimension(Number(value));
+}
 
 export interface ExamSliceSelectDetail {
   nodeId: string;
@@ -42,9 +77,13 @@ function svgEl<K extends keyof SVGElementTagNameMap>(
 
 // Reuse children by key and avoid moving an unchanged hit target during hover.
 function layer(parent: SVGElement) {
-  const old = new Map(
-    Array.from(parent.children, (child) => [child.getAttribute("data-key"), child]),
-  );
+  const old = new Map<string, Element[]>();
+  for (const child of Array.from(parent.children)) {
+    const key = child.getAttribute("data-key") ?? "";
+    const bucket = old.get(key);
+    if (bucket) bucket.push(child);
+    else old.set(key, [child]);
+  }
   let index = 0;
   return {
     patch<K extends keyof SVGElementTagNameMap>(
@@ -53,11 +92,12 @@ function layer(parent: SVGElement) {
       attrs: Record<string, string | number | undefined>,
       init?: (el: SVGElementTagNameMap[K]) => void,
     ) {
-      const existing = old.get(key);
+      const bucket = old.get(key);
+      const existing = bucket?.shift();
+      if (bucket && bucket.length === 0) old.delete(key);
       const el =
         (existing as SVGElementTagNameMap[K] | undefined) ?? svgEl(tag, { "data-key": key });
       if (!existing) init?.(el);
-      old.delete(key);
       for (const [name, value] of Object.entries(attrs)) {
         if (value === undefined) el.removeAttribute(name);
         else if (el.getAttribute(name) !== String(value)) el.setAttribute(name, String(value));
@@ -67,7 +107,9 @@ function layer(parent: SVGElement) {
       return el;
     },
     finish() {
-      for (const child of old.values()) child.remove();
+      for (const bucket of old.values()) {
+        for (const child of bucket) child.remove();
+      }
     },
   };
 }
@@ -111,6 +153,8 @@ export class ExamSliceCanvasElement extends BaseHTMLElement {
 
   private readonly session = new PointerSession();
   private drag: DragSession | null = null;
+  private readonly _pendingUpgrade = new Map<string, unknown>();
+  private readonly _initialAttrs = new Map<string, string | null>();
   private readonly root: ShadowRoot;
   private readonly imgEl: HTMLImageElement;
   private readonly svgEl: SVGSVGElement;
@@ -158,42 +202,89 @@ export class ExamSliceCanvasElement extends BaseHTMLElement {
     this.svgEl.addEventListener("pointerdown", (event) => this.session.start(this.svgEl, event));
     wrapper.append(this.imgEl, this.svgEl);
     this.root.append(style, wrapper);
+
+    for (const attr of ExamSliceCanvasElement.observedAttributes) {
+      if (this.hasAttribute(attr)) {
+        this._initialAttrs.set(attr, this.getAttribute(attr));
+      }
+    }
+    this._capturePreUpgradeProperties();
   }
 
-  private _upgradeProperty(prop: keyof ExamSliceCanvasElement) {
-    if (!Object.hasOwn(this, prop)) return;
-    const value = this[prop];
-    Reflect.deleteProperty(this, prop);
-    Reflect.set(this, prop, value);
+  private _applyInternalProperty(prop: string, value: unknown) {
+    switch (prop) {
+      case "src":
+      case "imageSrc":
+        this._imageSrc = value == null ? "" : String(value);
+        break;
+      case "imageWidth":
+        this._imageWidth = safeDimension(Number(value));
+        break;
+      case "imageHeight":
+        this._imageHeight = safeDimension(Number(value));
+        break;
+      case "alt":
+        this._alt = value == null ? "Exam page" : String(value);
+        break;
+      case "nodes":
+        this._nodes = Array.isArray(value) ? value : [];
+        break;
+      case "selectedIds":
+        this._selectedIds = Array.isArray(value) ? value : [];
+        break;
+      case "hoveredId":
+        this._hoveredId = value == null ? null : String(value);
+        break;
+      case "editable":
+        this._editable = Boolean(value);
+        break;
+      case "drawMode":
+        this._drawMode = Boolean(value);
+        break;
+      case "showSections":
+        this._showSections = Boolean(value);
+        break;
+      case "showFigures":
+        this._showFigures = Boolean(value);
+        break;
+      case "showLabels":
+        this._showLabels = Boolean(value);
+        break;
+      default:
+        break;
+    }
+  }
+
+  private _capturePreUpgradeProperties() {
+    for (const prop of Object.getOwnPropertyNames(this)) {
+      if (!UPGRADEABLE_PROPS.has(prop)) continue;
+      const value = Reflect.get(this, prop);
+      Reflect.deleteProperty(this, prop);
+      this._pendingUpgrade.delete(prop);
+      this._pendingUpgrade.set(prop, value);
+      this._applyInternalProperty(prop, value);
+    }
   }
 
   connectedCallback(): void {
-    for (const prop of [
-      "imageSrc",
-      "src",
-      "alt",
-      "nodes",
-      "imageWidth",
-      "imageHeight",
-      "selectedIds",
-      "hoveredId",
-      "editable",
-      "drawMode",
-      "showSections",
-      "showFigures",
-      "showLabels",
-    ] as const)
-      this._upgradeProperty(prop);
+    this._capturePreUpgradeProperties();
+    const pending = Array.from(this._pendingUpgrade.entries());
+    this._pendingUpgrade.clear();
+    this._initialAttrs.clear();
+    for (const [prop, value] of pending) {
+      Reflect.set(this, prop, value);
+    }
     this.render();
   }
   disconnectedCallback() {
     this.session.cancel();
   }
 
-  private reflect(name: string, value: string | null) {
-    if (this.getAttribute(name) === value) return;
-    if (value === null) this.removeAttribute(name);
-    else this.setAttribute(name, value);
+  private reflect(name: string, value: string | null | undefined) {
+    const normalized = value == null ? null : String(value);
+    if (this.getAttribute(name) === normalized) return;
+    if (normalized === null) this.removeAttribute(name);
+    else this.setAttribute(name, normalized);
   }
 
   get src() {
@@ -211,6 +302,18 @@ export class ExamSliceCanvasElement extends BaseHTMLElement {
 
   attributeChangedCallback(name: string, _oldValue: string | null, newValue: string | null): void {
     if (_oldValue === newValue) return;
+    if (
+      _oldValue === null &&
+      this._initialAttrs.has(name) &&
+      this._initialAttrs.get(name) === newValue
+    ) {
+      this._initialAttrs.delete(name);
+    } else {
+      for (const prop of ATTR_TO_PROPS[name] ?? []) {
+        this._pendingUpgrade.delete(prop);
+        if (Object.hasOwn(this, prop)) Reflect.deleteProperty(this, prop);
+      }
+    }
     switch (name) {
       case "src":
       case "image-src":
@@ -218,10 +321,12 @@ export class ExamSliceCanvasElement extends BaseHTMLElement {
         this.reflectSource();
         break;
       case "image-width":
-        this._imageWidth = Number(newValue) || 1;
+        this._imageWidth = parseDimensionAttr(newValue);
+        if (newValue !== null) this.reflect("image-width", String(this._imageWidth));
         break;
       case "image-height":
-        this._imageHeight = Number(newValue) || 1;
+        this._imageHeight = parseDimensionAttr(newValue);
+        if (newValue !== null) this.reflect("image-height", String(this._imageHeight));
         break;
       case "alt":
         this._alt = newValue ?? "Exam page";
@@ -254,24 +359,49 @@ export class ExamSliceCanvasElement extends BaseHTMLElement {
     return this._imageSrc;
   }
   set imageSrc(value: string) {
-    this.reflect("image-src", value);
+    this._pendingUpgrade.delete("src");
+    this._pendingUpgrade.delete("imageSrc");
+    const normalized = value == null ? "" : String(value);
+    const prev = this._imageSrc;
+    this._imageSrc = normalized;
+    this.reflectSource();
+    if (prev !== normalized || !normalized) this.render();
   }
   get imageWidth(): number {
     return this._imageWidth;
   }
   set imageWidth(value: number) {
-    this.reflect("image-width", String(value));
+    this._pendingUpgrade.delete("imageWidth");
+    const safe = safeDimension(Number(value));
+    const prev = this._imageWidth;
+    this._imageWidth = safe;
+    const attrStr = String(safe);
+    if (this.getAttribute("image-width") !== attrStr) {
+      this.reflect("image-width", attrStr);
+    } else if (prev !== safe) {
+      this.renderSvg();
+    }
   }
   get imageHeight(): number {
     return this._imageHeight;
   }
   set imageHeight(value: number) {
-    this.reflect("image-height", String(value));
+    this._pendingUpgrade.delete("imageHeight");
+    const safe = safeDimension(Number(value));
+    const prev = this._imageHeight;
+    this._imageHeight = safe;
+    const attrStr = String(safe);
+    if (this.getAttribute("image-height") !== attrStr) {
+      this.reflect("image-height", attrStr);
+    } else if (prev !== safe) {
+      this.renderSvg();
+    }
   }
   get nodes(): readonly QuestionNode[] {
     return this._nodes;
   }
   set nodes(value: readonly QuestionNode[]) {
+    this._pendingUpgrade.delete("nodes");
     if (this._nodes === value) return;
     this._nodes = Array.isArray(value) ? value : [];
     this.renderSvg();
@@ -280,6 +410,7 @@ export class ExamSliceCanvasElement extends BaseHTMLElement {
     return this._selectedIds;
   }
   set selectedIds(value: readonly string[]) {
+    this._pendingUpgrade.delete("selectedIds");
     if (this._selectedIds === value) return;
     this._selectedIds = Array.isArray(value) ? value : [];
     this.renderSvg();
@@ -288,50 +419,72 @@ export class ExamSliceCanvasElement extends BaseHTMLElement {
     return this._hoveredId;
   }
   set hoveredId(value: string | null) {
-    this.reflect("hovered-id", value);
+    this._pendingUpgrade.delete("hoveredId");
+    const normalized = value == null ? null : String(value);
+    const prev = this._hoveredId;
+    this._hoveredId = normalized;
+    if (this.getAttribute("hovered-id") !== normalized) {
+      this.reflect("hovered-id", normalized);
+    } else if (prev !== normalized) {
+      this.renderSvg();
+    }
   }
   get showSections(): boolean {
     return this._showSections;
   }
   set showSections(value: boolean) {
+    this._pendingUpgrade.delete("showSections");
     this.reflect("show-sections", value ? "" : "false");
   }
   get showFigures(): boolean {
     return this._showFigures;
   }
   set showFigures(value: boolean) {
+    this._pendingUpgrade.delete("showFigures");
     this.reflect("show-figures", value ? "" : "false");
   }
   get showLabels(): boolean {
     return this._showLabels;
   }
   set showLabels(value: boolean) {
+    this._pendingUpgrade.delete("showLabels");
     this.reflect("show-labels", value ? "" : "false");
   }
   get editable(): boolean {
     return this._editable;
   }
   set editable(value: boolean) {
+    this._pendingUpgrade.delete("editable");
     this.reflect("editable", value ? "" : null);
   }
   get drawMode(): boolean {
     return this._drawMode;
   }
   set drawMode(value: boolean) {
+    this._pendingUpgrade.delete("drawMode");
     this.reflect("draw-mode", value ? "" : null);
   }
   get alt(): string {
     return this._alt;
   }
   set alt(value: string) {
-    this.reflect("alt", value);
+    this._pendingUpgrade.delete("alt");
+    const normalized = value == null ? null : String(value);
+    const nextAlt = normalized ?? "Exam page";
+    const prev = this._alt;
+    this._alt = nextAlt;
+    if (this.getAttribute("alt") !== normalized) {
+      this.reflect("alt", normalized);
+    } else if (prev !== nextAlt) {
+      this.render();
+    }
   }
   private safeWidth(): number {
-    return Math.max(1, this._imageWidth);
+    return safeDimension(this._imageWidth);
   }
 
   private safeHeight(): number {
-    return Math.max(1, this._imageHeight);
+    return safeDimension(this._imageHeight);
   }
 
   private emit<T>(name: string, detail: T): void {

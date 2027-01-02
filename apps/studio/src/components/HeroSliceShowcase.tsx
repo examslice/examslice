@@ -103,21 +103,21 @@ export function HeroSliceShowcase({ locale }: HeroSliceShowcaseProps) {
     >
       {/* Window Header + 4 Multi-Layout Preset Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/50 px-3 py-2.5 sm:px-4">
-        <div className="flex min-w-0 max-w-full flex-1 items-center gap-2.5 sm:flex-initial">
+        <div className="flex min-w-0 max-w-full basis-full items-center gap-2.5 sm:basis-auto">
           <div className="hidden sm:flex shrink-0 items-center gap-1.5" aria-hidden="true">
             <span className="size-2.5 rounded-full bg-rose-400/80" />
             <span className="size-2.5 rounded-full bg-amber-400/80" />
             <span className="size-2.5 rounded-full bg-emerald-400/80" />
           </div>
 
-          <div className="no-scrollbar inline-flex max-w-full flex-nowrap overflow-x-auto rounded-lg bg-muted p-0.5 text-[11px] font-medium">
+          <div className="flex max-w-full flex-wrap items-center gap-0.5 rounded-lg bg-muted p-0.5 text-[11px] font-medium">
             {PRESETS.map((p) => (
               <button
                 key={p.id}
                 type="button"
                 onClick={() => setPresetId(p.id)}
                 className={cn(
-                  "shrink-0 whitespace-nowrap rounded-md px-2.5 py-1 transition-all cursor-pointer",
+                  "shrink-0 whitespace-nowrap rounded-md px-2 py-1 transition-all cursor-pointer sm:px-2.5",
                   presetId === p.id
                     ? "bg-background text-foreground shadow-2xs"
                     : "text-muted-foreground hover:text-foreground",

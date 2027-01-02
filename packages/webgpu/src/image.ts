@@ -9,12 +9,17 @@ export interface RgbaImage {
   data: Uint8ClampedArray;
 }
 
+function isUint8ClampedArray(value: unknown): value is Uint8ClampedArray {
+  return (
+    value instanceof Uint8ClampedArray ||
+    (ArrayBuffer.isView(value) &&
+      Object.prototype.toString.call(value) === "[object Uint8ClampedArray]")
+  );
+}
+
 export function validateRgbaImage(image: RgbaImage): void {
   validatePageSize(image.width, image.height);
-  if (
-    !(image.data instanceof Uint8ClampedArray) ||
-    image.data.byteLength < image.width * image.height * 4
-  ) {
+  if (!isUint8ClampedArray(image.data) || image.data.byteLength < image.width * image.height * 4) {
     throw new RangeError("Invalid RGBA buffer length");
   }
 }

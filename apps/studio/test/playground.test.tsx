@@ -10,15 +10,22 @@ import { downloadBlob } from "../src/cropUtils.js";
 import {
   canMergeSelectedNodes,
   decodeImageFile,
+  localizePlaygroundError,
   PlaygroundPage,
   translateBox,
 } from "../src/pages/PlaygroundPage.js";
 
-const worker = vi.hoisted(() => ({ init: vi.fn(), sliceImageData: vi.fn(), dispose: vi.fn() }));
+const worker = vi.hoisted(() => ({
+  init: vi.fn(),
+  sliceImageData: vi.fn(),
+  cancel: vi.fn(),
+  dispose: vi.fn(),
+}));
 vi.mock("../src/slicerWorkerClient.js", () => ({
   StudioWorkerClient: class {
     init = worker.init;
     sliceImageData = worker.sliceImageData;
+    cancel = worker.cancel;
     dispose = worker.dispose;
   },
 }));
@@ -49,7 +56,7 @@ afterEach(async () => {
   vi.unstubAllEnvs();
   vi.clearAllMocks();
 });
-async function mount() {
+async function mount(initialEntry = "/en/playground") {
   vi.stubGlobal("localStorage", new Storage());
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.createElement("div");
@@ -57,7 +64,7 @@ async function mount() {
   root = createRoot(host);
   await act(async () =>
     root?.render(
-      <MemoryRouter initialEntries={["/en/playground"]}>
+      <MemoryRouter initialEntries={[initialEntry]}>
         <StudioProvider>
           <TooltipProvider>
             <Link to="/playground">ZH</Link>
@@ -290,4 +297,102 @@ it("takes the latest mirror at decode completion and freezes it until the job fi
   });
   await act(async () => button("Slice").click());
   expect(worker.init.mock.calls[1]?.[0]).toMatchObject({ mirror: "huggingface" });
+});
+
+it("cancels an in-flight slice run cleanly, unlocks controls, and avoids showing an error", async () => {
+  let rejectInit!: (err: Error) => void;
+  worker.init.mockImplementationOnce(
+    () =>
+      new Promise<string>((_resolve, reject) => {
+        rejectInit = reject;
+      }),
+  );
+  worker.cancel.mockImplementationOnce(() => {
+    const err = new Error("ExamSlice operation cancelled");
+    err.name = "AbortError";
+    rejectInit(err);
+  });
+  await mount("/en/playground");
+  await act(() => button("Slice").click());
+  expect(button("Open File").disabled).toBe(true);
+  const cancelBtn = button("Cancel");
+  expect(cancelBtn).toBeDefined();
+  await act(async () => cancelBtn.click());
+  expect(worker.cancel).toHaveBeenCalledOnce();
+  expect(button("Open File").disabled).toBe(false);
+  expect(button("Slice").disabled).toBe(false);
+  expect(button("Cancel")).toBeUndefined();
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+});
+
+it("creates localized staggered manual boxes, supports touch multi-select merge, and undoes edits via button and Ctrl+Z", async () => {
+  await mount("/en/playground");
+  // Semantic h1 present on playground
+  expect(document.querySelector("h1")?.textContent).toContain("Playground");
+
+  // Add 3 manual boxes in EN -> localized labels + staggered positions
+  await act(() => button("Add").click());
+  await act(() => button("Add").click());
+  await act(() => button("Add").click());
+
+  const boxes = [...document.querySelectorAll<HTMLElement>(".slice-box")];
+  expect(boxes).toHaveLength(3);
+  // Overlay itself must NOT trap mobile touch scrolling with touchAction: "none"
+  expect(boxes[0]!.parentElement!.style.touchAction).toBe("");
+  const labels = boxes.map((el) => el.querySelector(".slice-box-tag")?.textContent);
+  expect(labels).toEqual(["Manual Q1", "Manual Q2", "Manual Q3"]);
+  expect(new Set(boxes.map((el) => el.style.left)).size).toBe(3);
+  expect(new Set(boxes.map((el) => el.style.top)).size).toBe(3);
+
+  // Touch-friendly Multi-select mode -> tap 2 boxes without Shift/Ctrl -> Merge
+  const multiBtn = button("Multi-select");
+  expect(multiBtn.getAttribute("aria-pressed")).toBe("false");
+  await act(() => multiBtn.click());
+  expect(multiBtn.getAttribute("aria-pressed")).toBe("true");
+
+  await act(() => {
+    boxes[0]!.dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1 }),
+    );
+  });
+  await act(() => {
+    boxes[1]!.dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 2 }),
+    );
+  });
+  const mergeBtn = [...document.querySelectorAll("button")].find((b) =>
+    b.textContent?.includes("Merge"),
+  )!;
+  expect(mergeBtn.disabled).toBe(false);
+  await act(() => mergeBtn.click());
+  expect(document.querySelectorAll(".slice-box")).toHaveLength(2);
+
+  // Undo merge via button -> restores 3 boxes
+  await act(() => button("Undo").click());
+  expect(document.querySelectorAll(".slice-box")).toHaveLength(3);
+
+  // Undo add via Ctrl+Z -> restores 2 boxes
+  await act(() => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true }));
+  });
+  expect(document.querySelectorAll(".slice-box")).toHaveLength(2);
+
+  // Switch to ZH and add a manual box -> localized Chinese label
+  await act(() => document.querySelector<HTMLAnchorElement>('a[href="/playground"]')!.click());
+  await act(() => button("加框").click());
+  const zhTags = [...document.querySelectorAll(".slice-box-tag")].map((el) => el.textContent);
+  expect(zhTags.at(-1)).toBe("手动题 3");
+});
+
+it("localizes corrupt image and invalid PDF errors in zh-CN while keeping raw worker errors", () => {
+  expect(localizePlaygroundError(new Error("Failed to decode image file"), "zh")).toBe(
+    "图片解码失败，请确认文件未损坏",
+  );
+  expect(localizePlaygroundError(new Error("Invalid PDF structure."), "zh")).toBe(
+    "PDF 文件结构无效或已损坏",
+  );
+  expect(localizePlaygroundError(new Error("worker failure"), "zh")).toBe("worker failure");
+  expect(localizePlaygroundError(new Error("Failed to decode image file"), "en")).toBe(
+    "Failed to decode image file",
+  );
 });

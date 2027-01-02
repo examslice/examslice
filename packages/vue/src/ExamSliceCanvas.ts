@@ -11,7 +11,12 @@ import {
   watchSyncEffect,
 } from "vue";
 import { type DragSession, overlayNodes, PointerSession } from "./drag.js";
-import { type BoxCornerHandle, type ExamSliceSelectionEvent, NODE_STYLE_MAP } from "./internal.js";
+import {
+  type BoxCornerHandle,
+  type ExamSliceSelectionEvent,
+  NODE_STYLE_MAP,
+  safeDimension,
+} from "./internal.js";
 
 const CORNERS: readonly BoxCornerHandle[] = ["nw", "ne", "sw", "se"];
 
@@ -47,13 +52,20 @@ export const ExamSliceCanvas = defineComponent({
 
     const selectedSet = computed(() => new Set(props.selectedIds));
     const flatNodes = computed(() => overlayNodes(props.nodes, props.showSections));
-    const safeWidth = computed(() => Math.max(1, props.imageWidth));
-    const safeHeight = computed(() => Math.max(1, props.imageHeight));
+    const safeWidth = computed(() => safeDimension(props.imageWidth));
+    const safeHeight = computed(() => safeDimension(props.imageHeight));
 
     const session = new PointerSession();
-    watchSyncEffect(() =>
+    watchSyncEffect(() => {
+      const selectedIds = [...props.selectedIds];
       session.sync(
-        { ...props, nodes: flatNodes.value },
+        {
+          ...props,
+          imageWidth: safeWidth.value,
+          imageHeight: safeHeight.value,
+          selectedIds,
+          nodes: flatNodes.value,
+        },
         (next) => {
           drag.value = next;
         },
@@ -62,8 +74,8 @@ export const ExamSliceCanvas = defineComponent({
             emit("update:bbox", finished.nodeId, finished.current, finished.boxIndex);
           else emit("add-box", finished.current);
         },
-      ),
-    );
+      );
+    });
     onBeforeUnmount(session.cancel);
 
     return () => {

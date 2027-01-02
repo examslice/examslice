@@ -107,14 +107,17 @@
       });
 
       mergeBtn.addEventListener("click", () => {
-        slicer.mergeNodes(selectedIds);
-        selectedIds = [];
-        syncSelectionUI();
+        if (slicer.mergeNodes(selectedIds)) {
+          selectedIds = [];
+          syncSelectionUI();
+        } else {
+          statusEl.textContent =
+            "Selected nodes cannot be merged (select sibling nodes of compatible types).";
+        }
       });
 
       delBtn.addEventListener("click", () => {
-        if (selectedIds[0]) {
-          slicer.deleteNode(selectedIds[0]);
+        if (selectedIds[0] && slicer.deleteNode(selectedIds[0])) {
           selectedIds = [];
           syncSelectionUI();
         }
@@ -137,7 +140,9 @@
       }
 
       document.getElementById("file").addEventListener("change", async (e) => {
-        const file = e.target.files?.[0];
+        const input = e.target;
+        const file = input.files?.[0];
+        input.value = "";
         if (!file) return;
         clearPage();
         const page = generation;

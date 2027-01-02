@@ -4,9 +4,12 @@ import {
   addManualQuestionNode,
   assignColumnsAndOrder,
   attachOcrAndSplitMergedBlocks,
+  bboxArea,
+  bboxIntersectionArea,
   bboxIoa,
   bboxIou,
   canMergeNodes,
+  clampBbox,
   countQuestions,
   deleteQuestionNode,
   flattenNodes,
@@ -900,5 +903,166 @@ describe("notice, heading and edit regressions", () => {
     } finally {
       Date.now = origNow;
     }
+  });
+
+  it("guards geometry helpers against NaN and huge finite coordinates", () => {
+    expect(bboxArea([Number.NaN, 0, 10, 10])).toBe(0);
+    expect(bboxIntersectionArea([0, 0, 10, 10], [Number.NaN, 0, 10, 10])).toBe(0);
+    expect(bboxIoa([Number.NaN, 0, 10, 10], [0, 0, 10, 10])).toBe(0);
+    expect(bboxIou([0, 0, 10, 10], [Number.NaN, 0, 10, 10])).toBe(0);
+    expect(clampBbox([Number.NaN, 0, 10, 10], 100, 100)).toEqual([0, 0, 10, 10]);
+    expect(clampBbox([Number.NaN, Number.NaN, Number.NaN, Number.NaN], 100, 100)).toEqual([
+      0, 0, 0, 0,
+    ]);
+    expect(bboxIou([0, 0, 1e200, 1e200], [0, 0, 1e200, 1e200])).toBeCloseTo(1, 6);
+    expect(bboxIou([-1e308, -1e308, 1e308, 1e308], [-1e308, -1e308, 1e308, 1e308])).toBeCloseTo(
+      1,
+      6,
+    );
+    expect(bboxIoa([0, 0, 1e200, 1e200], [0, 0, 1e200, 1e200])).toBeCloseTo(1, 6);
+  });
+
+  it("handles degenerate bboxes and shared textless blocks safely in mergeQuestionNodes", () => {
+    const degenerateNodes = [
+      {
+        id: "Q1",
+        nodeType: "question" as const,
+        label: "Q1",
+        blockIds: ["B1"],
+        sharedRefIds: [],
+        bboxes: [[10, 10, 10, 50] as const, [10, 55, 10, 80] as const, [10, 10, 100, 50] as const],
+        figureBboxes: [],
+        text: "a",
+        children: [],
+      },
+      {
+        id: "Q2",
+        nodeType: "question" as const,
+        label: "Q2",
+        blockIds: ["B2"],
+        sharedRefIds: [],
+        bboxes: [[10, 85, 10, 110] as const],
+        figureBboxes: [],
+        text: "b",
+        children: [],
+      },
+    ];
+    const mergedDeg = mergeQuestionNodes(degenerateNodes, ["Q1", "Q2"]);
+    expect(mergedDeg[0]?.bboxes).toEqual([[10, 10, 100, 50]]);
+
+    const sharedFigureNodes = [
+      {
+        id: "Q1",
+        nodeType: "question" as const,
+        label: "Q1",
+        blockIds: ["B1_fig", "B2_txt"],
+        sharedRefIds: [],
+        bboxes: [[10, 10, 100, 50] as const],
+        figureBboxes: [],
+        text: "Line 1 from B2\nLine 2 from B2",
+        children: [],
+      },
+      {
+        id: "Q2",
+        nodeType: "question" as const,
+        label: "Q2",
+        blockIds: ["B1_fig", "B3_txt"],
+        sharedRefIds: [],
+        bboxes: [[10, 60, 100, 100] as const],
+        figureBboxes: [],
+        text: "Line 1 from B3\nLine 2 from B3",
+        children: [],
+      },
+    ];
+    const mergedShared = mergeQuestionNodes(sharedFigureNodes, ["Q1", "Q2"]);
+    expect(mergedShared[0]?.text).toBe(
+      "Line 1 from B2\nLine 2 from B2\nLine 1 from B3\nLine 2 from B3",
+    );
+  });
+
+  it("filters NaN confidence and invalid bboxes in anti-merge and sorts rows permutation-invariantly", () => {
+    const layout: AtomicBlock[] = [
+      { id: "L1", blockType: "text", bbox: [10, 10, 100, 50], text: "", confidence: 0.9 },
+    ];
+    const ocr: OcrLine[] = [
+      { bbox: [15, 15, 95, 45], text: "1. valid", confidence: 0.9 },
+      { bbox: [200, 200, 300, 230], text: "2. orphan nan", confidence: Number.NaN },
+      { bbox: [200, 250, 200, 280], text: "3. orphan deg", confidence: 0.95 },
+    ];
+    const blocks = attachOcrAndSplitMergedBlocks(layout, ocr);
+    expect(blocks).toHaveLength(1);
+    expect(() => groupBlocksDeterministic(blocks)).not.toThrow();
+
+    const noLayout = attachOcrAndSplitMergedBlocks(
+      [],
+      [
+        { bbox: [10, 10, 50, 30], text: "   ", confidence: 0.9 },
+        { bbox: [10, 40, 50, 60], text: "hi", confidence: Number.NaN },
+        { bbox: [10, 70, 50, 90], text: "low", confidence: 0.2 },
+        { bbox: [10, 100, 10, 120], text: "deg", confidence: 0.9 },
+        { bbox: [10, 130, 80, 160], text: "1. ok", confidence: 0.95 },
+      ],
+    );
+    expect(noLayout).toHaveLength(1);
+    expect(noLayout[0]?.text).toBe("1. ok");
+
+    // Permutation invariance of visual row grouping
+    const bigBox: AtomicBlock[] = [
+      { id: "L1", blockType: "text", bbox: [0, 0, 400, 100], text: "", confidence: 0.9 },
+    ];
+    const cyclic: OcrLine[] = [
+      { bbox: [250, 0, 300, 24], text: "A", confidence: 0.9 },
+      { bbox: [130, 10, 180, 34], text: "B", confidence: 0.9 },
+      { bbox: [10, 20, 60, 44], text: "C", confidence: 0.9 },
+    ];
+    const perms = [
+      [0, 1, 2],
+      [0, 2, 1],
+      [1, 0, 2],
+      [1, 2, 0],
+      [2, 0, 1],
+      [2, 1, 0],
+    ];
+    const texts = new Set(
+      perms.map(
+        (p) =>
+          attachOcrAndSplitMergedBlocks(
+            bigBox,
+            p.map((i) => cyclic[i]!),
+            false,
+          )[0]?.text,
+      ),
+    );
+    expect(texts.size).toBe(1);
+  });
+
+  it("validates pageWidth and produces permutation-invariant top-down ordering", () => {
+    const sample: AtomicBlock[] = [
+      { id: "A", blockType: "text", bbox: [200, 10, 250, 20], text: "A", confidence: 0.9 },
+      { id: "B", blockType: "text", bbox: [100, 15, 150, 25], text: "B", confidence: 0.9 },
+      { id: "C", blockType: "text", bbox: [10, 20, 60, 30], text: "C", confidence: 0.9 },
+    ];
+    for (const badWidth of [0, -100, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => assignColumnsAndOrder(sample, badWidth)).toThrow(RangeError);
+    }
+    const perms = [
+      [0, 1, 2],
+      [0, 2, 1],
+      [1, 0, 2],
+      [1, 2, 0],
+      [2, 0, 1],
+      [2, 1, 0],
+    ];
+    const orders = new Set(
+      perms.map((p) =>
+        assignColumnsAndOrder(
+          p.map((i) => sample[i]!),
+          1000,
+        )
+          .map((b) => b.id)
+          .join(","),
+      ),
+    );
+    expect(orders.size).toBe(1);
   });
 });

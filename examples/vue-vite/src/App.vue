@@ -37,7 +37,9 @@ function releasePreview() {
 }
 
 async function onFileChange(event: Event) {
-  const file = (event.target as HTMLInputElement).files?.[0];
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
   if (!file) return;
   releasePreview();
   const page = generation;
@@ -65,13 +67,17 @@ function onSelect(id: string, { multi }: { multi: boolean }) {
 }
 
 function onMergeSelected() {
-  mergeNodes(selectedIds.value);
-  selectedIds.value = [];
+  if (mergeNodes(selectedIds.value)) {
+    failure.value = "";
+    selectedIds.value = [];
+  } else {
+    failure.value = "Selected nodes cannot be merged (select sibling nodes of compatible types).";
+  }
 }
 
 function onDeleteSelected() {
-  if (selectedIds.value[0]) {
-    deleteNode(selectedIds.value[0]);
+  if (selectedIds.value[0] && deleteNode(selectedIds.value[0])) {
+    failure.value = "";
     selectedIds.value = [];
   }
 }

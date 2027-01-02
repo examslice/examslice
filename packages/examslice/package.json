@@ -17,9 +17,16 @@
       "import": "./dist/worker.js"
     }
   },
+  "sideEffects": [
+    "./dist/worker.js"
+  ],
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "NOTICE"
   ],
   "publishConfig": {
     "access": "public"

@@ -55,7 +55,11 @@ function renderStitchedBboxesCanvas(
   outCanvas.width = Math.max(1, Math.round(rawW * scale));
   outCanvas.height = Math.max(1, Math.round(rawH * scale));
   const ctx = outCanvas.getContext("2d");
-  if (!ctx) throw new Error("Canvas 2D context unavailable for cropping");
+  if (!ctx) {
+    outCanvas.width = 0;
+    outCanvas.height = 0;
+    throw new Error("Canvas 2D context unavailable for cropping");
+  }
 
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, outCanvas.width, outCanvas.height);
@@ -95,7 +99,13 @@ export function buildCropPreviewDataUrl(
   if (cached) return cached;
   const canvas = renderStitchedBboxesCanvas(imageData, bboxes, maxWidth);
   if (!canvas) return null;
-  const url = canvas.toDataURL("image/jpeg", 0.82);
+  let url: string;
+  try {
+    url = canvas.toDataURL("image/jpeg", 0.82);
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
   if (cache.size >= 256) cache.delete(cache.keys().next().value!);
   cache.set(key, url);
   return url;
@@ -111,7 +121,13 @@ export async function exportQuestionCropPng(
 ): Promise<void> {
   const canvas = renderStitchedBboxesCanvas(imageData, bboxes);
   if (!canvas) return;
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+  let blob: Blob | null;
+  try {
+    blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
   if (!blob) throw new Error("Failed to encode PNG crop");
   downloadBlob(blob, filename);
 }

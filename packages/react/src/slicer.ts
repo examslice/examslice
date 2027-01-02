@@ -8,6 +8,7 @@ import {
   type ExecutionBackend,
   flattenNodes,
   type ImageSliceRunOptions,
+  isValidBbox,
   mergeQuestionNodes,
   type PageSliceResult,
   type PrecomputedPageInput,
@@ -58,11 +59,13 @@ function initialState(): SlicerSnapshot {
 // Snapshot value options (including nested credentials and manifests) independently
 // of the caller. Transport, cache and cancellation handles have identity semantics.
 export function binding(
-  config: WebGpuRuntimeConfig = {},
+  config: WebGpuRuntimeConfig | null | undefined = {},
   factory: RuntimeFactory = createExamSlicer,
 ) {
-  const { fetchFn, cache, signal, ...values } = config;
+  const safeConfig = config && typeof config === "object" ? config : {};
+  const { fetchFn, cache, signal, ...values } = safeConfig;
   const signature = JSON.stringify(values, (_, value) => {
+    if (typeof value === "number" && !Number.isFinite(value)) return undefined;
     if (!value || typeof value !== "object" || Array.isArray(value)) return value;
     return Object.fromEntries(
       Object.keys(value)
@@ -79,14 +82,29 @@ export function binding(
 
 type Binding = ReturnType<typeof binding>;
 
+function hasValidNodeBboxes(nodes: readonly QuestionNode[]): boolean {
+  if (!Array.isArray(nodes)) return false;
+  for (const node of nodes) {
+    if (!node || typeof node !== "object") return false;
+    if (!Array.isArray(node.bboxes) || !node.bboxes.every(isValidBbox)) return false;
+    if (
+      node.figureBboxes !== undefined &&
+      (!Array.isArray(node.figureBboxes) || !node.figureBboxes.every(isValidBbox))
+    )
+      return false;
+    if (node.children !== undefined && !hasValidNodeBboxes(node.children)) return false;
+  }
+  return true;
+}
+
 function cloneNode(node: QuestionNode): QuestionNode {
   return {
     ...node,
-    blockIds: [...node.blockIds],
-    sharedRefIds: [...node.sharedRefIds],
+    blockIds: [...(node.blockIds ?? [])],
+    sharedRefIds: [...(node.sharedRefIds ?? [])],
     bboxes: node.bboxes.map((box) => [...box]),
-    figureBboxes: node.figureBboxes.map((box) => [...box]),
-    children: node.children.map(cloneNode),
+    figureBboxes: (node.figureBboxes ?? []).map((box) => [...box]),
+    children: (node.children ?? []).map(cloneNode),
   };
 }
 
@@ -344,7 +362,7 @@ export function createSlicer(initial: Binding, read?: () => Binding) {
     cancel,
     dispose,
     setNodes: (next: readonly QuestionNode[], dimensions?: { width: number; height: number }) =>
-      edit(() => next.map(cloneNode), dimensions),
+      edit(() => (hasValidNodeBboxes(next) ? next.map(cloneNode) : null), dimensions),
     updateNodeBox: (id: string, box: BBox, index = 0) =>
       edit((nodes) =>
         flattenNodes(nodes).some((node) => node.id === id)
@@ -355,8 +373,17 @@ export function createSlicer(initial: Binding, read?: () => Binding) {
       edit((nodes) => addManualQuestionNode(nodes, box, state.pageWidth, state.pageHeight)),
     mergeNodes: (ids: readonly string[]) =>
       edit((nodes) => (canMergeNodes(nodes, ids).ok ? mergeQuestionNodes(nodes, ids) : null)),
-    deleteNode: (id: string) => edit((nodes) => deleteQuestionNode(nodes, id)),
-    deleteNodes: (ids: readonly string[]) => edit((nodes) => ids.reduce(deleteQuestionNode, nodes)),
+    deleteNode: (id: string) =>
+      edit((nodes) =>
+        flattenNodes(nodes).some((node) => node.id === id) ? deleteQuestionNode(nodes, id) : null,
+      ),
+    deleteNodes: (ids: readonly string[]) =>
+      edit((nodes) => {
+        if (!ids.length) return null;
+        const idSet = new Set(ids);
+        if (!flattenNodes(nodes).some((node) => idSet.has(node.id))) return null;
+        return ids.reduce(deleteQuestionNode, nodes);
+      }),
   };
   return {
     actions,

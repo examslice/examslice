@@ -48,7 +48,9 @@ export function useExamSlicer({
   } = next;
   // biome-ignore lint/correctness/useExhaustiveDependencies: Reinitialize only on changes to the committed runtime binding.
   useEffect(() => {
-    if (autoInit) void store.actions.init().catch(() => {});
+    if (autoInit && store.getSnapshot().status === "idle") {
+      void store.actions.init().catch(() => {});
+    }
   }, [autoInit, store, signature, factory, cache, signal, fetchFn]);
   return { ...state, ...store.actions };
 }

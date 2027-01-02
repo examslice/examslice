@@ -573,6 +573,7 @@ export class ExamSliceRuntime {
           mimeType: mimeMatch?.[1] ?? "image/jpeg",
           imageWidth: image.width,
           imageHeight: image.height,
+          ...(options.enableDeskew !== undefined ? { enableDeskew: options.enableDeskew } : {}),
         },
         signal,
       );
@@ -780,12 +781,15 @@ export class ExamSliceRuntime {
     let nodes: PageSliceResult["nodes"] = [];
     let ignoredBlockIds: string[] = [];
 
-    const useNeural =
+    const neuralEnabled =
       options.enableNeuralGrouper !== false &&
       sessions.grouper !== null &&
       sessions.grouperVocab !== null &&
-      ordered.length > 0 &&
-      ordered.length <= 256;
+      ordered.length > 0;
+    if (neuralEnabled && ordered.length > 256) {
+      warnings.push("neural_grouper_skipped_block_limit");
+    }
+    const useNeural = neuralEnabled && ordered.length <= 256;
 
     if (useNeural && sessions.grouperVocab) {
       try {
@@ -855,7 +859,13 @@ export class ExamSliceRuntime {
       }
     }
 
-    if (nodes.length === 0 && ignoredBlockIds.length === 0) {
+    const emptyLayoutOnlyFallback =
+      options.enableOcr === false &&
+      options.enableHeuristicGuardrails === false &&
+      nodes.length === 0 &&
+      ordered.some((b) => b.blockType !== "header" && b.blockType !== "footer");
+
+    if ((nodes.length === 0 && ignoredBlockIds.length === 0) || emptyLayoutOnlyFallback) {
       const detRes = groupBlocksDeterministic(ordered, { enableOcr: options.enableOcr });
       nodes = detRes.nodes;
       ignoredBlockIds = detRes.ignoredBlockIds;

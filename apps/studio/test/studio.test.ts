@@ -11,11 +11,12 @@ import {
   isExplicitLocalePath,
   isSearchCrawler,
   resolveInitialAutoRedirectLocale,
+  resolveUnknownRouteLocale,
   StudioProvider,
   stripLocalePrefix,
   useStudio,
 } from "../src/context/StudioContext.js";
-import { buildCropPreviewDataUrl } from "../src/cropUtils.js";
+import { buildCropPreviewDataUrl, exportQuestionCropPng } from "../src/cropUtils.js";
 import { renderPdfFileToPages } from "../src/pdfRenderer.js";
 import { StudioWorkerClient } from "../src/slicerWorkerClient.js";
 
@@ -46,7 +47,7 @@ describe("StudioWorkerClient", () => {
     vi.stubGlobal("Worker", FakeWorker);
   });
 
-  it.each(["dispose", "error", "messageerror", "postMessage"])(
+  it.each(["cancel", "dispose", "error", "messageerror", "postMessage"])(
     "rejects every pending request and recovers after %s",
     async (failure) => {
       const client = new StudioWorkerClient();
@@ -59,6 +60,8 @@ describe("StudioWorkerClient", () => {
           throw new Error("clone failed");
         });
         pending.push(client.sliceImageData(image));
+      } else if (failure === "cancel") {
+        client.cancel();
       } else if (failure === "dispose") {
         client.dispose();
       } else {
@@ -66,6 +69,16 @@ describe("StudioWorkerClient", () => {
       }
       const results = await Promise.allSettled(pending);
       expect(results.every((result) => result.status === "rejected")).toBe(true);
+      if (failure === "cancel") {
+        expect(
+          results.every(
+            (result) =>
+              result.status === "rejected" &&
+              result.reason instanceof Error &&
+              result.reason.name === "AbortError",
+          ),
+        ).toBe(true);
+      }
       expect(worker.terminate).toHaveBeenCalledOnce();
 
       const retry = client.init({});
@@ -279,6 +292,100 @@ describe("localized routes", () => {
     expect(current.locale).toBe("en");
     await act(async () => root.unmount());
   });
+
+  it("redirects unknown routes according to saved preference, browser language, and explicit prefix", async () => {
+    expect(
+      resolveUnknownRouteLocale({
+        pathname: "/nonexistent",
+        search: "",
+        storedLocale: "en",
+        navigatorLike: { languages: ["zh-CN"], userAgent: "Mozilla/5.0" },
+      }),
+    ).toBe("en");
+    expect(
+      resolveUnknownRouteLocale({
+        pathname: "/nonexistent",
+        search: "",
+        storedLocale: "zh",
+        navigatorLike: { languages: ["en-US"], userAgent: "Mozilla/5.0" },
+      }),
+    ).toBe("zh");
+    expect(
+      resolveUnknownRouteLocale({
+        pathname: "/nonexistent",
+        search: "",
+        storedLocale: null,
+        navigatorLike: { languages: ["en-US"], userAgent: "Mozilla/5.0" },
+      }),
+    ).toBe("en");
+    expect(
+      resolveUnknownRouteLocale({
+        pathname: "/nonexistent",
+        search: "",
+        storedLocale: null,
+        navigatorLike: { languages: ["zh-CN"], userAgent: "Mozilla/5.0" },
+      }),
+    ).toBe("zh");
+    expect(
+      resolveUnknownRouteLocale({
+        pathname: "/nonexistent",
+        search: "",
+        storedLocale: "en",
+        navigatorLike: {
+          languages: ["en-US"],
+          userAgent: "Mozilla/5.0 (compatible; Googlebot/2.1)",
+        },
+      }),
+    ).toBe("zh");
+
+    // End-to-end UnknownRoute redirect with stored EN preference
+    const rootEn = createTestRoot();
+    vi.stubGlobal("window", {
+      ...window,
+      localStorage: { getItem: (k: string) => (k === "examslice_locale" ? "en" : null) },
+    });
+    vi.stubGlobal("navigator", {
+      languages: ["zh-CN"],
+      language: "zh-CN",
+      userAgent: "Mozilla/5.0 (X11; Linux x86_64)",
+    });
+    await act(async () => {
+      rootEn.render(
+        createElement(
+          MemoryRouter,
+          { initialEntries: ["/nonexistent?ref=1#top"] },
+          createElement(StudioProvider, null, createElement(StudioRoutes)),
+        ),
+      );
+    });
+    expect(location.pathname + location.search + location.hash).toBe("/en/?ref=1#top");
+    expect(current.locale).toBe("en");
+    await act(async () => rootEn.unmount());
+
+    // End-to-end UnknownRoute redirect with stored ZH preference even on EN browser
+    const rootZh = createTestRoot();
+    vi.stubGlobal("window", {
+      ...window,
+      localStorage: { getItem: (k: string) => (k === "examslice_locale" ? "zh" : null) },
+    });
+    vi.stubGlobal("navigator", {
+      languages: ["en-US"],
+      language: "en-US",
+      userAgent: "Mozilla/5.0 (X11; Linux x86_64)",
+    });
+    await act(async () => {
+      rootZh.render(
+        createElement(
+          MemoryRouter,
+          { initialEntries: ["/nonexistent"] },
+          createElement(StudioProvider, null, createElement(StudioRoutes)),
+        ),
+      );
+    });
+    expect(location.pathname).toBe("/");
+    expect(current.locale).toBe("zh");
+    await act(async () => rootZh.unmount());
+  });
 });
 
 const getDocument = vi.hoisted(() => vi.fn());
@@ -352,14 +459,27 @@ describe("PDF lifetime", () => {
   });
 });
 
-it("reuses source pixels and caches previews by page, box coordinates and width", () => {
+it("reuses source pixels, caches previews, and releases detached output canvases", async () => {
   const putImageData = vi.fn();
   const toDataURL = vi.fn(() => "data:image/jpeg,preview");
+  const created: Array<{ width: number; height: number }> = [];
   vi.stubGlobal("document", {
-    createElement: () => ({
-      getContext: () => ({ putImageData, fillRect() {}, drawImage() {} }),
-      toDataURL,
-    }),
+    createElement: (tag: string) => {
+      if (tag === "a") return { href: "", download: "", click: vi.fn() };
+      const canvas = {
+        width: 0,
+        height: 0,
+        getContext: () => ({ putImageData, fillRect() {}, drawImage() {} }),
+        toDataURL,
+        toBlob: (cb: (blob: Blob | null) => void) => cb(new Blob(["png"], { type: "image/png" })),
+      };
+      created.push(canvas);
+      return canvas;
+    },
+  });
+  vi.stubGlobal("URL", {
+    createObjectURL: vi.fn(() => "blob:crop"),
+    revokeObjectURL: vi.fn(),
   });
   const page = { width: 100, height: 100 } as ImageData;
   buildCropPreviewDataUrl(page, [[1, 2, 30, 40]]);
@@ -371,4 +491,10 @@ it("reuses source pixels and caches previews by page, box coordinates and width"
   buildCropPreviewDataUrl({ ...page }, [[1, 2, 30, 40]]);
   expect(putImageData).toHaveBeenCalledTimes(2);
   expect(toDataURL).toHaveBeenCalledTimes(4);
+  await exportQuestionCropPng(page, [[1, 2, 30, 40]], "q1.png");
+  // Index 0 is the shared source canvas; all detached output canvases must be zeroed.
+  expect(created.length).toBeGreaterThan(1);
+  for (const out of created.slice(1)) {
+    expect([out.width, out.height]).toEqual([0, 0]);
+  }
 });

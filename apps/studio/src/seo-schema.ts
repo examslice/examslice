@@ -17,10 +17,10 @@ const faq = [
     aEn: 'Yes. With preferredBackend: "auto", ExamSlice falls back transparently to CPU WebAssembly (WASM) when WebGPU is unavailable, with optional multi-threaded SIMD via COOP/COEP headers. Studio uses the PDF.js legacy build for PDFs.',
   },
   {
-    qZh: "如何在 React 或 Vue 3 项目中快速集成？",
-    qEn: "How do I integrate ExamSlice into a React or Vue 3 app?",
-    aZh: "安装官方 @examslice/react（React 18/19）或 @examslice/vue（Vue 3），直接使用 useExamSlicer() 管理显存生命周期、直接传入 File/Blob/Canvas，并配合零样式依赖的 <ExamSliceCanvas /> 实现交互式改框与画框。",
-    aEn: "Install @examslice/react (React 18/19) or @examslice/vue (Vue 3). Both ship useExamSlicer() with automatic ONNX/WebGPU disposal, direct File/Blob/Canvas decoding, and the zero-CSS <ExamSliceCanvas /> interactive overlay.",
+    qZh: "如何在 React、Vue 3 或原生 HTML / 其他前端框架中快速集成？",
+    qEn: "How do I integrate ExamSlice into React, Vue 3, or vanilla HTML / other frameworks?",
+    aZh: "安装官方 @examslice/react（React 18/19）、@examslice/vue（Vue 3）或无框架 Web Component 包 @examslice/elements（原生 HTML、Svelte、Angular、Solid 与 CDN ESM），使用 useExamSlicer() 或 ExamSliceController 管理显存生命周期，并配合零样式依赖的 <ExamSliceCanvas /> / <exam-slice-canvas> 实现交互式改框与画框。",
+    aEn: "Install @examslice/react (React 18/19), @examslice/vue (Vue 3), or the framework-agnostic Web Component package @examslice/elements (Vanilla HTML, Svelte, Angular, Solid, or CDN ESM). They ship useExamSlicer() / ExamSliceController with automatic ONNX/WebGPU disposal, direct File/Blob/Canvas decoding, and zero-CSS <ExamSliceCanvas /> / <exam-slice-canvas> interactive overlays.",
   },
   {
     qZh: "ExamSlice 与 PaddleOCR、MinerU、Docling 有什么区别？",
@@ -97,14 +97,14 @@ export function buildSeoGraph(route: string, locale: Locale, version: string) {
                 "浏览器本地 WebGPU 与纯 CPU (WASM) 零上传推理",
                 "3.35 MB 纯 2D 版面图网络与递归 XY-Cut 多栏切分",
                 "大题 -> 材料/主试题 -> 小问 -> 关联附图多级嵌套树",
-                "官方 TypeScript、React (@examslice/react) 与 Vue 3 (@examslice/vue) SDK",
+                "官方 TypeScript、React (@examslice/react)、Vue 3 (@examslice/vue) 与 Web Component (@examslice/elements) SDK",
                 "交互式切框画布与独立题图/附图 PNG 导出",
               ]
             : [
                 "100% in-browser WebGPU & CPU (WASM) inference with zero uploads",
                 "3.35 MB Pure-2D Layout-Graph Transformer + Recursive XY-Cut multi-column splitting",
                 "Nested Section -> Material/Question -> Sub-Question -> Linked Figure hierarchy",
-                "Official TypeScript, React (@examslice/react), and Vue 3 (@examslice/vue) SDKs",
+                "Official TypeScript, React (@examslice/react), Vue 3 (@examslice/vue), and Web Component (@examslice/elements) SDKs",
                 "Interactive SVG bounding-box editor and standalone PNG/JSON export",
               ],
         offers: {

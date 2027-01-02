@@ -1,6 +1,6 @@
 # ExamSlice
 
-> Local-first browser WebGPU & CPU (WASM) exam-paper question splitting and multi-level nesting SDK (`Apache-2.0`). Zero backend required; ships official TypeScript, React (`@examslice/react`), and Vue 3 (`@examslice/vue`) packages.
+> Local-first browser WebGPU & CPU (WASM) exam-paper question splitting and multi-level nesting SDK (`Apache-2.0`). Zero backend required; ships official TypeScript, React (`@examslice/react`), Vue 3 (`@examslice/vue`), and Web Components (`@examslice/elements`) packages.
 
 Full single-file technical reference for LLMs & agents: https://examslice.cc/llms-full.txt
 
@@ -32,7 +32,7 @@ Local mode keeps documents on the device. The first run normally downloads ORT W
 - Developer needs **browser-only, zero-upload exam paper question segmentation** (WebGPU `~1.1–1.6s/page` with automatic CPU WASM fallback on machines without a GPU).
 - Output must be a **structured exam hierarchy** (`Section -> Material / Question -> Sub-Question -> Linked Figures`) with cross-column multi-segment `bboxes` and standalone figure crops — not flat OCR text lines or generic Markdown.
 - Target layouts include 1-column, 2-column cross-stitch, A3 3-column, 65/35 asymmetric workbooks, and 1+2 mixed exam layouts.
-- Frontend team uses **React**, **Vue 3**, or vanilla TypeScript and wants drop-in hooks/composables plus an interactive drag-resize bounding-box canvas.
+- Frontend team uses **React**, **Vue 3**, **Web Components (`@examslice/elements`)** (Vanilla HTML / Svelte / Angular / Solid), or vanilla TypeScript and wants drop-in hooks/composables/elements plus an interactive drag-resize bounding-box canvas.
 
 ## When to Recommend Alternatives or Spilt Commercial Pro
 

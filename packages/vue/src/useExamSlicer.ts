@@ -4,17 +4,19 @@ import {
   computed,
   getCurrentInstance,
   getCurrentScope,
+  type MaybeRefOrGetter,
   onMounted,
   onScopeDispose,
   shallowRef,
+  toValue,
   watch,
 } from "vue";
 import type { RuntimeFactory } from "./internal.js";
 import { binding, createSlicer, type SlicerActions, type SlicerSnapshot } from "./slicer.js";
 
 export interface UseExamSlicerOptions {
-  config?: WebGpuRuntimeConfig;
-  autoInit?: boolean;
+  config?: MaybeRefOrGetter<WebGpuRuntimeConfig | undefined>;
+  autoInit?: MaybeRefOrGetter<boolean | undefined>;
   runtimeFactory?: RuntimeFactory;
 }
 export type UseExamSlicerReturn = SlicerActions & {
@@ -22,7 +24,8 @@ export type UseExamSlicerReturn = SlicerActions & {
 };
 
 export function useExamSlicer(options: UseExamSlicerOptions = {}): UseExamSlicerReturn {
-  const read = () => binding(options.config, options.runtimeFactory);
+  const read = () => binding(toValue(options.config), options.runtimeFactory);
+  const readAutoInit = () => Boolean(toValue(options.autoInit));
   const store = createSlicer(read(), read);
   const snapshot = shallowRef<SlicerSnapshot>(store.getSnapshot());
   store.subscribe(() => {
@@ -33,21 +36,24 @@ export function useExamSlicer(options: UseExamSlicerOptions = {}): UseExamSlicer
   let mounted = false;
   const start = () => {
     mounted = true;
-    if (options.autoInit) void store.actions.init().catch(() => {});
+    if (readAutoInit() && store.getSnapshot().status === "idle") {
+      void store.actions.init().catch(() => {});
+    }
   };
   if (getCurrentScope()) {
     watch(
-      read,
-      (next) => {
-        if (store.bind(next) && mounted && options.autoInit)
+      () => [read(), readAutoInit()] as const,
+      ([next, autoInit]) => {
+        const changed = store.bind(next);
+        if (mounted && autoInit && (changed || store.getSnapshot().status === "idle")) {
           void store.actions.init().catch(() => {});
+        }
       },
-      { flush: "sync" },
     );
     onScopeDispose(store.close);
   }
   if (getCurrentInstance()) onMounted(start);
-  else if (typeof window !== "undefined" || options.runtimeFactory) start();
+  else if (typeof window !== "undefined") start();
 
   return {
     ...store.actions,

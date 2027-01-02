@@ -2,13 +2,13 @@
   "/": {
     "en": {
       "title": "ExamSlice — In-Browser WebGPU & CPU (WASM) Exam Splitting & Nesting Engine",
-      "description": "Local-first WebGPU & CPU (WASM) exam-paper splitting and Section -> Question -> Sub-Question -> Figure nesting SDK for TypeScript, React (@examslice/react), and Vue 3 (@examslice/vue). Supports 2-col, A3 3-col, 65/35 workbooks, and mixed layouts with zero backend.",
-      "keywords": "ExamSlice, exam paper splitting, question segmentation, @examslice/react, @examslice/vue, WebGPU, WebAssembly, CPU WASM, ONNX Runtime Web, document layout, local-first, Apache-2.0"
+      "description": "Local-first WebGPU & CPU (WASM) exam-paper splitting and Section -> Question -> Sub-Question -> Figure nesting SDK for TypeScript, React (@examslice/react), Vue 3 (@examslice/vue), and Web Components (@examslice/elements). Supports 2-col, A3 3-col, 65/35 workbooks, and mixed layouts with zero backend.",
+      "keywords": "ExamSlice, exam paper splitting, question segmentation, @examslice/react, @examslice/vue, @examslice/elements, Web Components, WebGPU, WebAssembly, CPU WASM, ONNX Runtime Web, document layout, local-first, Apache-2.0"
     },
     "zh": {
       "title": "ExamSlice — 浏览器本地 WebGPU / CPU (WASM) 试卷切题与嵌套引擎",
-      "description": "纯前端 WebGPU 与纯 CPU (WASM) 试卷切题及多级嵌套引擎，提供官方 TypeScript、React（@examslice/react）与 Vue 3（@examslice/vue）SDK：零后端、零上传，支持大题 -> 主题 -> 小问 -> 附图分割，适配双栏、A3 三栏、65/35 教辅与混排。",
-      "keywords": "ExamSlice, 试卷切题, 试题分割, React 试卷切题, Vue 试卷切题, WebGPU, WASM, CPU推理, 多级嵌套, 双栏切题, 三栏试卷, 教辅切题, Apache-2.0"
+      "description": "纯前端 WebGPU 与纯 CPU (WASM) 试卷切题及多级嵌套引擎，提供官方 TypeScript、React（@examslice/react）、Vue 3（@examslice/vue）与 Web Component（@examslice/elements）SDK：零后端、零上传，支持大题 -> 主题 -> 小问 -> 附图分割，适配双栏、A3 三栏、65/35 教辅与混排。",
+      "keywords": "ExamSlice, 试卷切题, 试题分割, React 试卷切题, Vue 试卷切题, @examslice/elements, Web Component, WebGPU, WASM, CPU推理, 多级嵌套, 双栏切题, 三栏试卷, 教辅切题, Apache-2.0"
     }
   },
   "/playground": {
@@ -25,14 +25,14 @@
   },
   "/docs": {
     "en": {
-      "title": "Documentation — ExamSlice TypeScript, React & Vue 3 SDK Guide",
-      "description": "Complete ExamSlice SDK documentation covering examslice, @examslice/react, @examslice/vue, WebGPU & CPU (WASM) backends, off-thread Web Worker, QuestionNode schema, and self-hosting.",
-      "keywords": "ExamSlice docs, @examslice/react, @examslice/vue, TypeScript SDK, Web Worker, WebGPU, CPU WASM, QuestionNode, ONNX Runtime Web"
+      "title": "Documentation — ExamSlice TypeScript, React, Vue 3 & Web Component SDK Guide",
+      "description": "Complete ExamSlice SDK documentation covering examslice, @examslice/react, @examslice/vue, @examslice/elements, WebGPU & CPU (WASM) backends, off-thread Web Worker, QuestionNode schema, and self-hosting.",
+      "keywords": "ExamSlice docs, @examslice/react, @examslice/vue, @examslice/elements, Web Components, TypeScript SDK, Web Worker, WebGPU, CPU WASM, QuestionNode, ONNX Runtime Web"
     },
     "zh": {
-      "title": "开发文档 — ExamSlice TypeScript、React 与 Vue 3 SDK 指南",
-      "description": "ExamSlice SDK 完整开发文档：快速开始、@examslice/react 与 @examslice/vue 框架接入、WebGPU 与纯 CPU (WASM) 后端配置、Web Worker、QuestionNode 协议与模型自托管。",
-      "keywords": "ExamSlice 文档, @examslice/react, @examslice/vue, TypeScript SDK, Web Worker, WebGPU, CPU WASM, QuestionNode"
+      "title": "开发文档 — ExamSlice TypeScript、React、Vue 3 与 Web Component SDK 指南",
+      "description": "ExamSlice SDK 完整开发文档：快速开始、@examslice/react、@examslice/vue 与 @examslice/elements 框架接入、WebGPU 与纯 CPU (WASM) 后端配置、Web Worker、QuestionNode 协议与模型自托管。",
+      "keywords": "ExamSlice 文档, @examslice/react, @examslice/vue, @examslice/elements, Web Component, TypeScript SDK, Web Worker, WebGPU, CPU WASM, QuestionNode"
     }
   },
   "/compare": {

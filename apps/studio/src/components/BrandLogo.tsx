@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { cn } from "@/lib/utils";
 
 interface BrandLogoProps {
@@ -10,6 +11,11 @@ interface BrandLogoProps {
  * A crisp exam sheet sliced diagonally by a luminous beam into nested parent/child blocks.
  */
 export function BrandLogo({ size = 28, className }: BrandLogoProps) {
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const bgId = `es-bg-${uid}`;
+  const beamId = `es-beam-${uid}`;
+  const sheenId = `es-sheen-${uid}`;
+
   return (
     <svg
       width={size}
@@ -21,31 +27,31 @@ export function BrandLogo({ size = 28, className }: BrandLogoProps) {
       aria-hidden="true"
     >
       <defs>
-        <linearGradient id="es-bg" x1="2" y1="2" x2="34" y2="34" gradientUnits="userSpaceOnUse">
+        <linearGradient id={bgId} x1="2" y1="2" x2="34" y2="34" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stopColor="#274fee" />
           <stop offset="58%" stopColor="#3b5bff" />
           <stop offset="100%" stopColor="#4338ca" />
         </linearGradient>
-        <linearGradient id="es-beam" x1="6" y1="22" x2="30" y2="12" gradientUnits="userSpaceOnUse">
+        <linearGradient id={beamId} x1="6" y1="22" x2="30" y2="12" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stopColor="#38bdf8" />
           <stop offset="55%" stopColor="#5eead4" />
           <stop offset="100%" stopColor="#ffffff" />
         </linearGradient>
-        <linearGradient id="es-sheen" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+        <linearGradient id={sheenId} x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stopColor="#ffffff" stopOpacity="0.28" />
           <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
         </linearGradient>
       </defs>
 
       {/* Squircle base */}
-      <rect width="36" height="36" rx="9.5" fill="url(#es-bg)" />
+      <rect width="36" height="36" rx="9.5" fill={`url(#${bgId})`} />
       <rect
         x="0.75"
         y="0.75"
         width="34.5"
         height="34.5"
         rx="8.75"
-        stroke="url(#es-sheen)"
+        stroke={`url(#${sheenId})`}
         strokeWidth="1.2"
       />
 
@@ -61,7 +67,7 @@ export function BrandLogo({ size = 28, className }: BrandLogoProps) {
       {/* Precision diagonal slice beam */}
       <path
         d="M6.8 22.1L29.2 13.7"
-        stroke="url(#es-beam)"
+        stroke={`url(#${beamId})`}
         strokeWidth="2.3"
         strokeLinecap="round"
       />

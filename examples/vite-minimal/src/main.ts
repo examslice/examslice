@@ -37,27 +37,36 @@ worker.postMessage({
 
 fileInput.addEventListener("change", async () => {
   const file = fileInput.files?.[0];
+  fileInput.value = "";
   if (!file) return;
   if (!ready) {
     statusEl.textContent = "Loading models, please wait...";
   }
 
-  const bitmap = await createImageBitmap(file);
-  const canvas = document.createElement("canvas");
-  canvas.width = bitmap.width;
-  canvas.height = bitmap.height;
-  const ctx = canvas.getContext("2d")!;
-  ctx.drawImage(bitmap, 0, 0);
-  const imageData = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
-  const buffer = imageData.data.slice().buffer;
+  let bitmap: ImageBitmap | null = null;
+  try {
+    bitmap = await createImageBitmap(file);
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Failed to acquire 2D canvas context");
+    ctx.drawImage(bitmap, 0, 0);
+    const imageData = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
+    const buffer = imageData.data.slice().buffer;
 
-  worker.postMessage(
-    {
-      id: `slice-${Date.now()}`,
-      type: "sliceImage",
-      image: { width: imageData.width, height: imageData.height, buffer },
-      options: { enableAntiMergeSplit: true, enableNeuralGrouper: true },
-    } satisfies WorkerRequest,
-    [buffer],
-  );
+    worker.postMessage(
+      {
+        id: `slice-${Date.now()}`,
+        type: "sliceImage",
+        image: { width: imageData.width, height: imageData.height, buffer },
+        options: { enableAntiMergeSplit: true, enableNeuralGrouper: true },
+      } satisfies WorkerRequest,
+      [buffer],
+    );
+  } catch (reason) {
+    statusEl.textContent = `Error: ${reason instanceof Error ? reason.message : String(reason)}`;
+  } finally {
+    bitmap?.close();
+  }
 });

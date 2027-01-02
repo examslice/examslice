@@ -114,13 +114,13 @@ export function decodeOcrDetHeatmap(
     const meanScore = scoreSum / count;
     if (!Number.isFinite(meanScore) || meanScore < boxThresh) continue;
 
-    // Approximate DBNet polygon unclip distance: d = area * unclipRatio / perimeter
+    // Approximate DBNet polygon unclip distance: d = area * (unclipRatio - 1) / perimeter
     const area = bw * bh;
     const perimeter = 2 * (bw + bh);
-    const pad = Math.min(
-      Math.max(1, (area * (unclipRatio - 1.0)) / Math.max(perimeter, 1)),
-      bh * 0.65,
-    );
+    const pad =
+      unclipRatio <= 1
+        ? 0
+        : Math.min(Math.max(1, (area * (unclipRatio - 1.0)) / Math.max(perimeter, 1)), bh * 0.65);
 
     const x1 = (minX - pad) * scaleX;
     const y1 = (minY - pad) * scaleY;
@@ -130,20 +130,31 @@ export function decodeOcrDetHeatmap(
     if (![x1, y1, x2, y2].every(Number.isFinite)) continue;
     const clamped = clampBbox([x1, y1, x2, y2], origWidth, origHeight);
     if (clamped[2] - clamped[0] >= 6 && clamped[3] - clamped[1] >= 6) {
+      const clampedScore = Math.max(0, Math.min(1, meanScore));
       candidates.push({
         bbox: clamped,
-        score: Math.round(meanScore * 10000) / 10000,
+        score: Math.round(clampedScore * 10000) / 10000,
       });
     }
   }
 
-  candidates.sort((a, b) => {
-    const yDiff = a.bbox[1] - b.bbox[1];
-    if (Math.abs(yDiff) > 8) return yDiff;
-    return a.bbox[0] - b.bbox[0];
-  });
+  candidates.sort((a, b) => a.bbox[1] - b.bbox[1] || a.bbox[0] - b.bbox[0]);
+  const rows: { anchorY: number; items: DbBoxCandidate[] }[] = [];
+  for (const cand of candidates) {
+    const lastRow = rows[rows.length - 1];
+    if (lastRow && cand.bbox[1] - lastRow.anchorY <= 8) {
+      lastRow.items.push(cand);
+    } else {
+      rows.push({ anchorY: cand.bbox[1], items: [cand] });
+    }
+  }
+  const ordered: DbBoxCandidate[] = [];
+  for (const row of rows) {
+    row.items.sort((a, b) => a.bbox[0] - b.bbox[0] || a.bbox[1] - b.bbox[1]);
+    ordered.push(...row.items);
+  }
 
-  return candidates.slice(0, maxCandidates);
+  return ordered.slice(0, maxCandidates);
 }
 
 /**
@@ -151,9 +162,11 @@ export function decodeOcrDetHeatmap(
  * index 0 = CTC blank, indices 1..N = file lines, index N+1 = space `" "`.
  */
 export function parseOcrCharacterDict(dictText: string): string[] {
-  const lines = dictText.replace(/\r\n/g, "\n").split("\n");
-  // Drop only a single trailing empty line if file ended with newline
-  if (lines.length > 0 && lines[lines.length - 1] === "") {
+  const lines = dictText
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n?/g, "\n")
+    .split("\n");
+  while (lines.length > 0 && lines[lines.length - 1] === "") {
     lines.pop();
   }
   return ["", ...lines, " "];
@@ -201,7 +214,7 @@ export function decodeCtcGreedy(
 
     if (bestIdx !== 0 && bestIdx !== prevIdx) {
       const ch = dict[bestIdx];
-      if (ch !== undefined) {
+      if (ch !== undefined && ch.length > 0) {
         text += ch;
         scoreSum += Math.max(0, Math.min(1, bestVal));
         charCount += 1;
@@ -210,9 +223,11 @@ export function decodeCtcGreedy(
     prevIdx = bestIdx;
   }
 
+  const trimmed = text.trim();
   return {
-    text: text.trim(),
-    confidence: charCount > 0 ? Math.round((scoreSum / charCount) * 10000) / 10000 : 0,
+    text: trimmed,
+    confidence:
+      trimmed.length > 0 && charCount > 0 ? Math.round((scoreSum / charCount) * 10000) / 10000 : 0,
   };
 }
 

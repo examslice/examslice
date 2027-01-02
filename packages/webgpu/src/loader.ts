@@ -167,10 +167,12 @@ export class ModelLoader {
     this.signal?.throwIfAborted();
     const artifact = this.getArtifact(artifactId);
     const url = this.resolveUrl(artifact);
-    const source = this.verifySha256 ? null : sourceIdentity(url);
-    const identity = source === null ? null : opaqueKey(new TextEncoder().encode(source));
+    const urlIdentity = sourceIdentity(url);
+    const contentPinned = this.verifySha256 && artifact.sha256.length > 0;
+    const source = contentPinned ? null : urlIdentity;
+    const inFlightIdentity = opaqueKey(new TextEncoder().encode(urlIdentity));
     const limit = this.verifySha256 && artifact.sizeBytes > 0 ? artifact.sizeBytes : this.maxBytes;
-    const key = JSON.stringify([identity, artifact.filename, artifact.sha256, limit]);
+    const key = JSON.stringify([inFlightIdentity, artifact.filename, artifact.sha256, limit]);
     const pending = pendingLoads.get(this.cache) ?? new Map<string, PendingLoad>();
     pendingLoads.set(this.cache, pending);
     let load = pending.get(key);
@@ -267,7 +269,9 @@ export class ModelLoader {
       void resp.body?.cancel().catch(() => undefined);
       throw new Error(`Failed to fetch model ${artifact.filename} (${resp.status})`);
     }
-    const totalBytes = Number(resp.headers.get("content-length")) || artifact.sizeBytes || 0;
+    const parsedLen = Number(resp.headers.get("content-length"));
+    const headerLen = Number.isFinite(parsedLen) && parsedLen > 0 ? parsedLen : 0;
+    const totalBytes = headerLen || artifact.sizeBytes || 0;
     const bytes = await readBoundedBytes(resp, limit, signal, (loadedBytes) => {
       progress({
         artifactId: artifact.id,

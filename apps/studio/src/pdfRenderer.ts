@@ -30,15 +30,19 @@ export async function renderPdfFileToPages(
   const aborted = new Promise<never>((_, reject) => {
     rejectAbort = reject;
   });
+  aborted.catch(() => {});
   const onAbort = () => rejectAbort(signal?.reason);
   signal?.addEventListener("abort", onAbort, { once: true });
   try {
+    loadingTask.promise.catch(() => {});
     const pdf = await Promise.race([loadingTask.promise, aborted]);
     const pages: RenderedPageAsset[] = [];
     const total = Math.min(pdf.numPages, maxPages);
     for (let p = 1; p <= total; p += 1) {
       signal?.throwIfAborted();
-      const page = await Promise.race([pdf.getPage(p), aborted]);
+      const pagePromise = pdf.getPage(p);
+      pagePromise.catch(() => {});
+      const page = await Promise.race([pagePromise, aborted]);
       try {
         signal?.throwIfAborted();
         const base = page.getViewport({ scale: 1 });
@@ -56,6 +60,7 @@ export async function renderPdfFileToPages(
           ctx.fillStyle = "#ffffff";
           ctx.fillRect(0, 0, width, height);
           const render = page.render({ canvasContext: ctx, viewport, canvas });
+          render.promise.catch(() => {});
           const cancel = () => render.cancel();
           signal?.addEventListener("abort", cancel, { once: true });
           try {

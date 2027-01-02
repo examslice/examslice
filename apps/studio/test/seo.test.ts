@@ -88,3 +88,26 @@ for (const route of Object.keys(routes) as Array<keyof typeof routes>) {
     });
   }
 }
+
+it("includes @examslice/elements across SEO schema, FAQ, route metadata, and LLM reference files", () => {
+  for (const locale of ["en", "zh"] as const) {
+    const graph = buildSeoGraph("/docs", locale, version);
+    const software = graph["@graph"][0] as { featureList: string[]; sameAs: string[] };
+    expect(software.sameAs).toContain("https://www.npmjs.com/package/@examslice/elements");
+    expect(software.featureList.join(" ")).toContain("@examslice/elements");
+    const faqText = getFaq(locale)
+      .map((item) => `${item.q} ${item.a}`)
+      .join(" ");
+    expect(faqText).toContain("@examslice/elements");
+    expect(faqText).toContain("<exam-slice-canvas>");
+    expect(routes["/"][locale].description).toContain("@examslice/elements");
+    expect(routes["/"][locale].keywords).toContain("@examslice/elements");
+    expect(routes["/docs"][locale].description).toContain("@examslice/elements");
+    expect(routes["/docs"][locale].keywords).toContain("@examslice/elements");
+  }
+  const llms = readFileSync(join(import.meta.dirname, "../public/llms.txt"), "utf8");
+  const llmsFull = readFileSync(join(import.meta.dirname, "../public/llms-full.txt"), "utf8");
+  expect(llms.split("\n")[2]).toContain("@examslice/elements");
+  expect(llmsFull.split("\n")[2]).toContain("@examslice/elements");
+  expect(llmsFull).toContain("`@examslice/elements` + SVG editor");
+});

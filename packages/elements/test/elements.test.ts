@@ -395,3 +395,138 @@ it("replays own properties, reflects scalars, retains press targets and cancels 
   expect(shadow.querySelector("[data-draw-preview]")).toBeNull();
   el.remove();
 });
+
+it("does not leak Shadow DOM nodes on duplicate node IDs", () => {
+  defineExamSliceElements();
+  const el = document.createElement("exam-slice-canvas") as ExamSliceCanvasElement;
+  document.body.append(el);
+  el.imageWidth = 100;
+  el.imageHeight = 100;
+  el.nodes = [sample("DUP"), sample("DUP")];
+  el.selectedIds = ["DUP"];
+  el.editable = true;
+
+  const shadow = el.shadowRoot!;
+  expect(shadow.querySelectorAll('[data-node-id="DUP"]').length).toBe(2);
+
+  for (let i = 0; i < 5; i++) {
+    el.hoveredId = i % 2 === 0 ? "DUP" : null;
+  }
+  expect(shadow.querySelectorAll('[data-node-id="DUP"]').length).toBe(2);
+
+  el.nodes = [];
+  expect(shadow.querySelectorAll("[data-node-id]").length).toBe(0);
+  expect(shadow.querySelectorAll("[data-handle]").length).toBe(0);
+  el.remove();
+});
+
+it("preserves pre-upgrade src vs imageSrc precedence and does not clobber post-upgrade setAttribute", () => {
+  const tag1 = "exam-slice-pre-order-test";
+  defineExamSliceElements(tag1);
+
+  // Case 1: src set first, then imageSrc -> imageSrc wins
+  const pre1 = document.createElement(tag1) as ExamSliceCanvasElement;
+  Object.defineProperty(pre1, "src", { value: "data:,img1", configurable: true, enumerable: true });
+  Object.defineProperty(pre1, "imageSrc", {
+    value: "data:,img2",
+    configurable: true,
+    enumerable: true,
+  });
+  document.body.append(pre1);
+  expect(pre1.imageSrc).toBe("data:,img2");
+  expect(pre1.src).toBe("data:,img2");
+  expect(pre1.shadowRoot!.querySelector("img")?.getAttribute("src")).toBe("data:,img2");
+  pre1.remove();
+
+  // Case 2: imageSrc set first, then src -> src wins
+  const pre1b = document.createElement(tag1) as ExamSliceCanvasElement;
+  Object.defineProperty(pre1b, "imageSrc", {
+    value: "data:,img2",
+    configurable: true,
+    enumerable: true,
+  });
+  Object.defineProperty(pre1b, "src", {
+    value: "data:,img1",
+    configurable: true,
+    enumerable: true,
+  });
+  document.body.append(pre1b);
+  expect(pre1b.imageSrc).toBe("data:,img1");
+  expect(pre1b.src).toBe("data:,img1");
+  expect(pre1b.shadowRoot!.querySelector("img")?.getAttribute("src")).toBe("data:,img1");
+  pre1b.remove();
+
+  // Case 3: post-upgrade setAttribute before connectedCallback is not clobbered by stale own prop
+  const pre2 = document.createElement(tag1) as ExamSliceCanvasElement;
+  Object.defineProperty(pre2, "imageWidth", {
+    value: 500,
+    configurable: true,
+    enumerable: true,
+  });
+  pre2.setAttribute("image-width", "1200");
+  document.body.append(pre2);
+  expect(pre2.imageWidth).toBe(1200);
+  expect(pre2.getAttribute("image-width")).toBe("1200");
+  pre2.remove();
+});
+
+it("sanitizes imageWidth/imageHeight and clears attributes on undefined imageSrc/src/alt", () => {
+  defineExamSliceElements();
+  const el = document.createElement("exam-slice-canvas") as ExamSliceCanvasElement;
+  document.body.append(el);
+  const shadow = el.shadowRoot!;
+  const svg = shadow.querySelector("svg")!;
+  const img = shadow.querySelector("img")!;
+
+  for (const bad of [0, -50, Number.NaN, Number.POSITIVE_INFINITY]) {
+    el.imageWidth = bad;
+    el.imageHeight = bad;
+    expect(el.imageWidth).toBe(1);
+    expect(el.imageHeight).toBe(1);
+    expect(el.getAttribute("image-width")).toBe("1");
+    expect(el.getAttribute("image-height")).toBe("1");
+    expect(svg.getAttribute("viewBox")).toBe("0 0 1 1");
+  }
+
+  el.setAttribute("image-width", "Infinity");
+  el.setAttribute("image-height", "-20");
+  expect(el.imageWidth).toBe(1);
+  expect(el.imageHeight).toBe(1);
+  expect(el.getAttribute("image-width")).toBe("1");
+  expect(el.getAttribute("image-height")).toBe("1");
+  expect(svg.getAttribute("viewBox")).toBe("0 0 1 1");
+
+  el.imageSrc = "data:,initial";
+  expect(img.getAttribute("src")).toBe("data:,initial");
+
+  el.imageSrc = undefined as unknown as string;
+  expect(el.imageSrc).toBe("");
+  expect(el.hasAttribute("image-src")).toBe(false);
+  expect(el.hasAttribute("src")).toBe(false);
+  expect(img.hasAttribute("src")).toBe(false);
+
+  el.src = "data:,again";
+  expect(img.getAttribute("src")).toBe("data:,again");
+  el.src = undefined as unknown as string;
+  expect(el.src).toBe("");
+  expect(el.hasAttribute("src")).toBe(false);
+  expect(el.hasAttribute("image-src")).toBe(false);
+  expect(img.hasAttribute("src")).toBe(false);
+
+  el.alt = undefined as unknown as string;
+  expect(el.alt).toBe("Exam page");
+  expect(el.hasAttribute("alt")).toBe(false);
+  el.remove();
+});
+
+it("does not emit change event on no-op deleteNode/deleteNodes in ExamSliceController", () => {
+  const { runtime } = createMockRuntime();
+  const controller = new ExamSliceController({ runtimeFactory: () => runtime });
+  const listener = vi.fn();
+  controller.addEventListener("change", listener);
+
+  expect(controller.deleteNode("MISSING")).toBe(false);
+  expect(controller.deleteNodes([])).toBe(false);
+  expect(controller.deleteNodes(["MISSING"])).toBe(false);
+  expect(listener).not.toHaveBeenCalled();
+});

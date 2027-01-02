@@ -13,9 +13,14 @@
       "import": "./dist/index.js"
     }
   },
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "NOTICE"
   ],
   "publishConfig": {
     "access": "public"

@@ -263,8 +263,8 @@ const PARSER_COMPARISON_ROWS = [
   {
     dimZh: "前端框架 SDK 与改框",
     dimEn: "Frontend SDK & Box Editor",
-    examsliceZh: "官方 @examslice/react & @examslice/vue + 交互画布",
-    examsliceEn: "Official @examslice/react & @examslice/vue + SVG editor",
+    examsliceZh: "官方 @examslice/react、@examslice/vue 与 @examslice/elements + 交互画布",
+    examsliceEn: "Official @examslice/react, @examslice/vue & @examslice/elements + SVG editor",
     paddleZh: "无",
     paddleEn: "None",
     mineruZh: "无",

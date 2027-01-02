@@ -25,6 +25,7 @@ export interface ProSliceImagePayload {
   mimeType: string;
   imageWidth: number;
   imageHeight: number;
+  enableDeskew?: boolean;
 }
 
 const DEFAULT_PRO_ENDPOINT = "https://api.examslice.dev";
@@ -39,6 +40,18 @@ function record(value: unknown): value is Record<string, unknown> {
 
 function strings(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((s) => typeof s === "string");
+}
+
+function uniqueNonEmptyStrings(value: unknown): value is string[] {
+  if (!Array.isArray(value)) return false;
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (typeof item !== "string") return false;
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) return false;
+    seen.add(trimmed);
+  }
+  return true;
 }
 
 function box(value: unknown): value is BBox {
@@ -64,9 +77,10 @@ function validNodes(value: unknown, seen = new Set<string>(), depth = 0): value 
     depth <= 32 &&
     Array.isArray(value) &&
     value.every((node: unknown) => {
-      if (!record(node) || typeof node.id !== "string" || !node.id.trim() || seen.has(node.id))
-        return false;
-      seen.add(node.id);
+      if (!record(node) || typeof node.id !== "string") return false;
+      const trimmedId = node.id.trim();
+      if (!trimmedId || seen.has(trimmedId)) return false;
+      seen.add(trimmedId);
       return (
         (node.nodeType === "section" ||
           node.nodeType === "material" ||
@@ -74,9 +88,10 @@ function validNodes(value: unknown, seen = new Set<string>(), depth = 0): value 
           node.nodeType === "sub_question") &&
         typeof node.label === "string" &&
         typeof node.text === "string" &&
-        strings(node.blockIds) &&
-        strings(node.sharedRefIds) &&
+        uniqueNonEmptyStrings(node.blockIds) &&
+        uniqueNonEmptyStrings(node.sharedRefIds) &&
         Array.isArray(node.bboxes) &&
+        node.bboxes.length > 0 &&
         node.bboxes.every(box) &&
         Array.isArray(node.figureBboxes) &&
         node.figureBboxes.every(box) &&
@@ -84,6 +99,16 @@ function validNodes(value: unknown, seen = new Set<string>(), depth = 0): value 
       );
     })
   );
+}
+
+function normalizeNodes(nodes: readonly QuestionNode[]): QuestionNode[] {
+  return nodes.map((node) => ({
+    ...node,
+    id: node.id.trim(),
+    blockIds: node.blockIds.map((id) => id.trim()),
+    sharedRefIds: node.sharedRefIds.map((id) => id.trim()),
+    children: normalizeNodes(node.children),
+  }));
 }
 
 /**
@@ -118,6 +143,7 @@ export class ProCloudClient {
         body: JSON.stringify({
           imageBase64: payload.imageBase64,
           mimeType: payload.mimeType,
+          ...(payload.enableDeskew !== undefined ? { enableDeskew: payload.enableDeskew } : {}),
         }),
       },
       {
@@ -145,7 +171,7 @@ export class ProCloudClient {
       !validNodes(nodes) ||
       !Array.isArray(atomicBlocks) ||
       !atomicBlocks.every(validBlock) ||
-      !strings(ignoredBlockIds) ||
+      !uniqueNonEmptyStrings(ignoredBlockIds) ||
       !strings(warnings) ||
       !Array.isArray(stageTimings) ||
       !stageTimings.every(
@@ -162,16 +188,23 @@ export class ProCloudClient {
     validatePageSize(imageWidth, imageHeight);
     const inBounds = ([x1, y1, x2, y2]: BBox) =>
       x1 >= 0 && y1 >= 0 && x2 <= imageWidth && y2 <= imageHeight;
-    const blockIds = new Set(atomicBlocks.map((block) => block.id));
+    const hasAtomicBlocks = envelope.data.atomicBlocks !== undefined;
+    const normalizedBlocks = atomicBlocks.map((block) => ({ ...block, id: block.id.trim() }));
+    const blockIds = new Set(normalizedBlocks.map((block) => block.id));
     if (
-      blockIds.size !== atomicBlocks.length ||
-      atomicBlocks.some((block) => !inBounds(block.bbox))
+      blockIds.size !== normalizedBlocks.length ||
+      normalizedBlocks.some((block) => !inBounds(block.bbox))
     ) {
       throw new Error("Invalid ExamSlice Pro Cloud atomic block bounds or duplicate ID");
     }
-    const all = flattenNodes(nodes);
+    const normalizedIgnored = ignoredBlockIds.map((id) => id.trim());
+    const ignored = new Set(normalizedIgnored);
+    if (hasAtomicBlocks && normalizedIgnored.some((id) => !blockIds.has(id))) {
+      throw new Error("ExamSlice Pro Cloud ignored block does not exist in atomicBlocks");
+    }
+    const normalizedNodes = normalizeNodes(nodes);
+    const all = flattenNodes(normalizedNodes);
     const nodeIds = new Set(all.map((node) => node.id));
-    const ignored = new Set(ignoredBlockIds);
     for (const node of all) {
       if (!node.bboxes.every(inBounds) || !node.figureBboxes.every(inBounds)) {
         throw new Error("ExamSlice Pro Cloud bounding box outside page");
@@ -179,8 +212,11 @@ export class ProCloudClient {
       if (node.sharedRefIds.some((id) => id === node.id || !nodeIds.has(id))) {
         throw new Error("Invalid ExamSlice Pro Cloud shared reference");
       }
-      if (envelope.data.atomicBlocks !== undefined && node.blockIds.some((id) => ignored.has(id))) {
+      if (node.blockIds.some((id) => ignored.has(id))) {
         throw new Error("ExamSlice Pro Cloud block is both ignored and assigned");
+      }
+      if (hasAtomicBlocks && node.blockIds.some((id) => !blockIds.has(id))) {
+        throw new Error("ExamSlice Pro Cloud node references unknown atomic block");
       }
     }
     return {
@@ -188,9 +224,9 @@ export class ProCloudClient {
       imageWidth,
       imageHeight,
       backendUsed: "webgpu",
-      atomicBlocks,
-      ignoredBlockIds,
-      nodes,
+      atomicBlocks: normalizedBlocks,
+      ignoredBlockIds: normalizedIgnored,
+      nodes: normalizedNodes,
       stageTimings,
       warnings,
     };

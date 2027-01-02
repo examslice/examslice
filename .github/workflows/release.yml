@@ -57,11 +57,12 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Verify types, unit tests, and build
+      - name: Verify lint, types, build, and unit tests
         run: |
+          pnpm lint
           pnpm check-types
-          pnpm test
           pnpm build
+          pnpm test
 
       - name: Check generated route metadata and JSON-LD against Studio
         env:

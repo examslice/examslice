@@ -171,3 +171,23 @@ it("synchronizes visible FAQ, section buttons, history and language", async () =
   expect(url).toBe("/docs?a=b#faq");
   expect(document.querySelector("article")?.textContent).toContain(getFaq("zh")[0]!.q);
 });
+
+it("renders unique SVG gradient IDs across multiple BrandLogo instances (Header and Footer)", async () => {
+  await mount("/en/docs", "en", false);
+  const gradients = [...document.querySelectorAll("svg linearGradient")];
+  expect(gradients.length).toBeGreaterThanOrEqual(6);
+  const ids = gradients.map((el) => el.getAttribute("id"));
+  expect(ids.every((id) => typeof id === "string" && id.length > 0)).toBe(true);
+  expect(new Set(ids).size).toBe(ids.length);
+  const svgs = [...document.querySelectorAll("svg")].filter(
+    (svg) => svg.querySelectorAll("linearGradient").length === 3,
+  );
+  expect(svgs.length).toBeGreaterThanOrEqual(2);
+  for (const svg of svgs) {
+    const localIds = [...svg.querySelectorAll("linearGradient")].map((g) => g.getAttribute("id")!);
+    const html = svg.innerHTML;
+    for (const id of localIds) {
+      expect(html).toContain(`url(#${id})`);
+    }
+  }
+});

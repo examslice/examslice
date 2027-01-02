@@ -33,6 +33,15 @@ export function withoutLocaleQuery(search: string) {
   return query ? `?${query}` : "";
 }
 
+export function readStoredLocale(): Locale | null {
+  try {
+    const value = window.localStorage?.getItem(STORAGE_KEY);
+    return value === "en" || value === "zh" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 export function saveLocalePreference(locale: Locale) {
   try {
     window.localStorage?.setItem(STORAGE_KEY, locale);
@@ -111,6 +120,34 @@ export function resolveInitialAutoRedirectLocale(params: {
   return detected === "en" ? "en" : null;
 }
 
+/**
+ * Resolves the target locale when redirecting from an unknown path (`*`).
+ * Explicit `?lang=` or `/en/*` / `/zh-CN/*` prefix takes precedence; otherwise
+ * mirrors entry-path preference resolution (`localStorage`, then `navigator.languages`),
+ * keeping crawlers on the canonical Chinese root.
+ */
+export function resolveUnknownRouteLocale(params: {
+  pathname: string;
+  search: string;
+  storedLocale: string | null;
+  navigatorLike?: NavigatorLocaleLike;
+}): Locale {
+  const { pathname, search, storedLocale, navigatorLike } = params;
+  const override = parseLocaleQueryParam(search);
+  if (override) {
+    return override;
+  }
+  if (isExplicitLocalePath(pathname)) {
+    return getLocaleFromPath(pathname);
+  }
+  if (isSearchCrawler(navigatorLike?.userAgent)) {
+    return "zh";
+  }
+  if (storedLocale === "en") return "en";
+  if (storedLocale === "zh") return "zh";
+  return detectPreferredLocale(navigatorLike) ?? "zh";
+}
+
 export function stripLocalePrefix(pathname: string): string {
   const stripped = pathname.replace(/^\/(?:en|zh-cn)(?=\/|$)/i, "").replace(/\/+$/, "");
   if (!stripped) return "/";
@@ -171,12 +208,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     if (!initial || isExplicitLocalePath(pathname) || typeof window === "undefined") return;
     const nav = typeof navigator !== "undefined" ? navigator : undefined;
     if (isSearchCrawler(nav?.userAgent)) return;
-    let storedLocale: string | null = null;
-    try {
-      storedLocale = window.localStorage?.getItem(STORAGE_KEY) ?? null;
-    } catch {
-      // Fall back to browser preferences.
-    }
+    const storedLocale = readStoredLocale();
     const target = resolveInitialAutoRedirectLocale({
       pathname,
       search,

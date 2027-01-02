@@ -66,6 +66,7 @@ export function App() {
           accept="image/*"
           onChange={(e) => {
             const file = e.target.files?.[0];
+            e.target.value = "";
             if (file) void handleFileChange(file);
           }}
         />
@@ -82,8 +83,14 @@ export function App() {
           <button
             type="button"
             onClick={() => {
-              mergeNodes(selectedIds);
-              setSelectedIds([]);
+              if (mergeNodes(selectedIds)) {
+                setFailure("");
+                setSelectedIds([]);
+              } else {
+                setFailure(
+                  "Selected nodes cannot be merged (select sibling nodes of compatible types).",
+                );
+              }
             }}
           >
             Merge Selected ({selectedIds.length})
@@ -93,8 +100,10 @@ export function App() {
           <button
             type="button"
             onClick={() => {
-              deleteNode(selectedIds[0]!);
-              setSelectedIds([]);
+              if (deleteNode(selectedIds[0]!)) {
+                setFailure("");
+                setSelectedIds([]);
+              }
             }}
           >
             Delete Selected

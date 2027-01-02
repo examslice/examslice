@@ -139,6 +139,12 @@ export class StudioWorkerClient {
     return reply.result;
   }
 
+  cancel(): void {
+    const error = new Error("ExamSlice operation cancelled");
+    error.name = "AbortError";
+    this.reset(error);
+  }
+
   dispose(): void {
     this.reset(new Error("ExamSlice worker disposed"));
   }

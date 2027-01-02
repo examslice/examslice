@@ -90,6 +90,9 @@ export interface NeuralGroupResult {
   orderedBlocks: AtomicBlock[];
 }
 
+const FORBIDDEN_VOCAB_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const SPECIAL_VOCAB_KEYS = new Set(["<PAD>", "<UNK>"]);
+
 export function parseGrouperVocab(jsonText: string): GrouperVocabConfig {
   const parsed: unknown = JSON.parse(jsonText);
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -109,12 +112,25 @@ export function parseGrouperVocab(jsonText: string): GrouperVocabConfig {
     !matches(cfg.blockTypes, GROUPER_BLOCK_TYPES) ||
     !cfg.vocab ||
     typeof cfg.vocab !== "object" ||
-    Array.isArray(cfg.vocab) ||
-    !Object.values(cfg.vocab).every((v) => Number.isInteger(v) && v >= 0 && v < 2048)
+    Array.isArray(cfg.vocab)
   ) {
     throw new Error("Invalid or incompatible grouper_vocab.json");
   }
-  return cfg as GrouperVocabConfig;
+  const safeVocab: Record<string, number> = Object.create(null);
+  for (const key of Object.keys(cfg.vocab)) {
+    if (FORBIDDEN_VOCAB_KEYS.has(key) || (!SPECIAL_VOCAB_KEYS.has(key) && [...key].length !== 1)) {
+      throw new Error("Invalid or incompatible grouper_vocab.json");
+    }
+    const v = cfg.vocab[key];
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v >= 2048) {
+      throw new Error("Invalid or incompatible grouper_vocab.json");
+    }
+    safeVocab[key] = v;
+  }
+  return {
+    ...(cfg as GrouperVocabConfig),
+    vocab: safeVocab,
+  };
 }
 
 /**
@@ -145,10 +161,10 @@ export function featurizeBlocksForGrouper(
     if (!isValidBbox(b.bbox) || !Number.isFinite(b.confidence))
       throw new Error("Invalid grouper block");
     blockTypes[i] = BigInt(BLOCK_TYPE_TO_ID.get(b.blockType) ?? 0);
-    const x1 = Math.max(0, Math.min(1, b.bbox[0] / w));
-    const y1 = Math.max(0, Math.min(1, b.bbox[1] / h));
-    const x2 = Math.max(x1 + 1e-4, Math.min(1, b.bbox[2] / w));
-    const y2 = Math.max(y1 + 1e-4, Math.min(1, b.bbox[3] / h));
+    const x1 = Math.max(0, Math.min(1 - 1e-4, b.bbox[0] / w));
+    const y1 = Math.max(0, Math.min(1 - 1e-4, b.bbox[1] / h));
+    const x2 = Math.min(1, Math.max(x1 + 1e-4, b.bbox[2] / w));
+    const y2 = Math.min(1, Math.max(y1 + 1e-4, b.bbox[3] / h));
 
     const bw = x2 - x1;
     const bh = y2 - y1;
@@ -189,8 +205,10 @@ export function featurizeBlocksForGrouper(
     let ci = 0;
     for (const ch of trimmed) {
       if (ci >= maxCharLen) break;
-      const vid = vocabCfg.vocab[ch];
-      charIds[cOff + ci] = BigInt(vid !== undefined ? vid : 1);
+      const vid = Object.hasOwn(vocabCfg.vocab, ch) ? vocabCfg.vocab[ch] : undefined;
+      const safeVid =
+        typeof vid === "number" && Number.isInteger(vid) && vid >= 0 && vid < 2048 ? vid : 1;
+      charIds[cOff + ci] = BigInt(safeVid);
       ci += 1;
     }
   }
@@ -217,7 +235,7 @@ function buildPerColumnBboxes2D(blocks: readonly AtomicBlock[]): BBox[] {
     const u = unionBboxes(blocks.map((b) => b.bbox));
     return u ? [u] : [];
   }
-  if (distinctCols.size > 1) {
+  if (hasExplicitCols && distinctCols.size > 1) {
     const byCol = new Map<number, BBox[]>();
     for (const b of blocks) {
       const col = b.columnIndex ?? 0;
@@ -322,44 +340,71 @@ export function computeNeuralReadingOrder(
   const n = blocks.length;
   const original = () => blocks.map((_, index) => index);
   if (orderLogits.length !== n * n || !orderLogits.every(Number.isFinite)) return original();
+
+  const rawPrecedes = (bi: AtomicBlock, bj: AtomicBlock): boolean => {
+    const wi = Math.max(bi.bbox[2] - bi.bbox[0], 1);
+    const wj = Math.max(bj.bbox[2] - bj.bbox[0], 1);
+    const xInter = Math.min(bi.bbox[2], bj.bbox[2]) - Math.max(bi.bbox[0], bj.bbox[0]);
+    const hOverlap = xInter > 0 ? xInter / Math.min(wi, wj) : 0;
+    const biCol = bi.columnIndex;
+    const bjCol = bj.columnIndex;
+    const strictColBefore =
+      biCol !== undefined &&
+      bjCol !== undefined &&
+      biCol >= 0 &&
+      bjCol >= 0 &&
+      biCol < bjCol &&
+      bi.bbox[2] <= bj.bbox[0] + 16;
+    const strictColAfter =
+      biCol !== undefined &&
+      bjCol !== undefined &&
+      biCol >= 0 &&
+      bjCol >= 0 &&
+      biCol > bjCol &&
+      bj.bbox[2] <= bi.bbox[0] + 16;
+    const verticalBefore =
+      !strictColAfter &&
+      hOverlap >= 0.35 &&
+      bi.bbox[1] < bj.bbox[1] &&
+      bi.bbox[3] <= bj.bbox[1] + 6;
+    return verticalBefore || strictColBefore;
+  };
+
+  const precedes = (i: number, j: number): boolean => {
+    const bi = blocks[i];
+    const bj = blocks[j];
+    if (!bi || !bj) return false;
+    return rawPrecedes(bi, bj) && !rawPrecedes(bj, bi);
+  };
+
+  const compareCanonical = (i: number, j: number): number => {
+    const a = blocks[i];
+    const b = blocks[j];
+    if (!a || !b) return 0;
+    return (
+      a.bbox[1] - b.bbox[1] ||
+      a.bbox[0] - b.bbox[0] ||
+      a.bbox[3] - b.bbox[3] ||
+      a.bbox[2] - b.bbox[2] ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+    );
+  };
+
   const scores = new Float64Array(n);
+  const inDeg = new Int32Array(n);
+  const adj: number[][] = Array.from({ length: n }, () => []);
 
   for (let i = 0; i < n; i += 1) {
-    const bi = blocks[i];
-    if (!bi) continue;
-    const wi = Math.max(bi.bbox[2] - bi.bbox[0], 1);
     let sum = 0;
     const rowOff = i * n;
-
     for (let j = 0; j < n; j += 1) {
       if (i === j) continue;
-      const bj = blocks[j];
-      if (!bj) continue;
-      const wj = Math.max(bj.bbox[2] - bj.bbox[0], 1);
-      const xInter = Math.min(bi.bbox[2], bj.bbox[2]) - Math.max(bi.bbox[0], bj.bbox[0]);
-      const hOverlap = xInter > 0 ? xInter / Math.min(wi, wj) : 0;
-
-      const biCol = bi.columnIndex;
-      const bjCol = bj.columnIndex;
-      const strictColBefore =
-        biCol !== undefined &&
-        bjCol !== undefined &&
-        biCol >= 0 &&
-        bjCol >= 0 &&
-        biCol < bjCol &&
-        bi.bbox[2] <= bj.bbox[0] + 16;
-      const strictColAfter =
-        biCol !== undefined &&
-        bjCol !== undefined &&
-        biCol >= 0 &&
-        bjCol >= 0 &&
-        biCol > bjCol &&
-        bj.bbox[2] <= bi.bbox[0] + 16;
-
-      if ((hOverlap >= 0.35 && bi.bbox[3] <= bj.bbox[1] + 6) || strictColBefore) {
+      if (precedes(i, j)) {
         // Strictly above in the same vertical band OR strictly in an earlier XY-Cut column
         sum += 1.0;
-      } else if ((hOverlap >= 0.35 && bj.bbox[3] <= bi.bbox[1] + 6) || strictColAfter) {
+        adj[i]!.push(j);
+        inDeg[j] = (inDeg[j] ?? 0) + 1;
+      } else if (precedes(j, i)) {
         // Strictly below in the same vertical band OR strictly in a later XY-Cut column
         sum += 0.0;
       } else {
@@ -373,35 +418,6 @@ export function computeNeuralReadingOrder(
   // Priority Kahn topological sort over strict same-band vertical dominance + XY-Cut column order,
   // using neural 2D tournament scores to order across unpartitioned/complex zones.
   // Guarantees ZERO vertical inversions and ZERO multi-column ping-ponging (e.g. A3 3-column)!
-  const inDeg = new Int32Array(n);
-  const adj: number[][] = Array.from({ length: n }, () => []);
-  for (let i = 0; i < n; i += 1) {
-    const bi = blocks[i];
-    if (!bi) continue;
-    const wi = Math.max(bi.bbox[2] - bi.bbox[0], 1);
-    const biCol = bi.columnIndex;
-    for (let j = 0; j < n; j += 1) {
-      if (i === j) continue;
-      const bj = blocks[j];
-      if (!bj) continue;
-      const wj = Math.max(bj.bbox[2] - bj.bbox[0], 1);
-      const xInter = Math.min(bi.bbox[2], bj.bbox[2]) - Math.max(bi.bbox[0], bj.bbox[0]);
-      const hOverlap = xInter > 0 ? xInter / Math.min(wi, wj) : 0;
-      const bjCol = bj.columnIndex;
-      const strictColBefore =
-        biCol !== undefined &&
-        bjCol !== undefined &&
-        biCol >= 0 &&
-        bjCol >= 0 &&
-        biCol < bjCol &&
-        bi.bbox[2] <= bj.bbox[0] + 16;
-      if ((hOverlap >= 0.35 && bi.bbox[3] <= bj.bbox[1] + 6) || strictColBefore) {
-        adj[i]!.push(j);
-        inDeg[j] = (inDeg[j] ?? 0) + 1;
-      }
-    }
-  }
-
   const visited = new Uint8Array(n);
   const perm: number[] = [];
   let prevEmitted = -1;
@@ -430,10 +446,9 @@ export function computeNeuralReadingOrder(
         }
       }
       if (
+        bestIdx < 0 ||
         sc > bestScore + 1e-6 ||
-        (Math.abs(sc - bestScore) <= 1e-6 &&
-          bestIdx >= 0 &&
-          (blocks[i]?.bbox[1] ?? 0) < (blocks[bestIdx]?.bbox[1] ?? 0))
+        (Math.abs(sc - bestScore) <= 1e-6 && compareCanonical(i, bestIdx) < 0)
       ) {
         bestScore = sc;
         bestIdx = i;
@@ -441,8 +456,14 @@ export function computeNeuralReadingOrder(
     }
     if (bestIdx < 0) {
       for (let i = 0; i < n; i += 1) {
-        if (!visited[i] && (scores[i] ?? 0) > bestScore) {
-          bestScore = scores[i] ?? 0;
+        if (visited[i]) continue;
+        const sc = scores[i] ?? 0;
+        if (
+          bestIdx < 0 ||
+          sc > bestScore + 1e-6 ||
+          (Math.abs(sc - bestScore) <= 1e-6 && compareCanonical(i, bestIdx) < 0)
+        ) {
+          bestScore = sc;
           bestIdx = i;
         }
       }
@@ -510,6 +531,8 @@ export function decodeNeuralGroupTree(
     rawRoleLogits.length !== n * numRoles ||
     rawAttachLogits.length !== n * n ||
     rawMatRefLogits.length !== n * n ||
+    (rawOrderLogits !== undefined &&
+      (rawOrderLogits.length !== n * n || !rawOrderLogits.every(Number.isFinite))) ||
     ![rawRoleLogits, rawAttachLogits, rawMatRefLogits].every((values) =>
       values.every(Number.isFinite),
     )
@@ -1286,19 +1309,19 @@ export function decodeNeuralGroupTree(
       // Strict adjacent-column continuation guard for non-figure text continuations:
       // only the LAST question of column `c - 1` may continue at the top of column `c`.
       const blk = blocks[i];
-      const blkCol = blk?.columnIndex ?? 0;
+      const blkCol = blk?.columnIndex;
       const isFloatingVisual = blk?.blockType === "figure" || blk?.blockType === "caption";
       const safeCands =
-        guardrails && !isFloatingVisual && blkCol >= 0
+        guardrails && !isFloatingVisual && blkCol !== undefined && blkCol >= 0
           ? cands.filter((cand) => {
-              const candCol = blocks[cand]?.columnIndex ?? 0;
-              if (candCol < 0 || candCol === blkCol) return true;
+              const candCol = blocks[cand]?.columnIndex;
+              if (candCol === undefined || candCol < 0 || candCol === blkCol) return true;
               if (candCol !== blkCol - 1) return false;
               const isLastInPrevCol = !questionAnchors.some(
-                (qa) => qa > cand && (blocks[qa]?.columnIndex ?? 0) === candCol,
+                (qa) => qa > cand && blocks[qa]?.columnIndex === candCol,
               );
               const anyQInCurColBeforeI = questionAnchors.some(
-                (qa) => qa < i && (blocks[qa]?.columnIndex ?? 0) === blkCol,
+                (qa) => qa < i && blocks[qa]?.columnIndex === blkCol,
               );
               return isLastInPrevCol && !anyQInCurColBeforeI;
             })

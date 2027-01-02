@@ -1,0 +1,35 @@
+ExamSlice
+Copyright 2026 ExamSlice Contributors
+
+This product includes software developed by the ExamSlice open-source project
+(https://github.com/examslice/examslice), licensed under the Apache License, Version 2.0.
+
+================================================================================
+Third-Party Open-Source Software & Model Attributions
+================================================================================
+
+1. PaddleOCR / PaddleX (PP-DocLayout-Plus-L, PP-OCRv5, UVDoc)
+   - Upstream: https://github.com/PaddlePaddle/PaddleOCR
+   - License: Apache License 2.0
+   - Usage: Pretrained ONNX layout, text detection, text recognition, and
+     optional page-dewarping models distributed via Hugging Face / ModelScope.
+
+2. ONNX Runtime Web (onnxruntime-web)
+   - Upstream: https://github.com/microsoft/onnxruntime
+   - License: MIT License
+   - Usage: Client-side WebGPU and WebAssembly (WASM) neural network execution.
+
+3. PDF.js (pdfjs-dist)
+   - Upstream: https://github.com/mozilla/pdf.js
+   - License: Apache License 2.0
+   - Usage: Client-side multi-page PDF rendering in ExamSlice Studio.
+
+4. React & Vite
+   - Upstream: https://github.com/facebook/react , https://github.com/vitejs/vite
+   - License: MIT License
+   - Usage: ExamSlice Studio browser demo workbench.
+
+License Compliance Statement:
+ExamSlice intentionally excludes AGPL/GPL-licensed layout detectors (such as
+Ultralytics YOLO / DocLayout-YOLO) from all default packages and model manifests
+to preserve clean Apache-2.0 compatibility for commercial and open-source adopters.

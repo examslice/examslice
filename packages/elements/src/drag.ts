@@ -1,5 +1,10 @@
 import { type BBox, isValidBbox, type QuestionNode } from "examslice";
-import { type BoxCornerHandle, clampResizedBbox, normalizeDragBbox } from "./internal.js";
+import {
+  type BoxCornerHandle,
+  clampResizedBbox,
+  normalizeDragBbox,
+  safeDimension,
+} from "./internal.js";
 
 // JavaScript consumers can pass partial or boxless nodes. Keep their keyboard
 // selection targets, and never renumber fragments when rejecting invalid boxes.
@@ -59,18 +64,33 @@ function pageKey(page: Page) {
   return `${page.imageWidth}x${page.imageHeight}:${page.imageSrc}`;
 }
 
+function sameBbox(a: BBox | undefined, b: BBox): boolean {
+  return (
+    Array.isArray(a) &&
+    a.length === 4 &&
+    a[0] === b[0] &&
+    a[1] === b[1] &&
+    a[2] === b[2] &&
+    a[3] === b[3]
+  );
+}
+
 function point(svg: SVGSVGElement, page: Page, event: PointerEvent): [number, number] | null {
   const rect = svg.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return null;
+  const w = safeDimension(page.imageWidth);
+  const h = safeDimension(page.imageHeight);
   return [
-    Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)) * page.imageWidth,
-    Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)) * page.imageHeight,
+    Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)) * w,
+    Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)) * h,
   ];
 }
 
 export class PointerSession {
   private active: DragSession | null = null;
   private svg: SVGSVGElement | null = null;
+  private fallbackWindow: Window | null = null;
+  private lastMoveEvent: PointerEvent | null = null;
   private page!: Page;
   private preview!: (drag: DragSession | null) => void;
   private commit!: (drag: DragSession) => void;
@@ -91,7 +111,9 @@ export class PointerSession {
       page.drawMode !== drag.drawMode ||
       (drag.kind === "resize" &&
         (!page.selectedIds.includes(drag.nodeId) ||
-          !page.nodes.some((n) => n.id === drag.nodeId && n.bboxes?.[drag.boxIndex])))
+          !page.nodes.some(
+            (n) => n.id === drag.nodeId && sameBbox(n.bboxes?.[drag.boxIndex], drag.origin),
+          )))
     ) {
       this.cancel();
     }
@@ -111,6 +133,7 @@ export class PointerSession {
       current: resize?.origin ?? [startX, startY, startX, startY],
     };
     this.svg = svg;
+    this.lastMoveEvent = null;
     svg.addEventListener("pointermove", this.move);
     svg.addEventListener("pointerup", this.up);
     svg.addEventListener("pointercancel", this.lost);
@@ -120,9 +143,14 @@ export class PointerSession {
     try {
       svg.setPointerCapture(event.pointerId);
     } catch {
-      // Without capture, accept outside releases as long as this pointer owns the drag.
-      svg.ownerDocument.defaultView?.addEventListener("pointerup", this.up);
-      svg.ownerDocument.defaultView?.addEventListener("pointercancel", this.lost);
+      // Without capture, accept outside moves/releases as long as this pointer owns the drag.
+      const win = svg.ownerDocument.defaultView;
+      if (win) {
+        this.fallbackWindow = win;
+        win.addEventListener("pointermove", this.move);
+        win.addEventListener("pointerup", this.up);
+        win.addEventListener("pointercancel", this.lost);
+      }
     }
     this.preview(this.active);
   }
@@ -146,6 +174,8 @@ export class PointerSession {
     return { ...drag, current };
   }
   private move = (event: PointerEvent) => {
+    if (event === this.lastMoveEvent) return;
+    this.lastMoveEvent = event;
     const next = this.position(event);
     if (next) {
       this.active = next;
@@ -156,6 +186,7 @@ export class PointerSession {
     const finished = this.position(event);
     if (!finished) return;
     this.cancel();
+    if (!isValidBbox(finished.current)) return;
     const [x1, y1, x2, y2] = finished.current;
     if (finished.kind === "resize" || (x2 - x1 >= 12 && y2 - y1 >= 12)) this.commit(finished);
   };
@@ -165,14 +196,18 @@ export class PointerSession {
     if (!drag || !svg) return;
     this.active = null;
     this.svg = null;
+    this.lastMoveEvent = null;
+    const win = this.fallbackWindow ?? svg.ownerDocument.defaultView;
+    this.fallbackWindow = null;
     svg.removeEventListener("pointermove", this.move);
     svg.removeEventListener("pointerup", this.up);
     svg.removeEventListener("pointercancel", this.lost);
     svg.removeEventListener("lostpointercapture", this.lost);
     svg.ownerDocument.removeEventListener("keydown", this.key);
     svg.removeEventListener("keydown", this.key);
-    svg.ownerDocument.defaultView?.removeEventListener("pointerup", this.up);
-    svg.ownerDocument.defaultView?.removeEventListener("pointercancel", this.lost);
+    win?.removeEventListener("pointermove", this.move);
+    win?.removeEventListener("pointerup", this.up);
+    win?.removeEventListener("pointercancel", this.lost);
     try {
       svg.releasePointerCapture(drag.pointerId);
     } catch {

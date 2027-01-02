@@ -16,6 +16,7 @@ import {
 } from "examslice";
 import {
   AlertTriangle,
+  CheckSquare,
   ChevronLeft,
   ChevronRight,
   Cpu,
@@ -31,7 +32,9 @@ import {
   Play,
   Plus,
   SlidersHorizontal,
+  Square,
   Trash2,
+  Undo2,
   Zap,
 } from "lucide-react";
 import {
@@ -72,10 +75,13 @@ type ModelSource = "local" | ModelMirror;
 type PreferredBackend = "auto" | ExecutionBackend;
 type ViewMode = "live" | "json";
 
+const MAX_UNDO_HISTORY = 20;
+
 interface PageSlot {
   asset: RenderedPageAsset;
   result: PageSliceResult | null;
   nodes: QuestionNode[];
+  history: QuestionNode[][];
   selectedIds: string[];
   collapsedIds: Set<string>;
   hoveredId: string | null;
@@ -83,6 +89,55 @@ interface PageSlot {
 
 function emptySelection() {
   return { selectedIds: [] as string[], collapsedIds: new Set<string>(), hoveredId: null };
+}
+
+function pushHistory(history: QuestionNode[][], snapshot: QuestionNode[]): QuestionNode[][] {
+  return [...history.slice(-(MAX_UNDO_HISTORY - 1)), snapshot];
+}
+
+export function nextManualBox(nodes: readonly QuestionNode[], width: number, height: number): BBox {
+  const boxW = width * 0.45;
+  const boxH = height * 0.18;
+  const maxSteps = 15;
+  const manualCount = flattenNodes(nodes).filter((n) => n.id.startsWith("Q_manual_")).length;
+  const tolX = Math.max(1, width * 0.01);
+  const tolY = Math.max(1, height * 0.01);
+  let step = manualCount % maxSteps;
+  for (let attempt = 0; attempt < maxSteps; attempt++) {
+    const candidate = (manualCount + attempt) % maxSteps;
+    const x1 = width * (0.1 + candidate * 0.025);
+    const y1 = height * (0.1 + candidate * 0.025);
+    const overlaps = nodes.some((n) =>
+      n.bboxes.some((b) => Math.abs(b[0] - x1) < tolX && Math.abs(b[1] - y1) < tolY),
+    );
+    if (!overlaps) {
+      step = candidate;
+      break;
+    }
+  }
+  const x1 = width * (0.1 + step * 0.025);
+  const y1 = height * (0.1 + step * 0.025);
+  return [x1, y1, Math.min(width, x1 + boxW), Math.min(height, y1 + boxH)];
+}
+
+export function localizePlaygroundError(err: unknown, locale: "zh" | "en"): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  const name = err instanceof Error ? err.name : "";
+  if (/Failed to decode image file/i.test(raw)) {
+    return locale === "zh" ? "图片解码失败，请确认文件未损坏" : "Failed to decode image file";
+  }
+  if (name === "InvalidPDFException" || /Invalid PDF structure|No PDF header found/i.test(raw)) {
+    return locale === "zh" ? "PDF 文件结构无效或已损坏" : "Invalid PDF structure.";
+  }
+  if (name === "PasswordException" || /password required|encrypted pdf/i.test(raw)) {
+    return locale === "zh"
+      ? "暂不支持加密的 PDF 文件，请先解密后再上传"
+      : "Password-protected PDF files are not supported.";
+  }
+  if (/Canvas 2D context unavailable/i.test(raw)) {
+    return locale === "zh" ? "浏览器 Canvas 2D 上下文不可用" : raw;
+  }
+  return raw;
 }
 
 interface StudioDocument {
@@ -315,6 +370,7 @@ export function PlaygroundPage() {
   const [showSubBoxes, setShowSubBoxes] = useState<boolean>(true);
   const [showFigures, setShowFigures] = useState<boolean>(true);
   const [showCrops, setShowCrops] = useState<boolean>(true);
+  const [multiSelectMode, setMultiSelectMode] = useState<boolean>(false);
 
   const [{ docName, pages, activeSample, totalPdfPages, ultraTallWarning }, setDocument] =
     useState<StudioDocument>({ docName: "", pages: [], activeSample: null });
@@ -334,6 +390,7 @@ export function PlaygroundPage() {
     startX: number;
     startY: number;
     origBox: BBox;
+    moved: boolean;
   } | null>(null);
 
   const activeSlot = pages[activePageIdx] ?? null;
@@ -370,10 +427,63 @@ export function PlaygroundPage() {
     setActivePageIdx(index);
   }
 
-  function updateActiveNodes(updater: (prev: QuestionNode[]) => QuestionNode[]) {
+  function updateActiveNodes(
+    updater: (prev: QuestionNode[]) => QuestionNode[],
+    recordHistory = false,
+  ) {
     pageRevRef.current[activePageIdx] = (pageRevRef.current[activePageIdx] ?? 0) + 1;
-    updateActiveSlot((slot) => ({ ...slot, nodes: updater(slot.nodes) }));
+    updateActiveSlot((slot) => ({
+      ...slot,
+      history: recordHistory ? pushHistory(slot.history, slot.nodes) : slot.history,
+      nodes: updater(slot.nodes),
+    }));
   }
+
+  const canUndo = (activeSlot?.history.length ?? 0) > 0;
+
+  const handleUndo = () => {
+    if (!activeSlot || activeSlot.history.length === 0) return;
+    setDragState(null);
+    pageRevRef.current[activePageIdx] = (pageRevRef.current[activePageIdx] ?? 0) + 1;
+    updateActiveSlot((slot) => {
+      if (slot.history.length === 0) return slot;
+      const previousNodes = slot.history[slot.history.length - 1]!;
+      const validIds = new Set(flattenNodes(previousNodes).map((n) => n.id));
+      return {
+        ...slot,
+        nodes: previousNodes,
+        history: slot.history.slice(0, -1),
+        selectedIds: slot.selectedIds.filter((id) => validIds.has(id)),
+      };
+    });
+  };
+
+  const handleUndoShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (
+      !(event.ctrlKey || event.metaKey) ||
+      event.shiftKey ||
+      event.altKey ||
+      event.key.toLowerCase() !== "z"
+    ) {
+      return;
+    }
+    const target = event.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
+    ) {
+      return;
+    }
+    if (canUndo) {
+      event.preventDefault();
+      handleUndo();
+    }
+  });
+
+  useEffect(() => {
+    window.addEventListener("keydown", handleUndoShortcut);
+    return () => window.removeEventListener("keydown", handleUndoShortcut);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -388,6 +498,23 @@ export function PlaygroundPage() {
       workerRef.current = null;
     };
   }, []);
+
+  function handleCancelRun() {
+    if (!running) return;
+    docGenRef.current += 1;
+    loadRef.current?.abort();
+    loadRef.current = null;
+    if (slicingRef.current) {
+      if (workerRef.current?.cancel) workerRef.current.cancel();
+      else workerRef.current?.dispose();
+      workerRef.current = null;
+      setInitializedBackend(null);
+    }
+    slicingRef.current = false;
+    setJob(null);
+    setRunning(false);
+    setProgress(null);
+  }
 
   function beginReplacement() {
     const gen = ++docGenRef.current;
@@ -466,14 +593,14 @@ export function PlaygroundPage() {
           ...doc,
           pages: doc.pages.map((item, idx) =>
             idx === pageIdx && item.asset === slot.asset
-              ? { ...item, ...emptySelection(), result: res, nodes: res.nodes }
+              ? { ...item, ...emptySelection(), history: [], result: res, nodes: res.nodes }
               : item,
           ),
         }));
         setDragState((drag) => (drag?.pageIndex === pageIdx ? null : drag));
       }
     } catch (err) {
-      if (gen === docGenRef.current) setErrorMsg(err instanceof Error ? err.message : String(err));
+      if (gen === docGenRef.current) setErrorMsg(localizePlaygroundError(err, locale));
     } finally {
       if (gen === docGenRef.current) {
         slicingRef.current = false;
@@ -488,11 +615,11 @@ export function PlaygroundPage() {
     const gen = beginReplacement();
     try {
       const { docName, asset } = buildDemoSamplePage(sampleId);
-      const pages = [{ asset, result: null, nodes: [], ...emptySelection() }];
+      const pages = [{ asset, result: null, nodes: [], history: [], ...emptySelection() }];
       commitDocument(gen, { docName, activeSample: sampleId, pages });
       if (autoSlice) void runSliceOnSlots(pages, [0], gen);
     } catch (err) {
-      if (gen === docGenRef.current) setErrorMsg(err instanceof Error ? err.message : String(err));
+      if (gen === docGenRef.current) setErrorMsg(localizePlaygroundError(err, locale));
     } finally {
       if (gen === docGenRef.current && !slicingRef.current) setRunning(false);
     }
@@ -524,6 +651,7 @@ export function PlaygroundPage() {
             asset,
             result: null,
             nodes: [],
+            history: [],
             ...emptySelection(),
           })),
         });
@@ -533,7 +661,7 @@ export function PlaygroundPage() {
           controller.signal,
         );
         if (gen !== docGenRef.current) return;
-        const pages = [{ asset, result: null, nodes: [], ...emptySelection() }];
+        const pages = [{ asset, result: null, nodes: [], history: [], ...emptySelection() }];
         const warning = isUltraTallScreenshot(naturalWidth, naturalHeight)
           ? { width: naturalWidth, height: naturalHeight }
           : undefined;
@@ -546,7 +674,7 @@ export function PlaygroundPage() {
         if (!warning) await runSliceOnSlots(pages, [0], gen);
       }
     } catch (err) {
-      if (gen === docGenRef.current) setErrorMsg(err instanceof Error ? err.message : String(err));
+      if (gen === docGenRef.current) setErrorMsg(localizePlaygroundError(err, locale));
     } finally {
       if (gen === docGenRef.current) {
         loadRef.current = null;
@@ -579,7 +707,7 @@ export function PlaygroundPage() {
     if (event.button !== 0 || dragState) return;
     const box = node.bboxes[boxIndex];
     if (!box) return;
-    if (event.shiftKey || event.metaKey || event.ctrlKey) {
+    if (multiSelectMode || event.shiftKey || event.metaKey || event.ctrlKey) {
       setSelectedIds((prev) =>
         prev.includes(node.id) ? prev.filter((id) => id !== node.id) : [...prev, node.id],
       );
@@ -601,6 +729,7 @@ export function PlaygroundPage() {
       startX: event.clientX,
       startY: event.clientY,
       origBox: box,
+      moved: false,
     });
   };
 
@@ -625,6 +754,10 @@ export function PlaygroundPage() {
         ? translateBox(dragState.origBox, dx, dy, activeSlot.asset.width, activeSlot.asset.height)
         : [x1, y1, Math.max(x1 + 24, x2 + dx), Math.max(y1 + 24, y2 + dy)];
 
+    if (!dragState.moved) {
+      setDragState((prev) => (prev ? { ...prev, moved: true } : prev));
+    }
+
     updateActiveNodes((prev) =>
       updateNodeBbox(
         prev,
@@ -639,7 +772,14 @@ export function PlaygroundPage() {
 
   const handleOverlayPointerUp = (event: ReactPointerEvent) => {
     if (dragState?.pointerId !== event.pointerId) return;
+    const snapshot = dragState.moved ? dragState.previewNodes : null;
     setDragState(null);
+    if (snapshot) {
+      updateActiveSlot((slot) => ({
+        ...slot,
+        history: pushHistory(slot.history, snapshot),
+      }));
+    }
     try {
       if (overlayRef.current?.hasPointerCapture(event.pointerId))
         overlayRef.current.releasePointerCapture(event.pointerId);
@@ -650,7 +790,7 @@ export function PlaygroundPage() {
 
   const handleMergeSelected = () => {
     if (!canMerge) return;
-    updateActiveNodes((prev) => mergeQuestionNodes(prev, selectedIds));
+    updateActiveNodes((prev) => mergeQuestionNodes(prev, selectedIds), true);
     setSelectedIds([]);
   };
 
@@ -662,21 +802,22 @@ export function PlaygroundPage() {
         next = deleteQuestionNode(next, id);
       }
       return next;
-    });
+    }, true);
     setSelectedIds([]);
   };
 
   const handleAddManualBox = () => {
     if (!activeSlot) return;
-    const box: BBox = [
-      activeSlot.asset.width * 0.1,
-      activeSlot.asset.height * 0.1,
-      activeSlot.asset.width * 0.55,
-      activeSlot.asset.height * 0.28,
-    ];
-    updateActiveNodes((prev) =>
-      addManualQuestionNode(prev, box, activeSlot.asset.width, activeSlot.asset.height),
-    );
+    const { width, height } = activeSlot.asset;
+    updateActiveNodes((prev) => {
+      const box = nextManualBox(prev, width, height);
+      const nextNum = countQuestions(prev) + 1;
+      const added = addManualQuestionNode(prev, box, width, height);
+      const created = added[added.length - 1];
+      if (!created) return added;
+      const label = locale === "zh" ? `手动题 ${nextNum}` : `Manual Q${nextNum}`;
+      return [...added.slice(0, -1), { ...created, label }];
+    }, true);
   };
 
   const canExport = pages.some((slot) => slot.result || slot.nodes.length > 0);
@@ -808,6 +949,11 @@ export function PlaygroundPage() {
       }}
       onDrop={handleDrop}
     >
+      <h1 className="sr-only">
+        {locale === "zh"
+          ? "ExamSlice 浏览器本地试卷切题工作台"
+          : "ExamSlice In-Browser Exam Splitting Playground"}
+      </h1>
       {isDraggingFile ? (
         <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center gap-2 bg-primary/8 backdrop-blur-[2px]">
           <div className="flex items-center gap-2.5 rounded-xl border border-primary/40 bg-background/95 px-5 py-3 text-sm font-semibold text-primary shadow-lg">
@@ -1070,6 +1216,19 @@ export function PlaygroundPage() {
               </>
             )}
           </Button>
+
+          {running ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              className="h-7 border-destructive/30 px-2.5 text-destructive hover:bg-destructive/10 hover:text-destructive"
+              onClick={handleCancelRun}
+            >
+              <Square className="size-3 fill-current" />
+              {copy.cancel}
+            </Button>
+          ) : null}
         </div>
       </div>
 
@@ -1160,8 +1319,8 @@ export function PlaygroundPage() {
       {viewMode === "live" ? (
         <>
           {/* Row 2: Slim Layer & Box Editing Bar */}
-          <div className="no-scrollbar flex flex-nowrap items-center justify-between gap-2 overflow-x-auto border-b border-border bg-background px-3 py-1.5 sm:flex-wrap sm:overflow-visible sm:px-4">
-            <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-border bg-background px-3 py-1.5 sm:px-4">
+            <div className="flex flex-wrap items-center gap-1.5">
               {layerItems.map((layer) => (
                 <button
                   key={layer.key}
@@ -1186,10 +1345,25 @@ export function PlaygroundPage() {
               ))}
             </div>
 
-            <div className="flex shrink-0 items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1">
               <span className="mr-1.5 hidden xl:inline text-[11px] text-muted-foreground">
                 {copy.editHint}
               </span>
+              <Button
+                type="button"
+                variant={multiSelectMode ? "secondary" : "ghost"}
+                size="xs"
+                aria-pressed={multiSelectMode}
+                className={cn(
+                  multiSelectMode &&
+                    "border border-primary/25 bg-primary/10 text-primary hover:bg-primary/15",
+                )}
+                onClick={() => setMultiSelectMode((v) => !v)}
+              >
+                <CheckSquare className="size-3.5" />
+                {copy.multiSelect}
+              </Button>
+
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
@@ -1238,7 +1412,19 @@ export function PlaygroundPage() {
                 {copy.deleteSelected}
               </Button>
 
-              <Separator orientation="vertical" className="mx-1 h-4" />
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                disabled={!canUndo}
+                title={locale === "zh" ? "撤销 (Ctrl+Z)" : "Undo (Ctrl+Z)"}
+                onClick={handleUndo}
+              >
+                <Undo2 className="size-3.5" />
+                {copy.undo}
+              </Button>
+
+              <Separator orientation="vertical" className="mx-1 hidden h-4 sm:block" />
 
               <Button
                 type="button"
@@ -1265,7 +1451,6 @@ export function PlaygroundPage() {
                   onPointerUp={handleOverlayPointerUp}
                   onPointerCancel={handleOverlayPointerUp}
                   onLostPointerCapture={handleOverlayPointerUp}
-                  style={{ touchAction: "none" }}
                   onPointerDown={(e) => {
                     if (
                       e.button === 0 &&
@@ -1476,7 +1661,7 @@ export function PlaygroundPage() {
                     onExportCrop={exportCrop}
                     copy={copy}
                     onSelect={(id, multi) => {
-                      if (multi) {
+                      if (multi || multiSelectMode) {
                         setSelectedIds((prev) =>
                           prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
                         );

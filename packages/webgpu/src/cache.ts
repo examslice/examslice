@@ -92,8 +92,20 @@ export class OpfsModelCache implements ModelCache {
   async set(key: string, data: Uint8Array): Promise<void> {
     const dir = await this.getDir();
     if (!dir) return this.memory.set(key, data);
+    let existed = false;
+    try {
+      await dir.getFileHandle(key);
+      existed = true;
+    } catch {
+      existed = false;
+    }
+    let createdHandle = false;
     try {
       const handle = await dir.getFileHandle(key, { create: true });
+      createdHandle = !existed;
+      if (typeof handle.createWritable !== "function") {
+        throw new TypeError("OPFS createWritable is not supported");
+      }
       const writable = await handle.createWritable();
       const copy = new Uint8Array(data.byteLength);
       copy.set(data);
@@ -106,8 +118,15 @@ export class OpfsModelCache implements ModelCache {
         await writable.abort().catch(() => undefined);
         throw error;
       }
-    } catch {
-      this.disableStorage();
+    } catch (error) {
+      if (createdHandle && typeof dir.removeEntry === "function") {
+        await dir.removeEntry(key).catch(() => undefined);
+      }
+      if (error instanceof Error && ["SecurityError", "NotAllowedError"].includes(error.name)) {
+        this.disableStorage();
+      } else {
+        console.warn("ExamSlice OPFS write failed, using in-memory cache for entry");
+      }
       await this.memory.set(key, data);
     }
   }

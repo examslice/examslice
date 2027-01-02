@@ -2,13 +2,21 @@ import type { BBox, QuestionNode } from "examslice";
 import {
   type CSSProperties,
   type ReactNode,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 import { type DragSession, overlayNodes, PointerSession } from "./drag.js";
-import { type BoxCornerHandle, type ExamSliceSelectionEvent, NODE_STYLE_MAP } from "./internal.js";
+import {
+  type BoxCornerHandle,
+  type ExamSliceSelectionEvent,
+  NODE_STYLE_MAP,
+  safeDimension,
+} from "./internal.js";
+
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 export interface ExamSliceCanvasProps {
   /** URL, Object URL, or Data URL of the exam page image. */
@@ -75,21 +83,29 @@ export function ExamSliceCanvas({
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const flatNodes = useMemo(() => overlayNodes(nodes, showSections), [nodes, showSections]);
 
-  const safeWidth = Math.max(1, imageWidth);
-  const safeHeight = Math.max(1, imageHeight);
+  const safeWidth = safeDimension(imageWidth);
+  const safeHeight = safeDimension(imageHeight);
   const strokeUnit = Math.max(1.5, safeWidth / 520);
   const fontSize = Math.max(11, Math.round(safeWidth / 64));
   const handleRadius = Math.max(5, safeWidth / 150);
 
   const session = useRef<PointerSession | null>(null);
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     const current = new PointerSession();
     session.current = current;
     return current.cancel;
   }, []);
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     session.current?.sync(
-      { imageSrc, imageWidth, imageHeight, editable, drawMode, selectedIds, nodes: flatNodes },
+      {
+        imageSrc,
+        imageWidth: safeWidth,
+        imageHeight: safeHeight,
+        editable,
+        drawMode,
+        selectedIds,
+        nodes: flatNodes,
+      },
       setDrag,
       (finished) => {
         if (finished.kind === "resize")

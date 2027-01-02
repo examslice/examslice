@@ -112,6 +112,10 @@ export function resolveArtifactUrl(
   manifest: ModelManifest = DEFAULT_MODEL_MANIFEST,
   mirror: ModelMirror = manifest.defaultMirror,
 ): string {
-  const base = manifest.mirrors[mirror].replace(/\/+$/, "");
+  const rawBase = Object.hasOwn(manifest.mirrors, mirror) ? manifest.mirrors[mirror] : undefined;
+  if (typeof rawBase !== "string" || !rawBase.trim()) {
+    throw new Error(`Unknown model mirror: ${String(mirror)}`);
+  }
+  const base = rawBase.replace(/\/+$/, "");
   return `${base}/${artifact.filename}`;
 }

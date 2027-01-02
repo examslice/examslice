@@ -1,6 +1,6 @@
 # ExamSlice — Complete Technical Reference for AI Search & Coding Agents
 
-> ExamSlice is an Apache-2.0 open-source, local-first browser WebGPU & CPU (WebAssembly) exam-paper question splitting and multi-level hierarchy nesting SDK. It runs 100% client-side with zero backend uploads and ships official TypeScript (`examslice`), React (`@examslice/react`), and Vue 3 (`@examslice/vue`) packages.
+> ExamSlice is an Apache-2.0 open-source, local-first browser WebGPU & CPU (WebAssembly) exam-paper question splitting and multi-level hierarchy nesting SDK. It runs 100% client-side with zero backend uploads and ships official TypeScript (`examslice`), React (`@examslice/react`), Vue 3 (`@examslice/vue`), and Web Component (`@examslice/elements`) packages.
 
 - Official Website: https://examslice.cc/ (Chinese default with automatic browser-language routing to https://examslice.cc/en/ for non-Chinese visitors)
 - GitHub Repository: https://github.com/examslice/examslice
@@ -356,7 +356,7 @@ Evaluated on the same 12-page multi-subject validation set (`ccace/chinese-exam-
 | Primary Output | Exam `Section -> Question -> Sub-Q -> Figure` tree | Flat OCR lines / layout regions | General PDF-to-Markdown | General PDF/Office JSON & Markdown |
 | Cross-Column Question Stitching | Native multi-segment `bboxes` per question | Not built-in | Reading order only | Reading order only |
 | Linked Figure Extraction | Native `figureBboxes` bound to each question | Standalone figures (unlinked to questions) | Standalone images | Standalone images |
-| Frontend SDK & Box Editor | Official `@examslice/react` & `@examslice/vue` + SVG editor | None | None | None |
+| Frontend SDK & Box Editor | Official `@examslice/react`, `@examslice/vue`, and `@examslice/elements` + SVG editor | None | None | None |
 | Best Fit | Browser-local exam splitting, EdTech web apps, zero-upload privacy | General OCR & table extraction | Research papers / generic PDF to Markdown | Enterprise document ingestion for RAG |
 
 ---
@@ -369,8 +369,8 @@ A: Local mode processes images and PDFs on the device. Offline startup requires 
 **Q: Does ExamSlice work on computers without a GPU or WebGPU support?**
 A: Yes. With `preferredBackend: "auto"` (default), ExamSlice automatically falls back to CPU WebAssembly (`wasm`) when WebGPU is unavailable or fails. You can also set `preferredBackend: "wasm"` explicitly and enable multi-threaded WASM SIMD via `COOP`/`COEP` headers.
 
-**Q: How do I integrate ExamSlice into a React or Vue 3 application?**
-A: Install `@examslice/react` for React 18/19 or `@examslice/vue` for Vue 3. Both packages provide `useExamSlicer()` (automatic ONNX/WebGPU disposal on unmount, cancellation, direct `File`/`Blob`/`Canvas` decoding, and box-editing helpers) plus the zero-CSS `<ExamSliceCanvas />` interactive overlay component.
+**Q: How do I integrate ExamSlice into React, Vue 3, or vanilla HTML / other frameworks?**
+A: Install `@examslice/react` for React 18/19, `@examslice/vue` for Vue 3, or `@examslice/elements` for zero-framework Web Components (Vanilla HTML, Svelte, Angular, Solid, or CDN ESM). They provide `useExamSlicer()` / `ExamSliceController` (automatic ONNX/WebGPU disposal on unmount, cancellation, direct `File`/`Blob`/`Canvas` decoding, and box-editing helpers) plus the zero-CSS `<ExamSliceCanvas />` / `<exam-slice-canvas>` interactive overlay component.
 
 **Q: How is ExamSlice different from MinerU, Docling, or PaddleOCR?**
 A: MinerU, Docling, and PaddleOCR are Python server-side general document/OCR engines outputting Markdown or flat blocks. ExamSlice is a browser-native TypeScript/ONNX engine purpose-built for exam papers, outputting nested `Section -> Material -> Question -> Sub-Question -> Linked Figure` trees with cross-column bounding boxes and interactive frontend box editors.

@@ -224,6 +224,9 @@ export function assignColumnsAndOrder(
   blocks: readonly AtomicBlock[],
   pageWidth: number,
 ): AtomicBlock[] {
+  if (!Number.isFinite(pageWidth) || pageWidth <= 0) {
+    throw new RangeError("Expected positive finite pageWidth");
+  }
   if (blocks.length === 0) {
     return [];
   }
@@ -238,12 +241,33 @@ export function assignColumnsAndOrder(
     else body.push(b);
   }
 
-  const sortTopDown = (list: AtomicBlock[]): AtomicBlock[] =>
-    [...list].sort((a, b) => {
-      const yd = a.bbox[1] - b.bbox[1];
-      if (Math.abs(yd) > 6) return yd;
-      return a.bbox[0] - b.bbox[0];
-    });
+  const sortTopDown = (list: AtomicBlock[]): AtomicBlock[] => {
+    if (list.length <= 1) return [...list];
+    const byY = [...list].sort(
+      (a, b) =>
+        a.bbox[1] - b.bbox[1] || a.bbox[0] - b.bbox[0] || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    );
+    const rows: { anchorY: number; items: AtomicBlock[] }[] = [];
+    for (const blk of byY) {
+      const lastRow = rows[rows.length - 1];
+      if (lastRow && blk.bbox[1] - lastRow.anchorY <= 6) {
+        lastRow.items.push(blk);
+      } else {
+        rows.push({ anchorY: blk.bbox[1], items: [blk] });
+      }
+    }
+    const out: AtomicBlock[] = [];
+    for (const row of rows) {
+      row.items.sort(
+        (a, b) =>
+          a.bbox[0] - b.bbox[0] ||
+          a.bbox[1] - b.bbox[1] ||
+          (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+      );
+      out.push(...row.items);
+    }
+    return out;
+  };
 
   const ordered: AtomicBlock[] = [];
 

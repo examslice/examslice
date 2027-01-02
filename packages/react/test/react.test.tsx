@@ -617,3 +617,53 @@ it("keeps StrictMode runtime alive when disabling autoInit and retires it exactl
   await act(async () => root.unmount());
   for (const mock of factory.mock.results) expect(mock.value.dispose).toHaveBeenCalledTimes(1);
 });
+
+it("does not abort a child mount-time slice() when parent has autoInit: true", async () => {
+  const rt = runtime();
+  const factory = vi.fn(() => rt);
+  let childResult: PageSliceResult | null = null;
+  let childError: unknown = null;
+
+  function Child({ slice }: { slice: UseExamSlicerReturn["slice"] }) {
+    useEffect(() => {
+      slice(pixels).then(
+        (res) => {
+          childResult = res;
+        },
+        (err) => {
+          childError = err;
+        },
+      );
+    }, [slice]);
+    return null;
+  }
+
+  function Parent() {
+    const api = useExamSlicer({ runtimeFactory: factory, autoInit: true });
+    return <Child slice={api.slice} />;
+  }
+
+  const root = createRoot(document.createElement("div"));
+  await act(async () => {
+    root.render(<Parent />);
+  });
+  expect(childError).toBeNull();
+  expect(childResult).not.toBeNull();
+  expect(factory).toHaveBeenCalledTimes(1);
+  await act(async () => root.unmount());
+});
+
+it("renders ExamSliceCanvas cleanly with NaN/zero dimensions and SSR", async () => {
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const html = renderToStaticMarkup(
+      <ExamSliceCanvas imageSrc="data:,a" imageWidth={Number.NaN} imageHeight={0} nodes={[]} />,
+    );
+    expect(html).toContain('viewBox="0 0 1 1"');
+    expect(html).not.toContain("NaN");
+    expect(errorSpy).not.toHaveBeenCalled();
+  } finally {
+    errorSpy.mockRestore();
+  }
+});

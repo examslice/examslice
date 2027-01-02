@@ -1,4 +1,4 @@
-import { bboxArea, bboxIoa, unionBboxes } from "./geometry.js";
+import { bboxArea, bboxIoa, isValidBbox, unionBboxes } from "./geometry.js";
 import { SECTION_HEADER_RE } from "./grouping.js";
 import type { AtomicBlock, BBox } from "./types.js";
 
@@ -19,6 +19,7 @@ const SUBQUESTION_RE = /^\s*(?:[（(]\s*\d{1,3}\s*[)）]|[①②③④⑤⑥⑦�
 
 function medianLineHeight(lines: readonly OcrLine[]): number {
   const heights = lines
+    .filter((l) => isValidBbox(l.bbox))
     .map((l) => l.bbox[3] - l.bbox[1])
     .filter((h) => h >= 6 && h <= 160)
     .sort((a, b) => a - b);
@@ -30,10 +31,7 @@ function groupLinesIntoVisualRows(lines: readonly OcrLine[], medianH: number): O
   const sorted = [...lines].sort((a, b) => {
     const cyA = (a.bbox[1] + a.bbox[3]) * 0.5;
     const cyB = (b.bbox[1] + b.bbox[3]) * 0.5;
-    if (Math.abs(cyA - cyB) <= medianH * 0.48) {
-      return a.bbox[0] - b.bbox[0];
-    }
-    return cyA - cyB;
+    return cyA - cyB || a.bbox[0] - b.bbox[0] || a.bbox[1] - b.bbox[1];
   });
 
   const rows: OcrLine[][] = [];
@@ -52,7 +50,7 @@ function groupLinesIntoVisualRows(lines: readonly OcrLine[], medianH: number): O
     rows.push([ln]);
   }
   for (const row of rows) {
-    row.sort((a, b) => a.bbox[0] - b.bbox[0]);
+    row.sort((a, b) => a.bbox[0] - b.bbox[0] || a.bbox[1] - b.bbox[1]);
   }
   return rows;
 }
@@ -144,13 +142,26 @@ export function attachOcrAndSplitMergedBlocks(
   enableAntiMergeSplit = true,
 ): AtomicBlock[] {
   if (layoutBlocks.length === 0) {
-    return ocrLines.map((ln, idx) => ({
-      id: `B${idx + 1}`,
-      blockType: "text",
-      bbox: ln.bbox,
-      text: ln.text,
-      confidence: ln.confidence,
-    }));
+    const out: AtomicBlock[] = [];
+    for (const ln of ocrLines) {
+      if (
+        !ln ||
+        !isValidBbox(ln.bbox) ||
+        !Number.isFinite(ln.confidence) ||
+        ln.confidence < 0.5 ||
+        !ln.text.trim()
+      ) {
+        continue;
+      }
+      out.push({
+        id: `B${out.length + 1}`,
+        blockType: "text",
+        bbox: ln.bbox,
+        text: ln.text.trim(),
+        confidence: ln.confidence,
+      });
+    }
+    return out;
   }
 
   const dedupedLayout = deduplicateContainedLayoutBlocks(layoutBlocks);
@@ -162,7 +173,7 @@ export function attachOcrAndSplitMergedBlocks(
 
   for (let i = 0; i < ocrLines.length; i += 1) {
     const ln = ocrLines[i];
-    if (!ln) continue;
+    if (!ln || !isValidBbox(ln.bbox) || !Number.isFinite(ln.confidence)) continue;
     let bestBlkIdx = -1;
     let bestScore = 0;
 
@@ -193,7 +204,7 @@ export function attachOcrAndSplitMergedBlocks(
   for (let i = 0; i < ocrLines.length; i += 1) {
     if (usedLineIdx.has(i)) continue;
     const ln = ocrLines[i];
-    if (!ln?.text.trim()) continue;
+    if (!ln?.text.trim() || !isValidBbox(ln.bbox) || !Number.isFinite(ln.confidence)) continue;
     const lnW = Math.max(ln.bbox[2] - ln.bbox[0], 1);
     let bestBlkIdx = -1;
     let bestGap = Infinity;
@@ -398,7 +409,14 @@ export function attachOcrAndSplitMergedBlocks(
   for (let i = 0; i < ocrLines.length; i += 1) {
     if (usedLineIdx.has(i)) continue;
     const ln = ocrLines[i];
-    if (!ln?.text.trim() || ln.confidence < 0.5) continue;
+    if (
+      !ln?.text.trim() ||
+      !isValidBbox(ln.bbox) ||
+      !Number.isFinite(ln.confidence) ||
+      ln.confidence < 0.5
+    ) {
+      continue;
+    }
     seq += 1;
     out.push({
       id: `B${seq}`,

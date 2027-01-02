@@ -16,15 +16,22 @@ export function combineAbortSignals(signals: readonly (AbortSignal | undefined)[
     return { signal: AbortSignal.any(active), dispose: () => {} };
   }
   const controller = new AbortController();
-  const onAbort = (event: Event) => controller.abort(abortReason(event.target as AbortSignal));
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    for (const signal of active) signal.removeEventListener("abort", onAbort);
+  };
+  const onAbort = (event: Event) => {
+    cleanup();
+    controller.abort(abortReason(event.target as AbortSignal));
+  };
   const aborted = active.find((signal) => signal.aborted);
   if (aborted) controller.abort(abortReason(aborted));
   else for (const signal of active) signal.addEventListener("abort", onAbort, { once: true });
   return {
     signal: controller.signal,
-    dispose: () => {
-      for (const signal of active) signal.removeEventListener("abort", onAbort);
-    },
+    dispose: cleanup,
   };
 }
 

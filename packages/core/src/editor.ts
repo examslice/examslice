@@ -1,4 +1,4 @@
-import { checkedPageBbox, unionBboxes } from "./geometry.js";
+import { checkedPageBbox, isValidBbox, unionBboxes } from "./geometry.js";
 import type { BBox, QuestionNode } from "./types.js";
 
 /**
@@ -119,8 +119,9 @@ function sameColumn(a: BBox, b: BBox): boolean {
 }
 
 function mergeFragments(boxes: readonly BBox[]): BBox[] {
+  const valid = boxes.filter(isValidBbox);
   const columns: { minX: number; maxX: number; boxes: BBox[] }[] = [];
-  for (const box of [...boxes].sort((a, b) => a[0] - b[0])) {
+  for (const box of [...valid].sort((a, b) => a[0] - b[0] || a[1] - b[1])) {
     const column = columns.find((group) => sameColumn([group.minX, 0, group.maxX, 1], box));
     if (column) {
       column.minX = Math.min(column.minX, box[0]);
@@ -132,14 +133,17 @@ function mergeFragments(boxes: readonly BBox[]): BBox[] {
   }
   return columns.flatMap((column) => {
     const spans: BBox[] = [];
-    for (const box of column.boxes.sort((a, b) => a[1] - b[1])) {
+    for (const box of column.boxes.sort((a, b) => a[1] - b[1] || a[0] - b[0])) {
       const previous = spans.at(-1);
       if (previous) {
         const height = Math.min(previous[3] - previous[1], box[3] - box[1]);
         const maxGap = Math.min(20, Math.max(4, height / 4));
         if (box[1] - previous[3] <= maxGap) {
-          spans[spans.length - 1] = unionBboxes([previous, box])!;
-          continue;
+          const merged = unionBboxes([previous, box]);
+          if (merged) {
+            spans[spans.length - 1] = merged;
+            continue;
+          }
         }
       }
       spans.push(box);
@@ -160,16 +164,25 @@ export function mergeQuestionNodes(
   const targets = flattenNodes(nodes).filter((n) => idSet.has(n.id));
   const first = targets[0]!;
   const blockIds = new Set<string>();
+  const seenLineByBlockId = new Map<string, string>();
   const texts: string[] = [];
   for (const node of targets) {
     const text = node.text.trim();
-    const lines = text.split("\n");
-    // Only map lines individually when the aggregate has one line per block.
-    if (lines.length === node.blockIds.length) {
+    const lines = text ? text.split("\n") : [];
+    // Only deduplicate individual lines when a line matches the previously recorded
+    // text for that exact blockId, avoiding text loss when textless blocks (e.g. figures)
+    // share IDs alongside multi-line text blocks.
+    if (lines.length > 0 && lines.length === node.blockIds.length) {
       lines.forEach((line, index) => {
         const id = node.blockIds[index]!;
-        if (line && !blockIds.has(id)) texts.push(line);
-        blockIds.add(id);
+        const isDuplicateForBlock = blockIds.has(id) && seenLineByBlockId.get(id) === line;
+        if (line && !isDuplicateForBlock) {
+          texts.push(line);
+        }
+        if (!blockIds.has(id)) {
+          blockIds.add(id);
+          if (line) seenLineByBlockId.set(id, line);
+        }
       });
     } else {
       if (text && (!node.blockIds.length || node.blockIds.some((id) => !blockIds.has(id)))) {
