@@ -213,10 +213,20 @@ export function PlaygroundPage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [viewMode, setViewMode] = useState<ViewMode>("live");
+  const userPickedModelSourceRef = useRef(false);
   const [modelSource, setModelSource] = useState<ModelSource>(() =>
     import.meta.env.DEV && __LOCAL_MODELS_AVAILABLE__ ? "local" : locale === "zh" ? "modelscope" : "huggingface",
   );
   const [preferredBackend, setPreferredBackend] = useState<PreferredBackend>("auto");
+
+  // Keep default mirror aligned with locale transitions (e.g. initial auto-redirect to /en/)
+  // until the user explicitly chooses a mirror or starts inference.
+  useEffect(() => {
+    if (userPickedModelSourceRef.current || slicingRef.current) return;
+    if (import.meta.env.DEV && __LOCAL_MODELS_AVAILABLE__) return;
+    const expected: ModelSource = locale === "zh" ? "modelscope" : "huggingface";
+    setModelSource((prev) => (prev === expected ? prev : expected));
+  }, [locale]);
 
   const effectiveBackend: ExecutionBackend =
     preferredBackend !== "wasm" && webgpuSupported ? "webgpu" : "wasm";
@@ -224,6 +234,7 @@ export function PlaygroundPage() {
     typeof window !== "undefined" && Boolean(window.crossOriginIsolated);
 
   const handleModelSourceChange = (next: ModelSource) => {
+    userPickedModelSourceRef.current = true;
     setModelSource(next);
     workerRef.current?.dispose();
     workerRef.current = null;

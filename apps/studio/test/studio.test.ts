@@ -7,7 +7,11 @@ import { buildCropPreviewDataUrl } from "../src/cropUtils.js";
 import { StudioWorkerClient } from "../src/slicerWorkerClient.js";
 import {
   buildLocalizedPath,
+  detectPreferredLocale,
   getLocaleFromPath,
+  isExplicitLocalePath,
+  isSearchCrawler,
+  resolveInitialAutoRedirectLocale,
   stripLocalePrefix,
   StudioProvider,
   useStudio,
@@ -167,6 +171,99 @@ describe("localized routes", () => {
     expect(documentName).toBe("edited.pdf");
     await act(async () => navigate("/en/missing"));
     expect(location.pathname).toBe("/en/");
+    await act(async () => root.unmount());
+  });
+
+  it("auto-detects browser locale while exempting crawlers, explicit paths, and saved preferences", () => {
+    expect(isExplicitLocalePath("/en/docs")).toBe(true);
+    expect(isExplicitLocalePath("/zh-CN/")).toBe(true);
+    expect(isExplicitLocalePath("/playground")).toBe(false);
+
+    expect(isSearchCrawler("Mozilla/5.0 (compatible; Googlebot/2.1)")).toBe(true);
+    expect(isSearchCrawler("Mozilla/5.0 (compatible; Baiduspider/2.0)")).toBe(true);
+    expect(isSearchCrawler("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)")).toBe(false);
+
+    expect(detectPreferredLocale({ languages: ["zh-CN", "en-US"] })).toBe("zh");
+    expect(detectPreferredLocale({ languages: ["zh-TW"] })).toBe("zh");
+    expect(detectPreferredLocale({ languages: ["en-US", "zh-CN"] })).toBe("en");
+    expect(detectPreferredLocale({ language: "ja-JP" })).toBe("en");
+    expect(
+      detectPreferredLocale({
+        languages: ["en-US"],
+        userAgent: "Mozilla/5.0 (compatible; Googlebot/2.1)",
+      }),
+    ).toBeNull();
+
+    // First visit to `/` with English browser -> redirect to `/en/`
+    expect(
+      resolveInitialAutoRedirectLocale({
+        pathname: "/",
+        search: "",
+        storedLocale: null,
+        navigatorLike: { languages: ["en-US"], userAgent: "Mozilla/5.0" },
+      }),
+    ).toBe("en");
+
+    // First visit to `/` with Chinese browser -> stay on `/`
+    expect(
+      resolveInitialAutoRedirectLocale({
+        pathname: "/",
+        search: "",
+        storedLocale: null,
+        navigatorLike: { languages: ["zh-CN"], userAgent: "Mozilla/5.0" },
+      }),
+    ).toBeNull();
+
+    // Explicit `/zh-CN/` link opened in an English browser -> stay Chinese
+    expect(
+      resolveInitialAutoRedirectLocale({
+        pathname: "/zh-CN/playground",
+        search: "",
+        storedLocale: null,
+        navigatorLike: { languages: ["en-US"], userAgent: "Mozilla/5.0" },
+      }),
+    ).toBeNull();
+
+    // Saved manual preference overrides browser language
+    expect(
+      resolveInitialAutoRedirectLocale({
+        pathname: "/",
+        search: "",
+        storedLocale: "zh",
+        navigatorLike: { languages: ["en-US"], userAgent: "Mozilla/5.0" },
+      }),
+    ).toBeNull();
+    expect(
+      resolveInitialAutoRedirectLocale({
+        pathname: "/docs",
+        search: "",
+        storedLocale: "en",
+        navigatorLike: { languages: ["zh-CN"], userAgent: "Mozilla/5.0" },
+      }),
+    ).toBe("en");
+  });
+
+  it("redirects non-Chinese first-time visitors on unprefixed routes to /en/* preserving query and hash", async () => {
+    const root = createTestRoot();
+    vi.stubGlobal("navigator", {
+      languages: ["en-US", "en"],
+      language: "en-US",
+      userAgent: "Mozilla/5.0 (X11; Linux x86_64)",
+    });
+
+    await act(async () => {
+      root.render(
+        createElement(
+          MemoryRouter,
+          { initialEntries: ["/playground?sample=math-2col#canvas"] },
+          createElement(StudioProvider, null, createElement(StudioRoutes)),
+        ),
+      );
+    });
+    expect(location.pathname + location.search + location.hash).toBe(
+      "/en/playground?sample=math-2col#canvas",
+    );
+    expect(current.locale).toBe("en");
     await act(async () => root.unmount());
   });
 });
