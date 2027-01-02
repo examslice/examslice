@@ -64,6 +64,35 @@ export class ModelLoader {
     this.onProgress = options.onProgress;
   }
 
+  /**
+   * Returns a human-readable integrity problem for `bytes`, or null when the
+   * bytes match the manifest. Only runs when verification was requested, so
+   * `verifySha256: false` keeps the unchecked fast path for local dev and
+   * custom mirrors whose artifacts intentionally differ from the manifest.
+   */
+  private async verifyBytes(artifact: ModelArtifact, bytes: Uint8Array): Promise<string | null> {
+    if (!this.verifySha256) {
+      return null;
+    }
+    if (artifact.sizeBytes > 0 && bytes.byteLength !== artifact.sizeBytes) {
+      return `size mismatch for ${artifact.filename}: expected ${artifact.sizeBytes} bytes, got ${bytes.byteLength}`;
+    }
+    if (artifact.sha256) {
+      const actual = await computeSha256Hex(bytes);
+      if (actual === null) {
+        return (
+          `SHA-256 verification unavailable for ${artifact.filename}: ` +
+          "crypto.subtle.digest is not available in this environment " +
+          "(set verifySha256: false to opt out)"
+        );
+      }
+      if (actual !== artifact.sha256) {
+        return `SHA-256 mismatch for ${artifact.filename}: expected ${artifact.sha256}, got ${actual}`;
+      }
+    }
+    return null;
+  }
+
   getArtifact(id: string): ModelArtifact {
     const found = this.manifest.artifacts.find((a) => a.id === id);
     if (!found) {
@@ -85,14 +114,26 @@ export class ModelLoader {
 
     const cached = await this.cache.get(cacheKey);
     if (cached && cached.byteLength > 0) {
-      this.onProgress?.({
-        artifactId: artifact.id,
-        filename: artifact.filename,
-        loadedBytes: cached.byteLength,
-        totalBytes: artifact.sizeBytes || cached.byteLength,
-        fromCache: true,
-      });
-      return cached;
+      // A cache hit must pass the same integrity check as a download. A
+      // truncated OPFS write or a stale entry would otherwise be returned
+      // forever and the artifact could never recover without the user
+      // manually clearing site storage.
+      const cacheProblem = await this.verifyBytes(artifact, cached);
+      if (cacheProblem === null) {
+        this.onProgress?.({
+          artifactId: artifact.id,
+          filename: artifact.filename,
+          loadedBytes: cached.byteLength,
+          totalBytes: artifact.sizeBytes || cached.byteLength,
+          fromCache: true,
+        });
+        return cached;
+      }
+      try {
+        await this.cache.delete(cacheKey);
+      } catch {
+        // Eviction is best effort: the refetch below overwrites the entry.
+      }
     }
 
     const url = this.resolveUrl(artifact);
@@ -141,13 +182,11 @@ export class ModelLoader {
       });
     }
 
-    if (this.verifySha256 && artifact.sha256) {
-      const actual = await computeSha256Hex(bytes);
-      if (actual && actual !== artifact.sha256) {
-        throw new Error(
-          `SHA-256 mismatch for ${artifact.filename}: expected ${artifact.sha256}, got ${actual}`,
-        );
-      }
+    const downloadProblem = await this.verifyBytes(artifact, bytes);
+    if (downloadProblem !== null) {
+      // Never cache bytes that failed verification, or the bad entry would
+      // poison every later load.
+      throw new Error(downloadProblem);
     }
 
     await this.cache.set(cacheKey, bytes);
