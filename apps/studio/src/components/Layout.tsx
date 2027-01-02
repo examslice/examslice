@@ -1,7 +1,7 @@
-import { Menu, X } from "lucide-react";
+import { Menu, Star, X } from "lucide-react";
 import { type MouseEvent, useEffect, useState } from "react";
 import { Link, Outlet, useLocation } from "react-router-dom";
-import { TooltipProvider } from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import {
   buildLocalizedPath,
@@ -11,6 +11,71 @@ import {
 } from "../context/StudioContext.js";
 import { applyDocumentSeo } from "../seo.js";
 import { BrandLogo } from "./BrandLogo.js";
+
+const GITHUB_STAR_CACHE_KEY = "examslice:github-stars:v1";
+const GITHUB_STAR_TTL_MS = 30 * 60 * 1000;
+
+function formatStarCount(count: number): string {
+  if (count >= 1000) {
+    return `${(count / 1000).toFixed(count >= 10000 ? 0 : 1)}k`;
+  }
+  return String(count);
+}
+
+function readCachedStars(): { count: number; fresh: boolean } | null {
+  try {
+    const raw = window.localStorage.getItem(GITHUB_STAR_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { count?: unknown; ts?: unknown };
+    if (typeof parsed.count !== "number" || typeof parsed.ts !== "number") return null;
+    return {
+      count: parsed.count,
+      fresh: Date.now() - parsed.ts < GITHUB_STAR_TTL_MS,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function useGitHubStarCount(): number | null {
+  const [stars, setStars] = useState<number | null>(() => {
+    if (typeof window === "undefined") return null;
+    return readCachedStars()?.count ?? null;
+  });
+
+  useEffect(() => {
+    if (typeof fetch !== "function") return;
+    const cached = readCachedStars();
+    if (cached?.fresh) return;
+
+    const controller = new AbortController();
+    fetch("https://api.github.com/repos/examslice/examslice", {
+      signal: controller.signal,
+      headers: { Accept: "application/vnd.github+json" },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { stargazers_count?: unknown } | null) => {
+        if (data && typeof data.stargazers_count === "number") {
+          setStars(data.stargazers_count);
+          try {
+            window.localStorage.setItem(
+              GITHUB_STAR_CACHE_KEY,
+              JSON.stringify({ count: data.stargazers_count, ts: Date.now() }),
+            );
+          } catch {
+            // ignore storage quota / private-mode errors
+          }
+        }
+      })
+      .catch(() => {
+        // silently fall back to cached count or icon-only state
+      });
+
+    return () => controller.abort();
+  }, []);
+
+  return stars;
+}
 
 function GitHubMark({ className }: { className?: string }) {
   return (
@@ -34,6 +99,7 @@ export function Layout() {
   const { locale, localizedPath, copy } = useStudio();
   const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const starCount = useGitHubStarCount();
 
   const baseRoute = stripLocalePrefix(location.pathname);
   const isPlayground = baseRoute === "/playground";
@@ -132,16 +198,37 @@ export function Layout() {
                 </Link>
               </nav>
 
-              <a
-                href="https://github.com/examslice/examslice"
-                target="_blank"
-                rel="noreferrer"
-                aria-label="GitHub repository (examslice/examslice)"
-                title="GitHub (examslice/examslice)"
-                className="inline-flex size-8 items-center justify-center rounded-full border border-border/80 bg-background text-foreground/85 transition-colors hover:border-slate-300 hover:bg-muted/70 hover:text-foreground"
-              >
-                <GitHubMark className="size-4" />
-              </a>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <a
+                    href="https://github.com/examslice/examslice"
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label={
+                      starCount !== null
+                        ? `GitHub repository (examslice/examslice), ${starCount} stars`
+                        : "GitHub repository (examslice/examslice)"
+                    }
+                    className={cn(
+                      "inline-flex h-8 items-center justify-center rounded-full border border-border/80 bg-background text-foreground/85 transition-colors hover:border-slate-300 hover:bg-muted/70 hover:text-foreground",
+                      starCount !== null ? "gap-1.5 px-2.5" : "w-8",
+                    )}
+                  >
+                    <GitHubMark className="size-4 shrink-0" />
+                    {starCount !== null ? (
+                      <span className="inline-flex items-center gap-1 border-l border-border/90 pl-1.5 font-mono text-[11.5px] font-semibold tabular-nums text-foreground/85">
+                        <Star className="size-3 fill-amber-400 text-amber-500" aria-hidden="true" />
+                        {formatStarCount(starCount)}
+                      </span>
+                    ) : null}
+                  </a>
+                </TooltipTrigger>
+                <TooltipContent>
+                  {locale === "zh"
+                    ? "在 GitHub 点个 Star · examslice/examslice"
+                    : "Star on GitHub · examslice/examslice"}
+                </TooltipContent>
+              </Tooltip>
 
               <button
                 type="button"
